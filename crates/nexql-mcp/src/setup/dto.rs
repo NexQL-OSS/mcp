@@ -355,4 +355,36 @@ mod tests {
         );
         assert_eq!(url_without_password("not a url :pw@"), "(connection URL)");
     }
+
+    /// The request examples in `docs/setup-api.md` must deserialize into the
+    /// real request types, so the doc cannot drift from the API.
+    #[test]
+    fn setup_api_doc_examples_parse() {
+        let doc = include_str!("../../../../docs/setup-api.md");
+        let example = |marker: &str| -> String {
+            let start = doc
+                .find(marker)
+                .unwrap_or_else(|| panic!("missing {marker}"));
+            let rest = &doc[start..];
+            let open = rest.find("```json\n").expect("json block") + "```json\n".len();
+            let close = rest[open..].find("```").expect("block end");
+            rest[open..open + close].to_string()
+        };
+        let preview: ClientsPreviewRequest =
+            serde_json::from_str(&example("<!-- example: preview-request -->")).unwrap();
+        assert_eq!(preview.client_keys, vec!["claude-desktop", "cursor"]);
+        assert_eq!(preview.profile_names, vec!["shop"]);
+        let apply: ClientsApplyRequest =
+            serde_json::from_str(&example("<!-- example: apply-request -->")).unwrap();
+        assert_eq!(apply.apply_keys, vec!["claude-desktop"]);
+        assert_eq!(apply.preview.diffs.len(), 1);
+        for key in &preview.client_keys {
+            assert!(
+                crate::client_targets::mergeable_targets()
+                    .iter()
+                    .any(|t| t.key == key.as_str()),
+                "unknown client key in doc example: {key}"
+            );
+        }
+    }
 }

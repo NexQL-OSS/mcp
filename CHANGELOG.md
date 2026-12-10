@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--http-max-sessions` (`NEXQL_MCP_HTTP_MAX_SESSIONS`, default 256) and `--http-session-ttl-secs` (`NEXQL_MCP_HTTP_SESSION_TTL_SECS`, default 3600) bound the HTTP session store. Starting a session at the cap evicts the least recently used one, and a session idle past the TTL is dropped. Either way the client gets the same 404 as for an unknown `Mcp-Session-Id` and re-initializes. `0` disables a limit. This closes the "no LRU eviction cap" gap noted in earlier releases.
 - Per-column unmask: a profile's `unmask_columns = ["customers.users.email"]` shows that column while every other personal-data mask stays on. It never unmasks a `pii_columns` entry or a secret-looking name, follows lineage through aliases, subqueries, CTEs and views, and cannot be set from a project config. `doctor` lists unmasked columns (and entries that have no effect) on their own line. Library additions: `nexql_policy::is_unmasked_column`, `column_should_redact_with_unmask`, `analyze_output_lineage_with_unmask` and `UnmaskedLineage`; `PolicyFilter` is unchanged.
 
+- `docs/setup-api.md` documents the request and response bodies of the setup server's `GET /api/v1/clients/entries`, `POST /api/v1/clients/preview` and `POST /api/v1/clients/apply`, with a curl example each. The README's agent note links to it. A test parses the page's request examples into the real request types.
+- `SECURITY.md` has a "Prompt injection and untrusted data" section: what the server does when the model follows instructions found in rows, comments or names, and what it cannot do.
+
 ### Security
 - A project config (`.nexql/config.toml`, `.nexql-mcp.toml`) that sets `unmask_columns`, `personal_data_heuristics` or `sensitive_name_heuristics` now gets a "forbidden field" warning. They were already ignored there; now the user is told.
 

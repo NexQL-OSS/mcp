@@ -69,7 +69,7 @@ To do:
 10. **CLI help.**
     - Most flags have no help text (`--profile`, `--host`, `--stdio`, `--http`, `--max-rows`, …).
     - `setup --no-open` is documented as "Open the setup UI in the default browser" (inverted).
-11. **Setup HTTP API.** The README tells agents to call `POST /api/v1/clients/preview`, but the body shape (`client_keys`, `copy_only_keys`, `profile_names`, `launch`) is undocumented. I hit 4 rounds of 422 errors before getting a request accepted. Publish the schema or drop it from the README.
+11. **Setup HTTP API.** (Documented in `docs/setup-api.md`, overnight 2026-12-10.) The README tells agents to call `POST /api/v1/clients/preview`, but the body shape (`client_keys`, `copy_only_keys`, `profile_names`, `launch`) is undocumented. I hit 4 rounds of 422 errors before getting a request accepted. Publish the schema or drop it from the README.
 12. **Logs.** They land in `~/.config/nexql-mcp/logs` (config dir rather than the state dir) and say only `error connecting to server`, with no host or reason.
 
 ## P1: how well natural-language querying works (as the model sees it)
@@ -105,7 +105,7 @@ Things that worked well and should be kept:
 - [ ] **README diet.** It lists 9 install methods. Two are unavailable (PyPI wheels "not published yet", no Homebrew tap). For the public, show 2 paths (Claude Desktop .mcpb; ChatGPT/Claude web via remote URL) and move the rest to docs.
 - [ ] **Directory listings** (Anthropic connector directory, ChatGPT apps). These need a hosted remote URL, a privacy policy, a support contact, accurate tool annotations (#14), a logo and a test account.
 - [ ] **Data-flow consent.** In remote mode, query results go to OpenAI or Anthropic. Say so in setup.
-- [ ] **Prompt-injection threat model** in SECURITY.md: DB rows are untrusted input to the model.
+- [x] **Prompt-injection threat model** in SECURITY.md: DB rows are untrusted input to the model (overnight 2026-12-10).
 - [ ] **Per-user query audit log** that users can review.
 - [ ] **`nexql-mcp demo`** with a bundled sample DB, so people can try it without connecting production.
 - [ ] Optional crash/usage telemetry (opt-in), so you can see where setup fails.
