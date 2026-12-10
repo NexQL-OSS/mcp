@@ -234,13 +234,10 @@ pub fn is_personal_data_column_name(column: &str) -> bool {
         ];
         return PERSON.contains(&segments[segments.len() - 2]);
     }
-    if matches!(
+    matches!(
         joined.as_str(),
         "firstname" | "lastname" | "fullname" | "username"
-    ) {
-        return true;
-    }
-    false
+    )
 }
 
 /// Configured PII or (when enabled) a sensitive column name.
