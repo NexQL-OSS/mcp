@@ -9,7 +9,7 @@ use std::sync::{Arc, RwLock};
 
 use deadpool_postgres::{Object, Pool};
 use nexql_conn::{
-    ConnectionParams, PoolOptions, ProfileConfig, ResolvedConnection, checkout_guarded,
+    ConnectionParams, PoolOptions, ProfileConfig, ResolvedConnection, checkout_guarded_with_target,
     create_pool, resolve_profile,
 };
 use nexql_index::{IndexBuildGate, IndexStore};
@@ -475,11 +475,19 @@ impl ToolSession {
         Ok(())
     }
 
+    /// Settings the pool for `connection_id`/`database` is built from, for
+    /// naming the target in connection errors.
+    fn target_params(&self, connection_id: &str, database: &str) -> ConnectionParams {
+        self.connections()
+            .into_iter()
+            .find(|c| c.id == connection_id)
+            .map(|c| params_for_database(&c.params, database))
+            .unwrap_or_default()
+    }
+
     pub async fn checkout(&self) -> Result<Object, ToolError> {
-        let key = {
-            let g = self.inner.read().await;
-            pool_key(&g.active_id, &g.database)
-        };
+        let (active_id, database) = self.active_context().await;
+        let key = pool_key(&active_id, &database);
         let pool = self
             .pools
             .read()
@@ -488,7 +496,8 @@ impl ToolSession {
             .cloned()
             .ok_or_else(|| ToolError::Execution("no active pool".into()))?;
         let pool_opts = self.pool_opts();
-        Ok(checkout_guarded(&pool, &pool_opts).await?)
+        let params = self.target_params(&active_id, &database);
+        Ok(checkout_guarded_with_target(&pool, &pool_opts, &params).await?)
     }
 
     pub fn connection_policy(&self, connection_id: &str) -> Option<ConnectionPolicy> {
@@ -613,7 +622,8 @@ impl ToolSession {
                         .ok_or_else(|| ToolError::Execution("no pool for scoped context".into()))?
                 };
                 let pool_opts = self.pool_opts_for(&ctx.connection_id);
-                let client = checkout_guarded(&pool, &pool_opts).await?;
+                let params = self.target_params(&ctx.connection_id, &ctx.database);
+                let client = checkout_guarded_with_target(&pool, &pool_opts, &params).await?;
                 Ok((client, ctx.clone()))
             }
         }

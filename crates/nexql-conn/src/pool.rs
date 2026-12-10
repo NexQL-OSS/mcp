@@ -29,6 +29,78 @@ impl Default for PoolOptions {
     }
 }
 
+/// `user@host:port/dbname` for logs and error messages. Built from the parsed
+/// config, so it never contains the password or the URL's query string.
+pub fn connection_target(params: &ConnectionParams) -> String {
+    let Ok(config) = pg_config_from_params(params) else {
+        return "<unparseable connection settings>".into();
+    };
+    let host = config
+        .get_hosts()
+        .first()
+        .map(|h| match h {
+            tokio_postgres::config::Host::Tcp(name) => name.clone(),
+            #[cfg(unix)]
+            tokio_postgres::config::Host::Unix(path) => path.display().to_string(),
+        })
+        .unwrap_or_else(|| "localhost".into());
+    let port = config.get_ports().first().copied().unwrap_or(5432);
+    let db = config
+        .get_dbname()
+        .map(str::to_owned)
+        .or_else(|| config.get_user().map(str::to_owned))
+        .unwrap_or_else(|| "postgres".into());
+    match config.get_user() {
+        Some(user) => format!("{user}@{host}:{port}/{db}"),
+        None => format!("{host}:{port}/{db}"),
+    }
+}
+
+/// Why a connection attempt failed, without the generic wrapper text:
+/// the server's message (`password authentication failed for user …`) or
+/// the I/O cause (`Connection refused (os error 111)`).
+pub fn postgres_error_reason(e: &tokio_postgres::Error) -> String {
+    if e.as_db_error().is_some() {
+        return crate::error::format_postgres_error(e);
+    }
+    let mut parts = vec![e.to_string()];
+    let mut source = std::error::Error::source(e);
+    while let Some(err) = source {
+        let text = err.to_string();
+        if !text.is_empty() && !parts.contains(&text) {
+            parts.push(text);
+        }
+        source = err.source();
+    }
+    parts.join(": ")
+}
+
+/// [`postgres_error_reason`] for a pool checkout failure.
+pub fn pool_error_reason(e: &deadpool_postgres::PoolError) -> String {
+    match e {
+        deadpool_postgres::PoolError::Backend(pg) => postgres_error_reason(pg),
+        other => other.to_string(),
+    }
+}
+
+/// Like [`checkout_guarded`], but a connection failure is logged and
+/// returned as `could not connect to <user@host:port/db>: <reason>`, where
+/// `params` are the settings the pool was built from.
+pub async fn checkout_guarded_with_target(
+    pool: &Pool,
+    opts: &PoolOptions,
+    params: &ConnectionParams,
+) -> Result<deadpool_postgres::Object, ConnError> {
+    let client = pool.get().await.map_err(|e| {
+        let target = connection_target(params);
+        let reason = pool_error_reason(&e);
+        tracing::error!(target_db = %target, reason = %reason, "postgres connection failed");
+        ConnError::Pool(format!("could not connect to {target}: {reason}"))
+    })?;
+    apply_session_guards(&client, opts).await?;
+    Ok(client)
+}
+
 /// Create a deadpool for the resolved connection params (NoTls or rustls per sslmode).
 pub async fn create_pool(params: &ConnectionParams, opts: &PoolOptions) -> Result<Pool, ConnError> {
     let pg_config = pg_config_from_params(params)?;
@@ -134,13 +206,21 @@ pub async fn checkout_guarded(
     Ok(client)
 }
 
+fn log_connect_failure(params: &ConnectionParams, e: &tokio_postgres::Error) {
+    tracing::error!(
+        target_db = %connection_target(params),
+        reason = %postgres_error_reason(e),
+        "postgres connection failed"
+    );
+}
+
 /// One-shot connect (supports rustls when sslmode requires TLS).
 pub async fn connect_once(params: &ConnectionParams) -> Result<Client, ConnError> {
     let config = pg_config_from_params(params)?;
     if connection_needs_tls(params) {
         let tls = build_rustls_connector(params)?;
         let (client, conn) = config.connect(tls).await.map_err(|e| {
-            tracing::error!(error = %e, "postgres connection failed");
+            log_connect_failure(params, &e);
             ConnError::Postgres(e)
         })?;
         tokio::spawn(async move {
@@ -151,7 +231,7 @@ pub async fn connect_once(params: &ConnectionParams) -> Result<Client, ConnError
         Ok(client)
     } else {
         let (client, conn) = config.connect(NoTls).await.map_err(|e| {
-            tracing::error!(error = %e, "postgres connection failed");
+            log_connect_failure(params, &e);
             ConnError::Postgres(e)
         })?;
         tokio::spawn(async move {
@@ -363,5 +443,138 @@ mod tests {
         let _b = checkout_guarded(&pool, &opts).await.unwrap();
         assert_eq!(pool.status().max_size, 2);
         assert_eq!(pool.status().size, 2);
+    }
+
+    /// Collects `tracing` output for the current thread.
+    #[derive(Clone, Default)]
+    struct LogBuf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogBuf {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl LogBuf {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+        fn install(&self) -> tracing::subscriber::DefaultGuard {
+            let buf = self.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(move || buf.clone())
+                .with_ansi(false)
+                .finish();
+            tracing::subscriber::set_default(subscriber)
+        }
+    }
+
+    const TEST_PASSWORD: &str = "Tr0ub4dor-overnight-pw";
+
+    #[test]
+    fn connection_target_never_contains_password() {
+        let params = params_from_url(&format!(
+            "postgres://app:{TEST_PASSWORD}@db.example.com:6543/shop?sslmode=disable&password={TEST_PASSWORD}"
+        ))
+        .unwrap();
+        let target = connection_target(&params);
+        assert_eq!(target, "app@db.example.com:6543/shop");
+        assert!(!target.contains(TEST_PASSWORD));
+    }
+
+    #[tokio::test]
+    async fn refused_connection_names_target_and_reason() {
+        // A port nothing listens on.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let params = params_from_url(&format!(
+            "postgres://app:{TEST_PASSWORD}@127.0.0.1:{port}/shop?sslmode=disable"
+        ))
+        .unwrap();
+        let logs = LogBuf::default();
+        let _guard = logs.install();
+        let opts = PoolOptions::default();
+        let pool = create_pool(&params, &opts).await.unwrap();
+        let err = checkout_guarded_with_target(&pool, &opts, &params)
+            .await
+            .unwrap_err()
+            .to_string();
+        let target = format!("app@127.0.0.1:{port}/shop");
+        assert!(
+            err.contains(&format!("could not connect to {target}")),
+            "{err}"
+        );
+        assert!(err.to_lowercase().contains("refused"), "{err}");
+
+        let once = connect_once(&params).await.unwrap_err().to_string();
+        assert!(once.to_lowercase().contains("refused"), "{once}");
+
+        let log = logs.text();
+        assert!(log.contains(&target), "{log}");
+        assert!(log.to_lowercase().contains("refused"), "{log}");
+        for text in [&err, &once, &log] {
+            assert!(!text.contains(TEST_PASSWORD), "password leaked: {text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn bad_password_names_target_and_reason() {
+        let Some(pg) = start_temp_pg() else {
+            eprintln!("skip: initdb/postgres unavailable");
+            return;
+        };
+        // The temp server trusts everyone; require a password for `app`.
+        let admin = connect_once(&params_from_url(&pg.url).unwrap())
+            .await
+            .unwrap();
+        let hba: String = admin.query_one("SHOW hba_file", &[]).await.unwrap().get(0);
+        admin
+            .batch_execute(&format!(
+                "COPY (VALUES ('host all spike 127.0.0.1/32 trust'), \
+                              ('host all all 127.0.0.1/32 scram-sha-256')) \
+                 TO '{hba}'; \
+                 SELECT pg_reload_conf(); \
+                 CREATE ROLE app LOGIN PASSWORD 'the-right-one';"
+            ))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let url = pg
+            .url
+            .replacen("spike@", &format!("app:{TEST_PASSWORD}@"), 1);
+        let params = params_from_url(&url).unwrap();
+        let logs = LogBuf::default();
+        let _guard = logs.install();
+        let opts = PoolOptions::default();
+        let pool = create_pool(&params, &opts).await.unwrap();
+        let err = checkout_guarded_with_target(&pool, &opts, &params)
+            .await
+            .unwrap_err()
+            .to_string();
+        let target = connection_target(&params);
+        assert!(target.starts_with("app@127.0.0.1:"), "{target}");
+        assert!(
+            err.contains(&format!("could not connect to {target}")),
+            "{err}"
+        );
+        assert!(err.contains("password authentication failed"), "{err}");
+
+        let once = connect_once(&params).await.unwrap_err().to_string();
+        assert!(once.contains("password authentication failed"), "{once}");
+
+        let log = logs.text();
+        assert!(log.contains(&target), "{log}");
+        assert!(log.contains("password authentication failed"), "{log}");
+        for text in [&err, &once, &log] {
+            assert!(!text.contains(TEST_PASSWORD), "password leaked: {text}");
+        }
     }
 }

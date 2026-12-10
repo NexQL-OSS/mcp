@@ -396,3 +396,32 @@ async fn client_sessions_keep_independent_context() {
     assert_eq!(db(a.session().clone()).await, "postgres");
     assert_eq!(db(b.session().clone()).await, "nexql_iso_other");
 }
+
+/// A tool call against a database that refuses connections tells the model
+/// which target failed and why, without the password.
+#[tokio::test]
+async fn refused_connection_error_names_target() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let password = "Tr0ub4dor-tools-pw";
+    let session = session_for(&format!(
+        "postgres://app:{password}@127.0.0.1:{port}/shop?sslmode=disable"
+    ))
+    .await;
+    let router = nexql_tools::ToolRouter::with_index_store(session, None);
+    let out = router
+        .call("run_select", serde_json::json!({"sql": "SELECT 1"}))
+        .await;
+    assert!(out.is_error, "{}", out.text);
+    assert!(
+        out.text
+            .contains(&format!("could not connect to app@127.0.0.1:{port}/shop")),
+        "{}",
+        out.text
+    );
+    assert!(out.text.to_lowercase().contains("refused"), "{}", out.text);
+    assert!(!out.text.contains(password), "{}", out.text);
+}

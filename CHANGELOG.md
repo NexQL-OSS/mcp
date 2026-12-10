@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project config (`.nexql/config.toml`, `.nexql-mcp.toml`) that sets `unmask_columns`, `personal_data_heuristics` or `sensitive_name_heuristics` now gets a "forbidden field" warning. They were already ignored there; now the user is told.
 
 ### Fixed
+- Connection failures name the target and the reason. Tool errors, startup, `doctor` and the log said only `error connecting to server` or `db error`. They now say e.g. `could not connect to app@db.internal:5432/shop: password authentication failed for user "app"` or `…: Connection refused (os error 111)`. The target is built from the parsed settings, so the password and URL query are never included. New in `nexql_conn`: `connection_target`, `postgres_error_reason`, `pool_error_reason`, `checkout_guarded_with_target`.
+- The setup wizard's keyring check left a `__setup_availability_probe__` entry in the OS keyring. It now removes it (new `nexql_conn::delete_keyring_password`).
+- The setup page and its profile list no longer show a connection URL as typed. A URL that still carries a password is shown without it, and its password source is reported as plain text instead of `none`.
 - Over HTTP, every session shared one tool session, so `switch_connection` in one chat moved every other chat to that connection. Each `Mcp-Session-Id` now has its own active connection, database, access policy and client capabilities; connection pools, the schema index and saved connections are still shared. Stdio is unchanged.
 
 ## [0.6.0] - 2026-10-31

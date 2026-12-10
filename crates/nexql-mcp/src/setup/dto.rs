@@ -57,6 +57,7 @@ impl ProfileListItem {
                 Some("encrypted_file") => "encrypted_file",
                 _ if p.password_file.is_some() => "file",
                 _ if p.password.is_some() => "inline",
+                _ if p.url.as_deref().is_some_and(url_has_password) => "inline",
                 _ => "none",
             }
         };
@@ -66,7 +67,8 @@ impl ProfileListItem {
             access_mode: p.access_mode.clone().unwrap_or_else(|| "read".into()),
             host_or_url: p
                 .url
-                .clone()
+                .as_deref()
+                .map(url_without_password)
                 .or_else(|| p.host.clone())
                 .unwrap_or_else(|| "(not set)".into()),
             host: p.host.clone(),
@@ -260,6 +262,25 @@ pub struct ImportRequest {
     pub toml: String,
 }
 
+/// True when a connection URL carries a password.
+fn url_has_password(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| u.password().is_some_and(|p| !p.is_empty()))
+}
+
+/// `url` with any password removed, for display. An unparseable URL is
+/// replaced rather than shown, since it may still hold a secret.
+fn url_without_password(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut u) => {
+            if u.password().is_some() {
+                let _ = u.set_password(None);
+            }
+            u.to_string()
+        }
+        Err(_) => "(connection URL)".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,5 +314,45 @@ mod tests {
             ProfileConfig::from(parsed).sensitive_name_heuristics,
             Some(false)
         );
+    }
+
+    #[test]
+    fn profile_summary_hides_url_password_and_reports_its_source() {
+        let p = ProfileConfig {
+            url: Some("postgres://app:Tr0ub4dor-dto-pw@db.example.com:5432/shop".into()),
+            ..Default::default()
+        };
+        let item = ProfileListItem::new("shop".into(), true, &p);
+        assert!(
+            !item.host_or_url.contains("Tr0ub4dor-dto-pw"),
+            "{}",
+            item.host_or_url
+        );
+        assert!(
+            item.host_or_url.contains("app@db.example.com"),
+            "{}",
+            item.host_or_url
+        );
+        assert_eq!(item.password_source, "inline");
+        let json = serde_json::to_string(&item).unwrap();
+        assert!(!json.contains("Tr0ub4dor-dto-pw"), "{json}");
+
+        let p = ProfileConfig {
+            url: Some("postgres://app@db.example.com/shop".into()),
+            credential_provider: Some("keyring".into()),
+            ..Default::default()
+        };
+        let item = ProfileListItem::new("shop".into(), true, &p);
+        assert_eq!(item.password_source, "keyring");
+
+        let p = ProfileConfig {
+            url: Some("postgres://app@db.example.com/shop".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            ProfileListItem::new("shop".into(), true, &p).password_source,
+            "none"
+        );
+        assert_eq!(url_without_password("not a url :pw@"), "(connection URL)");
     }
 }

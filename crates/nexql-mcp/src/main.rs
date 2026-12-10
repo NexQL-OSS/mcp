@@ -1088,6 +1088,21 @@ fn connection_infos(
         .collect()
 }
 
+/// A [`connect_once`] error that names the target (`user@host:port/db`)
+/// and the reason, never the password or URL.
+fn connect_failure_message(
+    params: &nexql_conn::ConnectionParams,
+    err: &nexql_conn::ConnError,
+) -> String {
+    let reason = match err {
+        nexql_conn::ConnError::Postgres(pg) => nexql_conn::postgres_error_reason(pg),
+        other => other.to_string(),
+    };
+    format!(
+        "could not connect to {}: {reason}",
+        nexql_conn::connection_target(params)
+    )
+}
 type BuiltHandler = (McpHandler, Arc<HandlerTemplate>, Arc<ToolSession>);
 
 async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error::Error>> {
@@ -1112,7 +1127,9 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
 
     let mut access_notice = None;
     if let Some(resolved) = active_resolved {
-        let client = connect_once(&resolved.params).await?;
+        let client = connect_once(&resolved.params)
+            .await
+            .map_err(|e| connect_failure_message(&resolved.params, &e))?;
         let row = client
             .query_one("SELECT current_setting('is_superuser')", &[])
             .await?;
@@ -1399,7 +1416,9 @@ async fn run_build_request(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let connection_id = req.connection_id.clone();
     let database = req.database.clone();
-    let client = connect_once(&resolved.params).await?;
+    let client = connect_once(&resolved.params)
+        .await
+        .map_err(|e| connect_failure_message(&resolved.params, &e))?;
     let store = IndexStore::new(default_index_root());
     let db = PgCatalogDb::new(&client);
 
@@ -2240,7 +2259,9 @@ async fn run_doctor(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         resolved.source, resolved.profile_name
     );
 
-    let client = connect_once(&resolved.params).await?;
+    let client = connect_once(&resolved.params)
+        .await
+        .map_err(|e| connect_failure_message(&resolved.params, &e))?;
     let version: String = client.query_one("SELECT version()", &[]).await?.get(0);
     println!(
         "connected: {}",
@@ -2698,6 +2719,21 @@ mod main_cli_tests {
         assert_eq!(masked, vec!["auth.sessions.token"]);
         assert!(masked_columns_summary(&off, &masked).contains("off (personal_data_heuristics"));
     }
+    #[test]
+    fn connect_failure_message_names_target_not_password() {
+        let params = nexql_conn::params_from_url(
+            "postgres://app:Tr0ub4dor-cli-pw@db.example.com:6543/shop?sslmode=disable",
+        )
+        .unwrap();
+        let msg =
+            connect_failure_message(&params, &nexql_conn::ConnError::Pool("timed out".into()));
+        assert_eq!(
+            msg,
+            "could not connect to app@db.example.com:6543/shop: pool error: timed out"
+        );
+        assert!(!msg.contains("Tr0ub4dor-cli-pw"));
+    }
+
     #[test]
     fn doctor_lists_unmasked_columns_separately() {
         let col = |s: &str, t: &str, c: &str| (s.to_string(), t.to_string(), c.to_string());
