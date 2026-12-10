@@ -84,7 +84,7 @@ A project's `.nexql/config.toml` picks a `default_profile` and can only **tighte
 | `NEXQL_MCP_OPEN_BROWSER` | `0` stops `add_database` opening its page by itself; you get the link instead. |
 | `NEXQL_MCP_LOG` | Log file path. |
 | `NEXQL_MCP_MANAGED` | Read-only "managed" mode without the profile-editing tools, for apps that manage connections themselves. |
-| `NEXQL_MCP_HTTP_TOKEN`, `NEXQL_MCP_HTTP_RATE_LIMIT` | See below. |
+| `NEXQL_MCP_HTTP_TOKEN`, `NEXQL_MCP_HTTP_RATE_LIMIT`, `NEXQL_MCP_HTTP_MAX_SESSIONS`, `NEXQL_MCP_HTTP_SESSION_TTL_SECS` | See below. |
 
 ## Running over HTTP
 
@@ -98,5 +98,7 @@ NEXQL_MCP_HTTP_TOKEN=a-long-random-string npx -y nexql-mcp@latest --profile prod
 - Clients send the token as `Authorization: Bearer <token>`.
 - It refuses to listen on anything but loopback without a token.
 - Each token (or each address, without one) may make 600 requests a minute. `--http-rate-limit 0` turns the limit off.
+- Each client session has its own active connection, so `switch_connection` in one chat doesn't move another.
+- At most 256 sessions are kept (`--http-max-sessions`); starting one more drops the least recently used. A session idle for an hour (`--http-session-ttl-secs 3600`) is dropped too. A client whose session was dropped gets 404 and starts a new one. `0` turns either limit off.
 
 Over HTTP on another machine, `add_database` can't show you a page, so it replies with a `nexql-mcp profile add …` command to run on that machine instead.

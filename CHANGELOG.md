@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `nexql_policy::ensure_readonly_sql(sql)` and `ensure_write_sql(mode, sql)` for embedders: they return `Err(PolicyError::SqlRejected)` for a rejected statement instead of `Ok(SqlDecision::Reject)`. `validate_readonly_sql` and `validate_write_sql` are unchanged, and their docs now say that `Ok(Reject)` is not an error. A caller that only checked for `Err` let `DELETE` and `DROP TABLE` through in read mode.
+- `--http-max-sessions` (`NEXQL_MCP_HTTP_MAX_SESSIONS`, default 256) and `--http-session-ttl-secs` (`NEXQL_MCP_HTTP_SESSION_TTL_SECS`, default 3600) bound the HTTP session store. Starting a session at the cap evicts the least recently used one, and a session idle past the TTL is dropped. Either way the client gets the same 404 as for an unknown `Mcp-Session-Id` and re-initializes. `0` disables a limit. This closes the "no LRU eviction cap" gap noted in earlier releases.
+
+### Fixed
+- Over HTTP, every session shared one tool session, so `switch_connection` in one chat moved every other chat to that connection. Each `Mcp-Session-Id` now has its own active connection, database, access policy and client capabilities; connection pools, the schema index and saved connections are still shared. Stdio is unchanged.
 
 ## [0.6.0] - 2026-10-31
 

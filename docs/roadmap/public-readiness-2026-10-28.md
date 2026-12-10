@@ -19,8 +19,8 @@ Target user: a non-developer who wants to add their database to **Claude** (Desk
 - To do:
   - [ ] OAuth 2.1 resource server: PKCE, Protected Resource Metadata, a `WWW-Authenticate` header on 401, and client registration via CIMD (plus DCR for older clients).
   - [ ] A way to get a public HTTPS URL. Either `nexql-mcp serve --public`, which wraps cloudflared or ngrok and prints the URL to paste, or a hosted gateway that users reach their DB through. A user's DB is usually on localhost or a private VPC, so a hosted gateway also needs an agent or tunnel.
-  - [ ] Per-session state over HTTP. Today one `ToolSession` backs every HTTP session, so `switch_connection` in one chat probably moves the others too. I didn't verify this.
-  - [ ] Session-store LRU/TTL cap (listed as not implemented in the README).
+  - [x] Per-session state over HTTP. Confirmed: one `ToolSession` backed every HTTP session, so `switch_connection` in one chat moved the others. Each `Mcp-Session-Id` now gets its own (overnight 2026-12-10).
+  - [x] Session-store LRU/TTL cap: `--http-max-sessions` (256) and `--http-session-ttl-secs` (3600).
   - [ ] Client docs: "Add to ChatGPT (Developer Mode → Connectors)" and "Add to Claude (Settings → Connectors → Add custom connector)".
 
 ### 2. Read-only mode on a superuser can read server files (exfiltration risk)

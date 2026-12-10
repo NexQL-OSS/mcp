@@ -71,14 +71,24 @@ struct ActivePolicy {
     pool_opts: PoolOptions,
 }
 
+/// One client's view of the configured connections.
+///
+/// Per client: the active connection and database ([`Self::active_context`]),
+/// the active policy, and the elicitation backend. Shared with every session
+/// made by [`Self::new_client_session`]: the connection registry, the
+/// connection pools, the index store and build gate, and stale-index marks.
+/// Stdio has one client and one `ToolSession`; HTTP makes one per
+/// `Mcp-Session-Id`.
 pub struct ToolSession {
-    connections: RwLock<Vec<ConnectionInfo>>,
+    connections: Arc<RwLock<Vec<ConnectionInfo>>>,
     /// `connection_id\0database` keys marked stale after DDL until index rebuild/refresh.
-    stale_index_keys: RwLock<HashSet<String>>,
+    stale_index_keys: Arc<RwLock<HashSet<String>>>,
     policy: RwLock<ActivePolicy>,
     /// Schema index root; `None` disables Phase 3 tools with an actionable error.
     pub index_store: Option<IndexStore>,
     inner: AsyncRwLock<SessionInner>,
+    /// Pools keyed by `connection_id\0database`, shared across client sessions.
+    pools: Arc<AsyncRwLock<HashMap<String, Pool>>>,
     /// Set by the binary after the MCP transport is wired up (see
     /// `crate::elicitation`) — `None` until then, and always `None` in tests
     /// that don't explicitly inject one via [`Self::set_elicitation_backend`].
@@ -129,7 +139,6 @@ pub fn policy_from_profile(
 struct SessionInner {
     active_id: String,
     database: String,
-    pools: HashMap<String, Pool>,
 }
 
 fn pool_key(connection_id: &str, database: &str) -> String {
@@ -316,19 +325,48 @@ impl ToolSession {
             .clone()
             .unwrap_or_else(|| "postgres".into());
         Ok(Arc::new(Self {
-            connections: RwLock::new(connections),
-            stale_index_keys: RwLock::new(HashSet::new()),
+            connections: Arc::new(RwLock::new(connections)),
+            stale_index_keys: Arc::new(RwLock::new(HashSet::new())),
             policy: RwLock::new(active_policy),
             index_store: Some(IndexStore::new(default_index_root())),
             inner: AsyncRwLock::new(SessionInner {
                 active_id: active,
                 database,
-                pools,
             }),
+            pools: Arc::new(AsyncRwLock::new(pools)),
             elicitation: RwLock::new(None),
             password_page: RwLock::new(None),
             index_builds: IndexBuildGate::new(),
         }))
+    }
+
+    /// A new client session over the same connections, pools and index.
+    ///
+    /// It starts at this session's current active connection, database and
+    /// policy. Switching connection in either session leaves the other
+    /// where it was. The elicitation backend is not copied (it belongs to
+    /// the client that negotiated it); the password page is.
+    pub async fn new_client_session(&self) -> Arc<Self> {
+        let (active_id, database) = self.active_context().await;
+        let policy = self
+            .policy
+            .read()
+            .map(|p| p.clone())
+            .unwrap_or_else(|e| e.into_inner().clone());
+        Arc::new(Self {
+            connections: self.connections.clone(),
+            stale_index_keys: self.stale_index_keys.clone(),
+            policy: RwLock::new(policy),
+            index_store: self.index_store.clone(),
+            inner: AsyncRwLock::new(SessionInner {
+                active_id,
+                database,
+            }),
+            pools: self.pools.clone(),
+            elicitation: RwLock::new(None),
+            password_page: RwLock::new(self.password_page()),
+            index_builds: self.index_builds.clone(),
+        })
     }
 
     /// Inject the elicitation backend — called once by the binary after the
@@ -416,26 +454,34 @@ impl ToolSession {
         self.apply_policy(&conn.policy);
         let pool_opts = self.pool_opts();
         let key = pool_key(connection_id, &target_db);
-        let mut g = self.inner.write().await;
-        if let std::collections::hash_map::Entry::Vacant(e) = g.pools.entry(key) {
-            let params = params_for_database(&conn.params, &target_db);
-            let pool = create_pool(&params, &pool_opts).await?;
-            e.insert(pool);
+        {
+            let mut pools = self.pools.write().await;
+            if let std::collections::hash_map::Entry::Vacant(e) = pools.entry(key) {
+                let params = params_for_database(&conn.params, &target_db);
+                let pool = create_pool(&params, &pool_opts).await?;
+                e.insert(pool);
+            }
         }
+        let mut g = self.inner.write().await;
         g.active_id = connection_id.to_string();
         g.database = target_db;
         Ok(())
     }
 
     pub async fn checkout(&self) -> Result<Object, ToolError> {
-        let g = self.inner.read().await;
-        let key = pool_key(&g.active_id, &g.database);
-        let pool = g
+        let key = {
+            let g = self.inner.read().await;
+            pool_key(&g.active_id, &g.database)
+        };
+        let pool = self
             .pools
+            .read()
+            .await
             .get(&key)
+            .cloned()
             .ok_or_else(|| ToolError::Execution("no active pool".into()))?;
         let pool_opts = self.pool_opts();
-        Ok(checkout_guarded(pool, &pool_opts).await?)
+        Ok(checkout_guarded(&pool, &pool_opts).await?)
     }
 
     pub fn connection_policy(&self, connection_id: &str) -> Option<ConnectionPolicy> {
@@ -518,13 +564,13 @@ impl ToolSession {
             })?;
         let pool_opts = self.pool_opts_for(&ctx.connection_id);
         let key = pool_key(&ctx.connection_id, &ctx.database);
-        let mut g = self.inner.write().await;
-        if g.pools.contains_key(&key) {
+        let mut pools = self.pools.write().await;
+        if pools.contains_key(&key) {
             return Ok(());
         }
         let params = params_for_database(&conn.params, &ctx.database);
         let pool = create_pool(&params, &pool_opts).await?;
-        g.pools.insert(key, pool);
+        pools.insert(key, pool);
         Ok(())
     }
 
@@ -546,8 +592,8 @@ impl ToolSession {
                 self.ensure_pool_for(ctx).await?;
                 let key = pool_key(&ctx.connection_id, &ctx.database);
                 let pool = {
-                    let g = self.inner.read().await;
-                    g.pools
+                    let pools = self.pools.read().await;
+                    pools
                         .get(&key)
                         .cloned()
                         .ok_or_else(|| ToolError::Execution("no pool for scoped context".into()))?
@@ -588,15 +634,15 @@ impl ToolSession {
             environment: None,
         };
         Arc::new(Self {
-            connections: RwLock::new(connections),
-            stale_index_keys: RwLock::new(HashSet::new()),
+            connections: Arc::new(RwLock::new(connections)),
+            stale_index_keys: Arc::new(RwLock::new(HashSet::new())),
             policy: RwLock::new(active_policy_from(&policy)),
             index_store,
             inner: AsyncRwLock::new(SessionInner {
                 active_id: active,
                 database,
-                pools: HashMap::new(),
             }),
+            pools: Arc::new(AsyncRwLock::new(HashMap::new())),
             elicitation: RwLock::new(None),
             password_page: RwLock::new(None),
             index_builds: IndexBuildGate::new(),

@@ -10,7 +10,7 @@ coverage lives in this repo.
 | Security (401, 405, 400, 413, rate limit) | `nexql-proto` HTTP (`http.rs`) | Covered |
 | Protocol & Tool Dispatching | `nexql-tools` + `scripts/local_mcp_smoke.sh` | Covered |
 | Spec Hardening (session issuance/reuse/DELETE) | `nexql-proto` HTTP (`http.rs::tests`) | Covered |
-| Spec Hardening (session LRU eviction cap) | Not implemented — session store is unbounded | Open |
+| Spec Hardening (session LRU eviction cap, idle TTL, per-session state) | `nexql-proto` HTTP (`http.rs::tests`), `nexql-tools` `session_switch.rs` | Covered |
 | Resources & Prompts | `nexql-tools` resources/prompts | Covered |
 | Monitoring Tools | `nexql-tools` exec | Covered |
 | Pre-cutover index layout | `nexql-index` `pre_cutover_compat` | Covered |

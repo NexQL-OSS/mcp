@@ -183,6 +183,26 @@ struct TransportArgs {
         default_value_t = 600
     )]
     http_rate_limit: u32,
+
+    /// Maximum live HTTP sessions. Starting one more evicts the least
+    /// recently used session, whose client then re-initializes. `0` disables
+    /// the cap. Env: `NEXQL_MCP_HTTP_MAX_SESSIONS`.
+    #[arg(
+        long = "http-max-sessions",
+        env = "NEXQL_MCP_HTTP_MAX_SESSIONS",
+        default_value_t = 256
+    )]
+    http_max_sessions: usize,
+
+    /// Seconds an HTTP session may sit idle before its id is forgotten (the
+    /// client gets 404 and re-initializes). `0` disables expiry.
+    /// Env: `NEXQL_MCP_HTTP_SESSION_TTL_SECS`.
+    #[arg(
+        long = "http-session-ttl-secs",
+        env = "NEXQL_MCP_HTTP_SESSION_TTL_SECS",
+        default_value_t = 3600
+    )]
+    http_session_ttl_secs: u64,
 }
 
 #[derive(clap::Args, Default)]
@@ -1068,7 +1088,9 @@ fn connection_infos(
         .collect()
 }
 
-async fn build_mcp_handler(cli: &Cli) -> Result<McpHandler, Box<dyn std::error::Error>> {
+type BuiltHandler = (McpHandler, Arc<HandlerTemplate>, Arc<ToolSession>);
+
+async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error::Error>> {
     migrate_legacy_secrets(cli);
     let resolved_list = nexql_conn::resolve_all(&resolve_inputs(cli))?;
     let active_resolved = resolved_list.first();
@@ -1184,47 +1206,92 @@ async fn build_mcp_handler(cli: &Cli) -> Result<McpHandler, Box<dyn std::error::
         (None, Arc::default())
     };
 
-    let tools = Arc::new(RouterBackend { router, update });
-
-    let mut handler = McpHandler::new(tools)
-        .with_prompts(Arc::new(StaticPromptBackend))
-        .with_server_title("NexQL Postgres MCP");
-    if let Some(line) = update_line {
-        handler = handler.with_instructions_note(line);
-    }
-
-    if let Some(store) = session.index_store.clone() {
-        handler = handler
-            .with_resources(Arc::new(IndexResourceBackend {
-                provider: ResourceProvider::new(store.clone()),
-            }))
-            .with_completions(Arc::new(IndexCompletionBackend {
-                provider: CompletionsProvider::new(store),
-                session: session.clone(),
-            }));
-    }
-
-    // Wire real human-in-the-loop confirmation for destructive DDL
-    // (apply_ddl's CRITICAL-risk gate) — `handler.clone()` is a cheap shared
-    // handle (see McpHandler's Clone impl doc comment); it keeps working
-    // once the transport loop calls `set_outbound_tx` on the original,
-    // since both share the same underlying state.
-    session.set_elicitation_backend(Arc::new(McpElicitationAdapter {
-        handler: handler.clone(),
-    }));
+    let template = HandlerTemplate {
+        router,
+        update,
+        update_line,
+    };
 
     // add_database asks for the password on a page on 127.0.0.1, so only
     // offer it where the human is on this machine: stdio, or HTTP on loopback.
+    // Set before any client session is made, so HTTP sessions inherit it.
     if !cli.transport.http || is_loopback_bind(&cli.transport.bind) {
         let open_browser = std::env::var("NEXQL_MCP_OPEN_BROWSER").map_or(true, |v| v != "0");
         session.set_password_page(Arc::new(password_page::LocalPasswordPage { open_browser }));
     }
 
-    Ok(handler)
+    let handler = template.assemble(
+        session.clone(),
+        template.router.for_session(session.clone()),
+    );
+    Ok((handler, Arc::new(template), session))
+}
+
+/// What every client session's [`McpHandler`] is built from: the configured
+/// router (tool list, notices, semantic search) and the update notice.
+struct HandlerTemplate {
+    router: ToolRouter,
+    update: Arc<update_check::PendingNotice>,
+    update_line: Option<String>,
+}
+
+impl HandlerTemplate {
+    /// A handler for one client: `router` must be bound to `session`.
+    fn assemble(&self, session: Arc<ToolSession>, router: ToolRouter) -> McpHandler {
+        let tools = Arc::new(RouterBackend {
+            router,
+            update: self.update.clone(),
+        });
+
+        let mut handler = McpHandler::new(tools)
+            .with_prompts(Arc::new(StaticPromptBackend))
+            .with_server_title("NexQL Postgres MCP");
+        if let Some(line) = &self.update_line {
+            handler = handler.with_instructions_note(line.clone());
+        }
+
+        if let Some(store) = session.index_store.clone() {
+            handler = handler
+                .with_resources(Arc::new(IndexResourceBackend {
+                    provider: ResourceProvider::new(store.clone()),
+                }))
+                .with_completions(Arc::new(IndexCompletionBackend {
+                    provider: CompletionsProvider::new(store),
+                    session: session.clone(),
+                }));
+        }
+
+        // Wire real human-in-the-loop confirmation for destructive DDL
+        // (apply_ddl's CRITICAL-risk gate) — `handler.clone()` is a cheap shared
+        // handle (see McpHandler's Clone impl doc comment); it keeps working
+        // once the transport loop calls `set_outbound_tx` on the original,
+        // since both share the same underlying state.
+        session.set_elicitation_backend(Arc::new(McpElicitationAdapter {
+            handler: handler.clone(),
+        }));
+        handler
+    }
+}
+
+/// HTTP: each `initialize` gets its own client session (active connection,
+/// policy, elicitation) over the shared pools and index.
+fn http_session_factory(
+    template: Arc<HandlerTemplate>,
+    base: Arc<ToolSession>,
+) -> nexql_proto::SessionFactory {
+    Arc::new(move || {
+        let template = template.clone();
+        let base = base.clone();
+        Box::pin(async move {
+            let session = base.new_client_session().await;
+            let router = template.router.for_session(session.clone());
+            template.assemble(session, router)
+        })
+    })
 }
 
 async fn run_stdio_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
-    let handler = build_mcp_handler(cli).await?;
+    let (handler, _template, _session) = build_mcp_handler(cli).await?;
     let server = StdioServer::from_handler(handler);
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
@@ -1240,7 +1307,7 @@ async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let handler = build_mcp_handler(cli).await?;
+    let (handler, template, session) = build_mcp_handler(cli).await?;
     let auth = HttpAuth {
         token: cli.transport.http_token.clone(),
     };
@@ -1257,7 +1324,12 @@ async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         cli.transport.http_port,
         auth,
     )
-    .with_rate_limit_per_min(cli.transport.http_rate_limit);
+    .with_rate_limit_per_min(cli.transport.http_rate_limit)
+    .with_session_factory(http_session_factory(template, session))
+    .with_max_sessions(cli.transport.http_max_sessions)
+    .with_session_ttl(Some(std::time::Duration::from_secs(
+        cli.transport.http_session_ttl_secs,
+    )));
     server.serve().await?;
     Ok(())
 }

@@ -161,6 +161,28 @@ impl ToolRouter {
         }
     }
 
+    /// The same router configuration (tool list, access notices, semantic
+    /// search, index override) bound to another client session, e.g. one
+    /// made by [`ToolSession::new_client_session`] for a new HTTP session.
+    /// `add_database` setups stay process-wide.
+    pub fn for_session(&self, session: Arc<ToolSession>) -> Self {
+        Self {
+            session,
+            index_override: self.index_override.clone(),
+            use_semantic: self.use_semantic,
+            embedder: self.embedder.clone(),
+            specs: self.specs.clone(),
+            managed_extension: self.managed_extension,
+            access_notices: self.access_notices.clone(),
+            setups: self.setups.clone(),
+        }
+    }
+
+    /// The client session this router acts on.
+    pub fn session(&self) -> &Arc<ToolSession> {
+        &self.session
+    }
+
     /// Enable semantic RRF fusion for `search_schema` (requires embeddings on disk + embedder).
     pub fn with_semantic(
         mut self,
