@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `nexql_policy::ensure_readonly_sql(sql)` and `ensure_write_sql(mode, sql)` for embedders: they return `Err(PolicyError::SqlRejected)` for a rejected statement instead of `Ok(SqlDecision::Reject)`. `validate_readonly_sql` and `validate_write_sql` are unchanged, and their docs now say that `Ok(Reject)` is not an error. A caller that only checked for `Err` let `DELETE` and `DROP TABLE` through in read mode.
+
 ## [0.6.0] - 2026-10-31
 
 ### Added

@@ -220,3 +220,8 @@ expect = "reject"
 [[case]]
 sql = "SELECT 1; --\nDELETE FROM t"
 expect = "reject"
+
+[[case]]
+sql = "EXPLAIN ANALYZE INSERT INTO t VALUES (1)"
+expect = "reject"
+note = "Desktop review: EXPLAIN ANALYZE executes the INSERT"

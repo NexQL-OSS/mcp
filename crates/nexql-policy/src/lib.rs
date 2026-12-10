@@ -28,6 +28,6 @@ pub use lineage::{
     analyze_output_lineage_resolved, analyze_output_lineage_with_views,
 };
 pub use sql::{
-    SqlDecision, enforce_read_table_policy, select_table_refs, validate_readonly_sql,
-    validate_write_sql,
+    SqlDecision, enforce_read_table_policy, ensure_readonly_sql, ensure_write_sql,
+    select_table_refs, validate_readonly_sql, validate_write_sql,
 };
