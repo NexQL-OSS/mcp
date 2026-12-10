@@ -118,6 +118,10 @@ pub struct SanitizedProfile {
     /// Same as above for the personal-data heuristics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub personal_data_heuristics: Option<bool>,
+    /// Columns exempt from the personal-data heuristics. Round-tripped so a
+    /// wizard save does not drop entries set in `config.toml`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmask_columns: Vec<String>,
     pub password_stored: bool,
     pub has_inline_password: bool,
 }
@@ -146,6 +150,7 @@ impl From<&ProfileConfig> for SanitizedProfile {
             credential_provider: p.credential_provider.clone(),
             sensitive_name_heuristics: p.sensitive_name_heuristics,
             personal_data_heuristics: p.personal_data_heuristics,
+            unmask_columns: p.unmask_columns.clone(),
             password_stored: matches!(
                 p.credential_provider.as_deref(),
                 Some("keyring") | Some("os_keyring") | Some("encrypted_file")
@@ -180,6 +185,7 @@ impl From<SanitizedProfile> for ProfileConfig {
             credential_provider: s.credential_provider,
             sensitive_name_heuristics: s.sensitive_name_heuristics,
             personal_data_heuristics: s.personal_data_heuristics,
+            unmask_columns: s.unmask_columns,
         }
     }
 }

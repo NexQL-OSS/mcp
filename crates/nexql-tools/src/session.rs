@@ -50,6 +50,10 @@ pub struct ConnectionPolicy {
     pub caps: PolicyCaps,
     pub filter: PolicyFilter,
     pub environment: Option<String>,
+    /// `schema.table.column` entries exempt from the personal-data
+    /// heuristics (profile `unmask_columns`). See
+    /// [`nexql_policy::is_unmasked_column`] for what they never exempt.
+    pub unmask_columns: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -133,6 +137,9 @@ pub fn policy_from_profile(
         caps,
         filter,
         environment: None,
+        unmask_columns: profile
+            .map(|p| p.unmask_columns.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -491,6 +498,13 @@ impl ToolSession {
             .map(|c| c.policy.clone())
     }
 
+    /// `unmask_columns` for `connection_id` (empty when unknown).
+    pub fn unmask_for(&self, connection_id: &str) -> Vec<String> {
+        self.connection_policy(connection_id)
+            .map(|p| p.unmask_columns)
+            .unwrap_or_default()
+    }
+
     pub fn filter_for(&self, connection_id: &str) -> PolicyFilter {
         self.connection_policy(connection_id)
             .map(|p| p.filter)
@@ -632,6 +646,7 @@ impl ToolSession {
             caps: PolicyCaps::default(),
             filter,
             environment: None,
+            unmask_columns: Vec::new(),
         };
         Arc::new(Self {
             connections: Arc::new(RwLock::new(connections)),

@@ -9,7 +9,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use nexql_policy::{
     CatalogColumn, ObjectRef, PII_REDACTED, PolicyFilter, UnresolvedRelation, ViewBody,
-    analyze_output_lineage_with_views, column_matches_pii_policy, column_should_redact,
+    analyze_output_lineage_with_unmask, column_matches_pii_policy,
+    column_should_redact_with_unmask, is_sensitive_column_name,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -330,26 +331,44 @@ pub async fn sensitive_output_names(
     sql: &str,
     filter: &PolicyFilter,
 ) -> Result<Vec<String>, crate::error::ToolError> {
+    sensitive_output_names_with_unmask(client, sql, filter, &[])
+        .await
+        .map(|(redact, _)| redact)
+}
+
+/// [`sensitive_output_names`] honouring `unmask` (profile `unmask_columns`).
+/// Returns `(redact, unmasked)`: names to redact, and output names that are
+/// direct references to an unmasked column (so a name heuristic must not
+/// mask them either).
+pub async fn sensitive_output_names_with_unmask(
+    client: &tokio_postgres::Client,
+    sql: &str,
+    filter: &PolicyFilter,
+    unmask: &[String],
+) -> Result<(Vec<String>, Vec<String>), crate::error::ToolError> {
     let analyze = |known: &[CatalogColumn],
                    schemas: &HashMap<String, String>,
                    views: &HashMap<String, ViewBody>| {
-        analyze_output_lineage_with_views(sql, filter, known, schemas, views)
+        analyze_output_lineage_with_unmask(sql, filter, unmask, known, schemas, views)
             .map_err(|err| crate::error::ToolError::Execution(err.to_string()))
     };
     let mut known = Vec::new();
     let mut schemas = HashMap::new();
     let views = load_view_bodies(client, sql).await?;
-    let mut lineage = analyze(&known, &schemas, &views)?;
-    if !lineage.unqualified_relations.is_empty() {
-        schemas = resolve_search_path_schemas(client, &lineage.unqualified_relations).await;
+    let mut analysis = analyze(&known, &schemas, &views)?;
+    if !analysis.lineage.unqualified_relations.is_empty() {
+        schemas =
+            resolve_search_path_schemas(client, &analysis.lineage.unqualified_relations).await;
         if !schemas.is_empty() {
-            lineage = analyze(&known, &schemas, &views)?;
+            analysis = analyze(&known, &schemas, &views)?;
         }
     }
-    if !lineage.unresolved_whole_rows.is_empty() {
-        known = load_relation_columns(client, &lineage.unresolved_whole_rows).await;
-        lineage = analyze(&known, &schemas, &views)?;
+    if !analysis.lineage.unresolved_whole_rows.is_empty() {
+        known = load_relation_columns(client, &analysis.lineage.unresolved_whole_rows).await;
+        analysis = analyze(&known, &schemas, &views)?;
     }
+    let unmasked = analysis.unmasked_names;
+    let lineage = analysis.lineage;
     if !lineage.rejections.is_empty() {
         return Err(crate::error::ToolError::Execution(
             lineage.rejections.join("; "),
@@ -366,7 +385,7 @@ pub async fn sensitive_output_names(
             "refusing whole-row output over {rels}: column list is unknown, so sensitive values could leak"
         )));
     }
-    Ok(lineage.redact_names)
+    Ok((lineage.redact_names, unmasked))
 }
 
 /// Views and matviews referenced by `sql`, including views nested in those
@@ -535,8 +554,28 @@ pub async fn metadata_sensitive_output_names(
     rows: &[tokio_postgres::Row],
     filter: &PolicyFilter,
 ) -> Vec<String> {
+    let (mut hard, soft) = metadata_output_hits(client, rows, filter, &[]).await;
+    for name in soft {
+        if !hard.iter().any(|h| h.eq_ignore_ascii_case(&name)) {
+            hard.push(name);
+        }
+    }
+    hard
+}
+
+/// Output names whose source column (from `RowDescription`) must be
+/// redacted, split into `(hard, soft)`. `hard`: configured `pii_columns` or
+/// a secret-looking name. `soft`: a personal-data name match only, which an
+/// `unmask_columns` entry can waive (directly here, or through lineage by
+/// the caller when the source is a view column).
+pub async fn metadata_output_hits(
+    client: &tokio_postgres::Client,
+    rows: &[tokio_postgres::Row],
+    filter: &PolicyFilter,
+    unmask: &[String],
+) -> (Vec<String>, Vec<String>) {
     let Some(row) = rows.first() else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut oids = Vec::new();
     let mut attnums = Vec::new();
@@ -553,7 +592,7 @@ pub async fn metadata_sensitive_output_names(
         output_names.push(col.name().to_owned());
     }
     if oids.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let found = match client
         .query(OUTPUT_COLUMN_META_SQL, &[&oids, &attnums])
@@ -565,24 +604,32 @@ pub async fn metadata_sensitive_output_names(
                 error = %err,
                 "result-column metadata lookup failed; AST lineage redaction still applies"
             );
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
     };
-    let mut redact: Vec<String> = Vec::new();
+    let mut hard: Vec<String> = Vec::new();
+    let mut soft: Vec<String> = Vec::new();
     for meta in found {
         let ord: i32 = meta.get(0);
         let schema: String = meta.get(1);
         let table: String = meta.get(2);
         let column: String = meta.get(3);
         let idx = usize::try_from(ord).unwrap_or(0).saturating_sub(1);
-        if column_should_redact(filter, &[ObjectRef::new(schema, table)], &column)
-            && let Some(output) = output_names.get(idx)
-            && !redact.iter().any(|name| name.eq_ignore_ascii_case(output))
-        {
-            redact.push(output.clone());
+        let tables = [ObjectRef::new(schema, table)];
+        if !column_should_redact_with_unmask(filter, unmask, &tables, &column) {
+            continue;
+        }
+        let Some(output) = output_names.get(idx) else {
+            continue;
+        };
+        let is_hard = column_matches_pii_policy(&filter.pii_columns, &tables, &column)
+            || (filter.sensitive_name_heuristics && is_sensitive_column_name(&column));
+        let bucket = if is_hard { &mut hard } else { &mut soft };
+        if !bucket.iter().any(|name| name.eq_ignore_ascii_case(output)) {
+            bucket.push(output.clone());
         }
     }
-    redact
+    (hard, soft)
 }
 
 /// Output keys that match the sensitive-name heuristics, regardless of lineage.

@@ -54,6 +54,13 @@ pub struct ProfileConfig {
     /// to return them unmasked; secrets stay masked either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub personal_data_heuristics: Option<bool>,
+    /// `schema.table.column` entries (matched like `pii_columns`) shown
+    /// despite the personal-data heuristics, e.g. `customers.users.email`.
+    /// Never unmasks a column listed in `pii_columns` or a secret-looking
+    /// name (`password*`, `*_hash`, `*token*`, `secret`, `ssn`). Only the
+    /// user's own config may set it; a project config cannot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmask_columns: Vec<String>,
 }
 
 impl ProfileConfig {
@@ -62,7 +69,8 @@ impl ProfileConfig {
     /// filled from `other`, so a partial `save_profile` call updates only
     /// the fields it names instead of wiping the rest.
     ///
-    /// `Vec` fields (`schemas`, `deny_schemas`, `deny_tables`, `pii_columns`)
+    /// `Vec` fields (`schemas`, `deny_schemas`, `deny_tables`, `pii_columns`,
+    /// `unmask_columns`)
     /// are inherited wholesale from `other` when `self`'s is empty, not
     /// merged element-by-element: a call that omits `deny_schemas` keeps the
     /// existing list, and a call that supplies `deny_schemas: []` explicitly
@@ -119,6 +127,9 @@ impl ProfileConfig {
         }
         if self.pii_columns.is_empty() {
             self.pii_columns = other.pii_columns.clone();
+        }
+        if self.unmask_columns.is_empty() {
+            self.unmask_columns = other.unmask_columns.clone();
         }
         if self.max_rows.is_none() {
             self.max_rows = other.max_rows;
@@ -190,6 +201,10 @@ const PROJECT_FORBIDDEN_KEYS: &[&str] = &[
     "sslkey",
     "sslrootcert",
     "credential_provider",
+    // Loosening masking settings: a project config may only tighten policy.
+    "unmask_columns",
+    "personal_data_heuristics",
+    "sensitive_name_heuristics",
 ];
 
 /// Load and sanitize a project config file.
@@ -775,6 +790,79 @@ deny_tables = ["users.*"]
                 .iter()
                 .any(|w| w.contains("forbidden field 'host'"))
         );
+    }
+
+    #[test]
+    fn project_config_cannot_unmask_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            r#"
+default_profile = "staging"
+pii_columns = ["crm.users.notes"]
+unmask_columns = ["crm.users.email"]
+personal_data_heuristics = false
+"#,
+        )
+        .unwrap();
+
+        let (cfg, warnings) = load_project_config(&path).unwrap();
+        // Tightening keys still load.
+        assert_eq!(cfg.pii_columns, vec!["crm.users.notes"]);
+        for key in ["unmask_columns", "personal_data_heuristics"] {
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("forbidden field '{key}'"))),
+                "{key}: {warnings:?}"
+            );
+        }
+        // The parsed project config has nowhere to carry them.
+        let round_trip = toml::to_string(&cfg).unwrap();
+        assert!(!round_trip.contains("unmask"), "{round_trip}");
+        assert!(!round_trip.contains("personal_data"), "{round_trip}");
+    }
+
+    #[test]
+    fn merge_from_inherits_unmask_columns_when_call_omits_them() {
+        let existing = ProfileConfig {
+            unmask_columns: vec!["crm.users.email".into()],
+            ..Default::default()
+        };
+        let mut call = ProfileConfig::default();
+        call.merge_from(&existing);
+        assert_eq!(call.unmask_columns, vec!["crm.users.email"]);
+
+        let mut call = ProfileConfig {
+            unmask_columns: vec!["crm.users.phone".into()],
+            ..Default::default()
+        };
+        call.merge_from(&existing);
+        assert_eq!(call.unmask_columns, vec!["crm.users.phone"]);
+    }
+
+    #[test]
+    fn unmask_columns_round_trip_and_default_empty() {
+        let cfg = ConfigFile::parse_str(
+            r#"
+[profiles.app]
+url = "postgres://localhost/app"
+unmask_columns = ["customers.users.email"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.profiles["app"].unmask_columns,
+            vec!["customers.users.email"]
+        );
+        let rendered = cfg.to_toml_string().unwrap();
+        assert!(rendered.contains("unmask_columns"), "{rendered}");
+
+        let old =
+            ConfigFile::parse_str("[profiles.app]\nurl = \"postgres://localhost/app\"\n").unwrap();
+        assert!(old.profiles["app"].unmask_columns.is_empty());
+        assert!(!old.to_toml_string().unwrap().contains("unmask_columns"));
     }
 
     #[test]

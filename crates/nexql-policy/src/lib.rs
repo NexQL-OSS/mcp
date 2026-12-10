@@ -21,11 +21,13 @@ pub use caps::{
 pub use error::PolicyError;
 pub use filter::{
     ObjectRef, PII_REDACTED, PolicyFilter, column_matches_pii_policy, column_should_redact,
-    configured_pii_names, is_personal_data_column_name, is_pii_column, is_sensitive_column_name,
+    column_should_redact_with_unmask, configured_pii_names, is_personal_data_column_name,
+    is_pii_column, is_sensitive_column_name, is_unmasked_column,
 };
 pub use lineage::{
-    CatalogColumn, OutputLineage, UnresolvedRelation, ViewBody, analyze_output_lineage,
-    analyze_output_lineage_resolved, analyze_output_lineage_with_views,
+    CatalogColumn, OutputLineage, UnmaskedLineage, UnresolvedRelation, ViewBody,
+    analyze_output_lineage, analyze_output_lineage_resolved, analyze_output_lineage_with_unmask,
+    analyze_output_lineage_with_views,
 };
 pub use sql::{
     SqlDecision, enforce_read_table_policy, ensure_readonly_sql, ensure_write_sql,

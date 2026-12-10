@@ -20,7 +20,7 @@ use pg_query::protobuf::{
 };
 
 use crate::error::PolicyError;
-use crate::filter::{PolicyFilter, configured_pii_names, is_pii_column};
+use crate::filter::{PolicyFilter, configured_pii_names, is_pii_column, is_unmasked_column};
 
 /// A column the caller already knows (from config, a prior catalog lookup,
 /// or `RowDescription` metadata).
@@ -107,9 +107,42 @@ pub fn analyze_output_lineage_with_views(
     schema_of: &HashMap<String, String>,
     views: &HashMap<String, ViewBody>,
 ) -> Result<OutputLineage, PolicyError> {
+    analyze_output_lineage_with_unmask(sql, filter, &[], known_columns, schema_of, views)
+        .map(|out| out.lineage)
+}
+
+/// [`OutputLineage`] plus the output names that [`analyze_output_lineage_with_unmask`]
+/// found to come straight from an `unmask_columns` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnmaskedLineage {
+    pub lineage: OutputLineage,
+    /// Result column names (aliases included) whose value is a direct
+    /// reference to an unmasked column, through aliases, subqueries, CTEs
+    /// and views. Callers that also mask by output *name* (personal-data
+    /// heuristics) should not mask these. Never contains a name in
+    /// `lineage.redact_names`.
+    pub unmasked_names: Vec<String>,
+}
+
+/// Like [`analyze_output_lineage_with_views`], with `unmask` listing
+/// `schema.table.column` entries exempt from the personal-data name
+/// heuristics (matched like `pii_columns`). An entry never exempts a
+/// configured `pii_columns` column or a secret-looking name
+/// (`password*`, `*_hash`, `*token*`, `secret`, `ssn`). With an empty
+/// `unmask` the result is the same as [`analyze_output_lineage_with_views`].
+pub fn analyze_output_lineage_with_unmask(
+    sql: &str,
+    filter: &PolicyFilter,
+    unmask: &[String],
+    known_columns: &[CatalogColumn],
+    schema_of: &HashMap<String, String>,
+    views: &HashMap<String, ViewBody>,
+) -> Result<UnmaskedLineage, PolicyError> {
     let parsed = parse(sql.trim()).map_err(|e| PolicyError::SqlParse(e.to_string()))?;
     let mut analysis = Analysis {
         filter,
+        unmask,
+        unmasked_out: Vec::new(),
         known: known_columns,
         schema_of,
         views,
@@ -160,11 +193,18 @@ pub fn analyze_output_lineage_with_views(
     }
     analysis.redact.sort();
     analysis.redact.dedup();
-    Ok(OutputLineage {
-        redact_names: analysis.redact,
-        rejections: analysis.rejections,
-        unresolved_whole_rows: analysis.unresolved,
-        unqualified_relations: analysis.unqualified,
+    let mut unmasked_names = analysis.unmasked_out;
+    unmasked_names.retain(|name| !analysis.redact.iter().any(|r| r.eq_ignore_ascii_case(name)));
+    unmasked_names.sort();
+    unmasked_names.dedup();
+    Ok(UnmaskedLineage {
+        lineage: OutputLineage {
+            redact_names: analysis.redact,
+            rejections: analysis.rejections,
+            unresolved_whole_rows: analysis.unresolved,
+            unqualified_relations: analysis.unqualified,
+        },
+        unmasked_names,
     })
 }
 
@@ -172,6 +212,10 @@ pub fn analyze_output_lineage_with_views(
 struct DerivedCol {
     name: String,
     tainted: bool,
+    /// The value is a direct reference to an `unmask_columns` entry, so the
+    /// personal-data name heuristic does not apply to this column's name.
+    /// Only ever set when `unmask` is non-empty.
+    unmasked: bool,
 }
 
 #[derive(Clone)]
@@ -214,6 +258,9 @@ enum Sensitivity {
 
 struct Analysis<'a> {
     filter: &'a PolicyFilter,
+    unmask: &'a [String],
+    /// Exported output names that are direct references to unmasked columns.
+    unmasked_out: Vec<String>,
     known: &'a [CatalogColumn],
     schema_of: &'a HashMap<String, String>,
     views: &'a HashMap<String, ViewBody>,
@@ -273,6 +320,8 @@ impl Analysis<'_> {
             for col in &cols {
                 if col.tainted {
                     self.push_redact(&col.name);
+                } else if col.unmasked {
+                    self.unmasked_out.push(col.name.clone());
                 }
             }
         }
@@ -566,6 +615,8 @@ impl Analysis<'_> {
                 for col in &cols {
                     if col.tainted {
                         self.push_redact(&col.name);
+                    } else if col.unmasked {
+                        self.unmasked_out.push(col.name.clone());
                     }
                 }
             }
@@ -573,6 +624,7 @@ impl Analysis<'_> {
         }
         let kind = self.eval_expr(val, scope);
         let tainted = self.kind_taints(kind, scope);
+        let unmasked = !tainted && self.column_ref_unmasked(val, scope);
         let name = if rt.name.is_empty() {
             expr_name(val)
         } else {
@@ -580,8 +632,90 @@ impl Analysis<'_> {
         };
         if export && tainted {
             self.push_redact(&name);
+        } else if export && unmasked {
+            self.unmasked_out.push(name.clone());
         }
-        vec![DerivedCol { name, tainted }]
+        vec![DerivedCol {
+            name,
+            tainted,
+            unmasked,
+        }]
+    }
+
+    /// True when `val` is a plain column reference whose source is an
+    /// unmasked table column, or a derived column that is itself unmasked.
+    /// An unqualified name must be unmasked in every relation that could
+    /// own it. Always false with no `unmask` entries.
+    fn column_ref_unmasked(&self, val: &Node, scope: &[Rel]) -> bool {
+        if self.unmask.is_empty() {
+            return false;
+        }
+        let Some(NodeEnum::ColumnRef(col)) = val.node.as_ref() else {
+            return false;
+        };
+        let parts: Option<Vec<&str>> = col
+            .fields
+            .iter()
+            .map(|f| match f.node.as_ref() {
+                Some(NodeEnum::String(s)) => Some(s.sval.as_str()),
+                _ => None,
+            })
+            .collect();
+        let Some(parts) = parts else {
+            return false;
+        };
+        match parts.as_slice() {
+            [name] => {
+                let mut owners = 0;
+                for rel in scope {
+                    if !self.rel_may_own(rel, name) {
+                        continue;
+                    }
+                    owners += 1;
+                    if !self.rel_column_unmasked(rel, name) {
+                        return false;
+                    }
+                }
+                owners > 0
+            }
+            [rel, column] => find_rel(scope, rel)
+                .is_some_and(|idx| self.rel_column_unmasked(&scope[idx], column)),
+            [schema, rel, column] => find_qualified(scope, schema, rel)
+                .is_some_and(|idx| self.rel_column_unmasked(&scope[idx], column)),
+            _ => false,
+        }
+    }
+
+    /// Could `rel` supply an unqualified column called `column`?
+    fn rel_may_own(&self, rel: &Rel, column: &str) -> bool {
+        match &rel.kind {
+            RelKind::Derived(cols) => cols.iter().any(|c| c.name.eq_ignore_ascii_case(column)),
+            RelKind::Opaque { .. } => true,
+            RelKind::Table => self
+                .known_columns(rel)
+                .is_none_or(|cols| cols.iter().any(|c| c.eq_ignore_ascii_case(column))),
+        }
+    }
+
+    fn rel_column_unmasked(&self, rel: &Rel, column: &str) -> bool {
+        match &rel.kind {
+            RelKind::Table => self.table_column_unmasked(rel, column),
+            RelKind::Derived(cols) => cols
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(column))
+                .is_some_and(|c| c.unmasked && !c.tainted),
+            RelKind::Opaque { .. } => false,
+        }
+    }
+
+    fn table_column_unmasked(&self, rel: &Rel, column: &str) -> bool {
+        !self.unmask.is_empty()
+            && is_unmasked_column(self.filter, self.unmask, &rel.schema, &rel.name, column)
+    }
+
+    /// Name heuristics for a column of table `rel`, minus unmasked columns.
+    fn table_name_is_sensitive(&self, rel: &Rel, column: &str) -> bool {
+        self.filter.name_is_sensitive(column) && !self.table_column_unmasked(rel, column)
     }
 
     fn kind_taints(&mut self, kind: ExprKind, scope: &[Rel]) -> bool {
@@ -1040,7 +1174,7 @@ impl Analysis<'_> {
                 match self.known_columns(rel) {
                     Some(cols) => {
                         if cols.iter().any(|c| c.eq_ignore_ascii_case(column)) {
-                            if self.filter.name_is_sensitive(column) {
+                            if self.table_name_is_sensitive(rel, column) {
                                 ColumnLookup::Sensitive
                             } else {
                                 ColumnLookup::Plain
@@ -1063,7 +1197,7 @@ impl Analysis<'_> {
             return false;
         }
         is_pii_column(&self.filter.pii_columns, &rel.schema, &rel.name, column)
-            || self.filter.name_is_sensitive(column)
+            || self.table_name_is_sensitive(rel, column)
     }
 
     fn rel_has_known_column(&self, rel: &Rel, column: &str) -> bool {
@@ -1087,7 +1221,15 @@ impl Analysis<'_> {
     }
 
     fn derived_is_sensitive(&self, col: &DerivedCol) -> bool {
-        col.tainted || self.filter.name_is_sensitive(&col.name)
+        if col.tainted {
+            return true;
+        }
+        if col.unmasked {
+            // Only the secret-name heuristic still applies to the name.
+            return self.filter.sensitive_name_heuristics
+                && crate::filter::is_sensitive_column_name(&col.name);
+        }
+        self.filter.name_is_sensitive(&col.name)
     }
 
     fn relation_sensitivity(&self, rel: &Rel) -> Sensitivity {
@@ -1119,7 +1261,7 @@ impl Analysis<'_> {
                             .iter()
                             .filter(|c| {
                                 pii.iter().any(|p| p.eq_ignore_ascii_case(c))
-                                    || self.filter.name_is_sensitive(c)
+                                    || self.table_name_is_sensitive(rel, c)
                             })
                             .cloned()
                             .collect();
@@ -1173,9 +1315,13 @@ impl Analysis<'_> {
             Sensitivity::Clean => self
                 .all_columns(rel)
                 .into_iter()
-                .map(|name| DerivedCol {
-                    name,
-                    tainted: false,
+                .map(|name| {
+                    let unmasked = self.rel_column_unmasked(rel, &name);
+                    DerivedCol {
+                        name,
+                        tainted: false,
+                        unmasked,
+                    }
                 })
                 .collect(),
             Sensitivity::Names(sensitive) => self.expand_named(rel, &sensitive),
@@ -1185,6 +1331,7 @@ impl Analysis<'_> {
                     .map(|name| DerivedCol {
                         name,
                         tainted: true,
+                        unmasked: false,
                     })
                     .collect()
             }
@@ -1199,13 +1346,19 @@ impl Analysis<'_> {
                 .map(|name| DerivedCol {
                     name: name.clone(),
                     tainted: true,
+                    unmasked: false,
                 })
                 .collect();
         }
         all.into_iter()
             .map(|name| {
                 let tainted = sensitive.iter().any(|s| s.eq_ignore_ascii_case(&name));
-                DerivedCol { name, tainted }
+                let unmasked = !tainted && self.rel_column_unmasked(rel, &name);
+                DerivedCol {
+                    name,
+                    tainted,
+                    unmasked,
+                }
             })
             .collect()
     }
@@ -1276,6 +1429,7 @@ fn merge_union(mut left: Vec<DerivedCol>, right: Vec<DerivedCol>) -> Vec<Derived
     for (idx, col) in right.into_iter().enumerate() {
         if let Some(existing) = left.get_mut(idx) {
             existing.tainted |= col.tainted;
+            existing.unmasked &= col.unmasked;
         } else {
             left.push(col);
         }
@@ -1855,5 +2009,143 @@ mod tests {
         )
         .unwrap();
         assert!(!l.rejections.is_empty(), "{l:?}");
+    }
+
+    // ---- unmask_columns ----
+
+    fn unmask_entries() -> Vec<String> {
+        vec![
+            "customers.users.email".into(),
+            "customers.users.password_hash".into(),
+            "customers.users.phone".into(),
+        ]
+    }
+
+    fn unmask_filter() -> PolicyFilter {
+        PolicyFilter {
+            // phone is both configured PII and listed in unmask: PII wins.
+            pii_columns: vec!["customers.users.phone".into()],
+            ..Default::default()
+        }
+    }
+
+    fn unmask_run(sql: &str) -> UnmaskedLineage {
+        analyze_output_lineage_with_unmask(
+            sql,
+            &unmask_filter(),
+            &unmask_entries(),
+            &[],
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .unwrap()
+    }
+
+    fn masked(out: &UnmaskedLineage, name: &str) -> bool {
+        out.lineage.redact_names.iter().any(|n| n == name)
+    }
+
+    fn shown(out: &UnmaskedLineage, name: &str) -> bool {
+        !masked(out, name) && out.unmasked_names.iter().any(|n| n == name)
+    }
+
+    #[test]
+    fn unmasked_column_visible_plain_alias_and_subquery() {
+        let out = unmask_run("SELECT email FROM customers.users");
+        assert!(shown(&out, "email"), "{out:?}");
+
+        let out = unmask_run("SELECT u.email AS contact FROM customers.users u");
+        assert!(shown(&out, "contact"), "{out:?}");
+
+        let out = unmask_run("SELECT s.email FROM (SELECT email FROM customers.users) s");
+        assert!(shown(&out, "email"), "{out:?}");
+
+        let out = unmask_run(
+            "WITH c AS (SELECT email AS e FROM customers.users) SELECT e AS email FROM c",
+        );
+        assert!(shown(&out, "email"), "{out:?}");
+    }
+
+    #[test]
+    fn unmask_does_not_cover_siblings_secrets_or_configured_pii() {
+        let out = unmask_run("SELECT email, first_name, password_hash, phone FROM customers.users");
+        assert!(shown(&out, "email"), "{out:?}");
+        // A sibling personal-data column is still masked by name.
+        assert!(!out.unmasked_names.iter().any(|n| n == "first_name"));
+        // Secrets listed in unmask stay masked.
+        assert!(!out.unmasked_names.iter().any(|n| n == "password_hash"));
+        // Configured PII listed in unmask stays masked.
+        assert!(masked(&out, "phone"), "{out:?}");
+        assert!(!out.unmasked_names.iter().any(|n| n == "phone"));
+    }
+
+    #[test]
+    fn unmask_applies_per_table_and_to_plain_references_only() {
+        // Same column name on another table is not unmasked.
+        let out = unmask_run("SELECT email FROM crm.leads");
+        assert!(masked(&out, "email"), "{out:?}");
+        // An unqualified name two tables could own stays masked.
+        let out = unmask_run("SELECT email FROM customers.users, crm.leads");
+        assert!(masked(&out, "email"), "{out:?}");
+        // An expression over the unmasked column is not a plain reference:
+        // not tainted, but the name heuristic is not waived for its output.
+        let out = unmask_run("SELECT lower(email) AS email FROM customers.users");
+        assert!(!out.unmasked_names.iter().any(|n| n == "email"), "{out:?}");
+        // Through a subquery an expression keeps its name heuristic.
+        let out =
+            unmask_run("SELECT s.email FROM (SELECT lower(email) AS email FROM customers.users) s");
+        assert!(masked(&out, "email"), "{out:?}");
+    }
+
+    #[test]
+    fn unmask_through_view() {
+        let mut views = HashMap::new();
+        views.insert(
+            "customers.v_users".to_string(),
+            ViewBody {
+                sql: "SELECT id, email, first_name FROM customers.users".into(),
+                columns: vec!["id".into(), "email".into(), "first_name".into()],
+            },
+        );
+        let out = analyze_output_lineage_with_unmask(
+            "SELECT email, first_name FROM customers.v_users",
+            &unmask_filter(),
+            &unmask_entries(),
+            &[],
+            &HashMap::new(),
+            &views,
+        )
+        .unwrap();
+        assert!(shown(&out, "email"), "{out:?}");
+        assert!(!out.unmasked_names.iter().any(|n| n == "first_name"));
+    }
+
+    #[test]
+    fn empty_unmask_matches_old_analysis() {
+        for sql in [
+            "SELECT email FROM customers.users",
+            "SELECT s.email FROM (SELECT email FROM customers.users) s",
+            "SELECT email AS contact, phone FROM customers.users",
+        ] {
+            let old = analyze_output_lineage_with_views(
+                sql,
+                &unmask_filter(),
+                &[],
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+            .unwrap();
+            let new = analyze_output_lineage_with_unmask(
+                sql,
+                &unmask_filter(),
+                &[],
+                &[],
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+            .unwrap();
+            assert_eq!(old, new.lineage, "{sql}");
+            assert!(new.unmasked_names.is_empty(), "{sql}");
+        }
     }
 }

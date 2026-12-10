@@ -2128,19 +2128,78 @@ const USER_COLUMNS_SQL: &str = "SELECT n.nspname::text, c.relname::text, a.attna
 
 /// `schema.table.column` for each column the profile masks by name or by
 /// `pii_columns`, skipping tables the policy hides.
+#[cfg(test)]
 fn masked_columns(
     filter: &nexql_policy::PolicyFilter,
     columns: impl IntoIterator<Item = (String, String, String)>,
 ) -> Vec<String> {
-    columns
-        .into_iter()
-        .filter(|(schema, table, column)| {
-            let tables = [nexql_policy::ObjectRef::new(schema.clone(), table.clone())];
-            filter.allows_table(schema, table)
-                && nexql_policy::column_should_redact(filter, &tables, column)
+    masked_and_unmasked_columns(filter, &[], columns).0
+}
+
+/// `(masked, unmasked)`: columns the profile masks, and columns the name
+/// heuristics would mask but `unmask_columns` shows.
+fn masked_and_unmasked_columns(
+    filter: &nexql_policy::PolicyFilter,
+    unmask: &[String],
+    columns: impl IntoIterator<Item = (String, String, String)>,
+) -> (Vec<String>, Vec<String>) {
+    let mut masked = Vec::new();
+    let mut unmasked = Vec::new();
+    for (schema, table, column) in columns {
+        if !filter.allows_table(&schema, &table) {
+            continue;
+        }
+        let tables = [nexql_policy::ObjectRef::new(schema.clone(), table.clone())];
+        if !nexql_policy::column_should_redact(filter, &tables, &column) {
+            continue;
+        }
+        let name = format!("{schema}.{table}.{column}");
+        if nexql_policy::column_should_redact_with_unmask(filter, unmask, &tables, &column) {
+            masked.push(name);
+        } else {
+            unmasked.push(name);
+        }
+    }
+    (masked, unmasked)
+}
+
+/// `unmask_columns` entries that have no effect because `pii_columns` or the
+/// secret-name heuristics take precedence.
+fn ignored_unmask_entries(filter: &nexql_policy::PolicyFilter, unmask: &[String]) -> Vec<String> {
+    unmask
+        .iter()
+        .filter(|entry| {
+            let mut parts = entry.splitn(3, '.');
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(schema), Some(table), Some(column)) => {
+                    !nexql_policy::is_unmasked_column(filter, unmask, schema, table, column)
+                }
+                _ => true,
+            }
         })
-        .map(|(schema, table, column)| format!("{schema}.{table}.{column}"))
+        .cloned()
         .collect()
+}
+
+fn unmasked_columns_summary(unmasked: &[String], ignored: &[String]) -> Option<String> {
+    if unmasked.is_empty() && ignored.is_empty() {
+        return None;
+    }
+    let mut out = format!(
+        "unmasked (unmask_columns): {}",
+        if unmasked.is_empty() {
+            "none".to_string()
+        } else {
+            unmasked.join(", ")
+        }
+    );
+    if !ignored.is_empty() {
+        out.push_str(&format!(
+            "; ignored (pii_columns or a secret name wins, or not schema.table.column): {}",
+            ignored.join(", ")
+        ));
+    }
+    Some(out)
 }
 
 fn masked_columns_summary(filter: &nexql_policy::PolicyFilter, cols: &[String]) -> String {
@@ -2236,11 +2295,16 @@ async fn run_doctor(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     apply_cli_schemas(&cli.access, &mut policy);
     match client.query(USER_COLUMNS_SQL, &[]).await {
         Ok(rows) => {
-            let cols = masked_columns(
+            let (cols, unmasked) = masked_and_unmasked_columns(
                 &policy.filter,
+                &policy.unmask_columns,
                 rows.iter().map(|r| (r.get(0), r.get(1), r.get(2))),
             );
             println!("{}", masked_columns_summary(&policy.filter, &cols));
+            let ignored = ignored_unmask_entries(&policy.filter, &policy.unmask_columns);
+            if let Some(line) = unmasked_columns_summary(&unmasked, &ignored) {
+                println!("{line}");
+            }
         }
         Err(e) => eprintln!("warning: could not list masked columns ({e})"),
     }
@@ -2633,6 +2697,51 @@ mod main_cli_tests {
         let masked = masked_columns(&off, columns);
         assert_eq!(masked, vec!["auth.sessions.token"]);
         assert!(masked_columns_summary(&off, &masked).contains("off (personal_data_heuristics"));
+    }
+    #[test]
+    fn doctor_lists_unmasked_columns_separately() {
+        let col = |s: &str, t: &str, c: &str| (s.to_string(), t.to_string(), c.to_string());
+        let columns = vec![
+            col("customers", "users", "email"),
+            col("customers", "users", "first_name"),
+            col("customers", "users", "password_hash"),
+            col("customers", "users", "phone"),
+        ];
+        let filter = nexql_policy::PolicyFilter {
+            pii_columns: vec!["customers.users.phone".into()],
+            ..Default::default()
+        };
+        let unmask = vec![
+            "customers.users.email".to_string(),
+            "customers.users.password_hash".to_string(),
+            "customers.users.phone".to_string(),
+            "not-a-column".to_string(),
+        ];
+        let (masked, unmasked) = masked_and_unmasked_columns(&filter, &unmask, columns);
+        assert_eq!(
+            masked,
+            vec![
+                "customers.users.first_name",
+                "customers.users.password_hash",
+                "customers.users.phone"
+            ]
+        );
+        assert_eq!(unmasked, vec!["customers.users.email"]);
+        let ignored = ignored_unmask_entries(&filter, &unmask);
+        assert_eq!(
+            ignored,
+            vec![
+                "customers.users.password_hash",
+                "customers.users.phone",
+                "not-a-column"
+            ]
+        );
+        let line = unmasked_columns_summary(&unmasked, &ignored).unwrap();
+        assert!(
+            line.starts_with("unmasked (unmask_columns): customers.users.email; ignored"),
+            "{line}"
+        );
+        assert!(unmasked_columns_summary(&[], &[]).is_none());
     }
 
     /// Guards the `--tools` help text against drifting from the real active tool

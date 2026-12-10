@@ -178,7 +178,7 @@ Done:
 Still open from this area:
 - `enums` in `orient` stays empty: the default `Structure` index depth does not profile values (#16, second bullet).
 - Index value profiles ignore `pii_columns` and the heuristics (`pii_excluded_columns` is always empty). It doesn't matter at the default depth, which stores no values, but deeper builds could store masked values.
-- No per-column unmask (e.g. keep `customers.users.email` visible while masking the rest). Today it is all-or-nothing per profile.
+- ~~No per-column unmask~~: `unmask_columns` landed (overnight 2026-12-10).
 - The wizard doesn't list the detected columns; `doctor` does.
 - The `.mcpb` one-click path and an OS-detecting install page (#4 second bullet), MCPB `user_config` (#8).
 - Output shape for chat apps (#19), argument-name consistency (#17), search ranking (#20).
@@ -223,7 +223,7 @@ All 9 correct; Q1, Q4 (16,075 at run time) and Q7 rechecked against the DB. 45 t
 Every call used the new argument names (`table`, `object`) with no argument errors.
 
 Still open:
-- Per-column unmask; the wizard doesn't list masked columns.
+- ~~Per-column unmask~~ (`unmask_columns`, overnight 2026-12-10); the wizard doesn't list masked columns.
 - A release so the live `.mcpb` carries the new form fields; deploy the site for `/install`.
 - Remote + OAuth (#1), README diet and directory listings (P2).
 

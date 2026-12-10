@@ -12,15 +12,15 @@ use nexql_index::{
 };
 use nexql_policy::{
     AccessMode, ObjectRef, PolicyCaps, PolicyFilter, SqlDecision, column_should_redact,
-    enforce_read_table_policy, select_table_refs, validate_readonly_sql,
+    enforce_read_table_policy, is_sensitive_column_name, select_table_refs, validate_readonly_sql,
 };
 use serde_json::{Value, json};
 
 use crate::catalog_guard::enforce_routine_guards;
 use crate::cell_json::{
     columnarize_read_payload, columnarize_row_arrays, ensure_redaction_names_present,
-    heuristic_output_names, metadata_sensitive_output_names, redact_named_columns_in_payload,
-    rows_to_json_array, sensitive_output_names,
+    heuristic_output_names, metadata_output_hits, redact_named_columns_in_payload,
+    rows_to_json_array, sensitive_output_names_with_unmask,
 };
 use crate::critique;
 use crate::error::ToolError;
@@ -75,6 +75,8 @@ struct ExecutionScope {
     ctx: ScopedContext,
     filter: PolicyFilter,
     caps: PolicyCaps,
+    /// Profile `unmask_columns` for this connection.
+    unmask: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -259,6 +261,7 @@ impl ToolRouter {
         Ok(ExecutionScope {
             filter: self.session.filter_for(&ctx.connection_id),
             caps: self.session.caps_for(&ctx.connection_id),
+            unmask: self.session.unmask_for(&ctx.connection_id),
             ctx,
         })
     }
@@ -2338,8 +2341,9 @@ impl ToolRouter {
             [schema, table] => (*schema, *table),
             _ => ("public", ref_),
         };
-        if column_should_redact(
-            &self.session.filter(),
+        if nexql_policy::column_should_redact_with_unmask(
+            &self.session.filter_for(&connection_id),
+            &self.session.unmask_for(&connection_id),
             &[ObjectRef::new(schema, table)],
             col,
         ) {
@@ -3914,6 +3918,7 @@ impl ToolRouter {
                     &rows,
                     ensure_structured_object(values),
                     &scope.filter,
+                    &scope.unmask,
                 )
                 .await?;
             return self
@@ -3953,6 +3958,7 @@ impl ToolRouter {
                 &rows[..keep_len],
                 ensure_structured_object(rows_to_json(&rows[..keep_len])),
                 &scope.filter,
+                &scope.unmask,
             )
             .await?;
         if let Some(obj) = payload.as_object_mut() {
@@ -4022,14 +4028,31 @@ impl ToolRouter {
         rows: &[tokio_postgres::Row],
         mut payload: Value,
         filter: &PolicyFilter,
+        unmask: &[String],
     ) -> Result<Value, ToolError> {
-        let mut names = sensitive_output_names(client, sql, filter).await?;
+        let (mut names, unmasked) =
+            sensitive_output_names_with_unmask(client, sql, filter, unmask).await?;
         if let Some(row) = rows.first() {
             let result_columns: Vec<&str> = row.columns().iter().map(|c| c.name()).collect();
             ensure_redaction_names_present(&names, &result_columns)?;
         }
-        names.extend(metadata_sensitive_output_names(client, rows, filter).await);
-        for extra in heuristic_output_names(&payload, filter) {
+        // An output that lineage traced straight to an `unmask_columns`
+        // entry skips the personal-data *name* checks below. Secret names
+        // and configured `pii_columns` still apply.
+        let waived = |name: &str| {
+            unmasked.iter().any(|u| u.eq_ignore_ascii_case(name))
+                && !(filter.sensitive_name_heuristics && is_sensitive_column_name(name))
+        };
+        let (hard, soft) = metadata_output_hits(client, rows, filter, unmask).await;
+        let extra = hard
+            .into_iter()
+            .chain(soft.into_iter().filter(|n| !waived(n)))
+            .chain(
+                heuristic_output_names(&payload, filter)
+                    .into_iter()
+                    .filter(|n| !waived(n)),
+            );
+        for extra in extra {
             if !names.iter().any(|name| name.eq_ignore_ascii_case(&extra)) {
                 names.push(extra);
             }
@@ -4401,6 +4424,7 @@ mod tests {
                 caps: PolicyCaps::default(),
                 filter: PolicyFilter::default(),
                 environment: None,
+                unmask_columns: Vec::new(),
             },
         }
     }
