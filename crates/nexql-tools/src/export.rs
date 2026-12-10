@@ -80,7 +80,7 @@ fn csv_cell(val: &Value) -> String {
         Value::Number(n) => n.to_string(),
         other => other.to_string(),
     };
-    if str.contains(',') || str.contains('\n') || str.contains('"') {
+    if str.contains([',', '\n', '\r', '"']) {
         csv_quote(&str)
     } else {
         str
@@ -133,6 +133,16 @@ fn sql_literal(val: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn csv_quotes_carriage_returns_and_leaves_nulls_empty() {
+        let rows = [json!({ "a": "x\ry", "b": null, "c": "p|q" })];
+        let cols = vec!["a".into(), "b".into(), "c".into()];
+        assert_eq!(
+            rows_to_csv(&rows, &cols),
+            "\"a\",\"b\",\"c\"\n\"x\ry\",,p|q\n"
+        );
+    }
 
     #[test]
     fn csv_escapes_quotes_and_commas() {

@@ -3814,6 +3814,7 @@ impl ToolRouter {
         columnar: bool,
         resolve_fks: bool,
         client: &deadpool_postgres::Object,
+        column_order: &[String],
     ) -> Result<ToolOutcome, ToolError> {
         if resolve_fks
             && let Some(store) = self.index_store()
@@ -3834,21 +3835,39 @@ impl ToolRouter {
 
         if format == RunSelectFormat::Csv {
             let row_objs = payload_to_row_objects(&payload);
-            let cols = columns_from_rows(&row_objs);
+            let cols = ordered_columns(column_order, columns_from_rows(&row_objs));
             let csv = rows_to_csv(&row_objs, &cols);
-            payload = json!({
+            let mut out = json!({
                 "format": "csv",
                 "csv": csv,
             });
+            carry_result_metadata(&payload, &mut out);
+            payload = out;
         } else if format == RunSelectFormat::Markdown {
-            let (cols, row_vecs) = payload_to_columnar(&payload);
+            let row_objs = payload_to_row_objects(&payload);
+            let (cols, row_vecs) = if row_objs.is_empty() {
+                payload_to_columnar(&payload)
+            } else {
+                let cols = ordered_columns(column_order, columns_from_rows(&row_objs));
+                let row_vecs = row_objs
+                    .iter()
+                    .map(|row| {
+                        cols.iter()
+                            .map(|c| row.get(c).cloned().unwrap_or(Value::Null))
+                            .collect()
+                    })
+                    .collect();
+                (cols, row_vecs)
+            };
             let md = rows_to_markdown(&cols, &row_vecs);
-            payload = json!({
+            let mut out = json!({
                 "format": "markdown",
                 "markdown": md,
                 "columns": cols,
                 "rows": row_vecs,
             });
+            carry_result_metadata(&payload, &mut out);
+            payload = out;
         } else if columnar {
             payload = columnarize_read_payload(payload);
         }
@@ -3930,6 +3949,7 @@ impl ToolRouter {
                     columnar,
                     resolve_fks,
                     &client,
+                    &result_column_names(&rows),
                 )
                 .await;
         };
@@ -3976,6 +3996,7 @@ impl ToolRouter {
             columnar,
             resolve_fks,
             &client,
+            &result_column_names(&rows[..keep_len]),
         )
         .await
     }
@@ -4104,6 +4125,50 @@ fn is_statement_timeout(err: &tokio_postgres::Error) -> bool {
     err.code()
         .map(|code| code.code() == "57014")
         .unwrap_or(false)
+}
+
+/// `present` columns in query order (`order`, from the result's
+/// `RowDescription`); anything not in `order` (e.g. keys added by FK
+/// resolution) follows in its existing order.
+fn ordered_columns(order: &[String], present: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(present.len());
+    for name in order {
+        if present.contains(name) && !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
+    for name in present {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// Paging and masking keys a reshaped (`csv` / `markdown`) result must keep,
+/// so the model still learns that rows were cut off or columns redacted.
+fn carry_result_metadata(from: &Value, to: &mut Value) {
+    const KEYS: &[&str] = &[
+        "limit",
+        "has_more",
+        "total_count",
+        "piiRedactedColumns",
+        "piiNote",
+    ];
+    let (Some(from), Some(to)) = (from.as_object(), to.as_object_mut()) else {
+        return;
+    };
+    for key in KEYS {
+        if let Some(v) = from.get(*key) {
+            to.insert((*key).to_string(), v.clone());
+        }
+    }
+}
+
+fn result_column_names(rows: &[tokio_postgres::Row]) -> Vec<String> {
+    rows.first()
+        .map(|r| r.columns().iter().map(|c| c.name().to_owned()).collect())
+        .unwrap_or_default()
 }
 
 fn payload_to_row_objects(payload: &Value) -> Vec<Value> {
