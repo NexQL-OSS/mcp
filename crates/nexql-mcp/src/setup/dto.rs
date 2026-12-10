@@ -360,7 +360,8 @@ mod tests {
     /// real request types, so the doc cannot drift from the API.
     #[test]
     fn setup_api_doc_examples_parse() {
-        let doc = include_str!("../../../../docs/setup-api.md");
+        // Windows checkouts may have CRLF line endings.
+        let doc = include_str!("../../../../docs/setup-api.md").replace("\r\n", "\n");
         let example = |marker: &str| -> String {
             let start = doc
                 .find(marker)
