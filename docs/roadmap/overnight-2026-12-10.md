@@ -13,6 +13,8 @@ PR: https://github.com/NexQL-OSS/mcp/pull/25 (branch `feat/overnight-2026-12-10`
 
 Final gate: `cargo fmt --all -- --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo test --workspace` with `NEXQL_REQUIRE_LIVE_PG=1` 544 passed / 0 failed / 0 ignored. `cargo check --workspace --features embeddings` clean. Public API of `nexql-policy`, `nexql-conn`, `nexql-index`: no removed or changed `pub` lines (additions only). `nexql-index` and `tests/golden` untouched.
 
+CI on the PR: `check` passes on Linux, macOS and Windows, along with `msrv`, `integration-smoke`, `perf`, `linux-portability` and `version-check`. Two fixes were needed after the first push: clippy 1.100 (newer than the local toolchain) flagged `needless_bool` in pre-existing code in `filter.rs`, and the setup-api doc test assumed LF line endings on Windows. `audit` and `deny` fail on RustSec advisories (zip, chrono unmaintained, serde-related, …) in existing dependencies, exactly as on `main` (`2b142d6`); this PR adds no dependencies, so they are not addressed here.
+
 ## Open questions for Richie
 
 1. **`PolicyFilter` and `ProfileConfig` fields.** I kept `PolicyFilter` unchanged and passed `unmask_columns` beside it through new functions, because any new field breaks an exhaustive struct literal in Desktop. `ProfileConfig` did get `unmask_columns` (serde default), which the constraints allowed, but it breaks an exhaustive `ProfileConfig { … }` literal the same way (one in `setup/dto.rs` here). Does Desktop build either struct without `..Default::default()`? If so, `ProfileConfig` needs the same treatment, and both should get `#[non_exhaustive]` or constructors in the next breaking release.
