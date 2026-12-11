@@ -220,8 +220,27 @@ pub(crate) fn open_browser(url: &str) -> std::io::Result<()> {
     }
 }
 
+const KEYRING_PROBE_ENTRY: &str = "__setup_availability_probe__";
+
 fn keyring_available() -> bool {
-    nexql_conn::store_keyring_password("__setup_availability_probe__", "probe").is_ok()
+    probe_keyring(
+        nexql_conn::store_keyring_password,
+        nexql_conn::delete_keyring_password,
+    )
+}
+
+/// Store a throwaway entry to see whether the keyring works, then remove it
+/// so the probe does not stay behind in the user's keychain.
+fn probe_keyring(
+    store: impl Fn(&str, &str) -> Result<(), nexql_conn::ConnError>,
+    delete: impl Fn(&str) -> Result<(), nexql_conn::ConnError>,
+) -> bool {
+    let available = store(KEYRING_PROBE_ENTRY, "probe").is_ok();
+    // Also clean up after a store that wrote but failed read-back.
+    if let Err(e) = delete(KEYRING_PROBE_ENTRY) {
+        tracing::debug!(error = %e, "could not remove keyring probe entry");
+    }
+    available
 }
 
 fn password_storage_mode() -> (&'static str, Option<String>) {
@@ -793,6 +812,38 @@ fn api_error(status: StatusCode, message: String) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyring_probe_removes_its_entry() {
+        use std::cell::RefCell;
+        let stored = RefCell::new(Vec::<String>::new());
+        let deleted = RefCell::new(Vec::<String>::new());
+        let ok = probe_keyring(
+            |name, _| {
+                stored.borrow_mut().push(name.to_string());
+                Ok(())
+            },
+            |name| {
+                deleted.borrow_mut().push(name.to_string());
+                Ok(())
+            },
+        );
+        assert!(ok);
+        assert_eq!(*stored.borrow(), vec![KEYRING_PROBE_ENTRY]);
+        assert_eq!(*deleted.borrow(), vec![KEYRING_PROBE_ENTRY]);
+
+        // A failed store still reports unavailable and still cleans up.
+        deleted.borrow_mut().clear();
+        let ok = probe_keyring(
+            |_, _| Err(nexql_conn::ConnError::PasswordCommand("no keyring".into())),
+            |name| {
+                deleted.borrow_mut().push(name.to_string());
+                Ok(())
+            },
+        );
+        assert!(!ok);
+        assert_eq!(*deleted.borrow(), vec![KEYRING_PROBE_ENTRY]);
+    }
 
     #[test]
     fn loopback_guard() {

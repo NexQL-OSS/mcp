@@ -124,6 +124,20 @@ pub fn resolve_keyring_password(profile_name: &str) -> Result<String, ConnError>
         .map_err(|e| ConnError::PasswordCommand(format!("keyring lookup failed: {e}")))
 }
 
+/// Remove a stored password from the OS keyring (`nexql-mcp` service).
+/// A missing entry is not an error.
+pub fn delete_keyring_password(profile_name: &str) -> Result<(), ConnError> {
+    keyring_disabled_for_tests()?;
+    let entry = keyring::Entry::new("nexql-mcp", profile_name)
+        .map_err(|e| ConnError::PasswordCommand(format!("keyring init error: {e}")))?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(ConnError::PasswordCommand(format!(
+            "keyring delete failed: {e}"
+        ))),
+    }
+}
+
 /// Store password into OS keyring (`nexql-mcp` service).
 pub fn store_keyring_password(profile_name: &str, password: &str) -> Result<(), ConnError> {
     keyring_disabled_for_tests()?;

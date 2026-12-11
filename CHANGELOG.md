@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `nexql_policy::ensure_readonly_sql(sql)` and `ensure_write_sql(mode, sql)` for embedders: they return `Err(PolicyError::SqlRejected)` for a rejected statement instead of `Ok(SqlDecision::Reject)`. `validate_readonly_sql` and `validate_write_sql` are unchanged, and their docs now say that `Ok(Reject)` is not an error. A caller that only checked for `Err` let `DELETE` and `DROP TABLE` through in read mode.
+- `--http-max-sessions` (`NEXQL_MCP_HTTP_MAX_SESSIONS`, default 256) and `--http-session-ttl-secs` (`NEXQL_MCP_HTTP_SESSION_TTL_SECS`, default 3600) bound the HTTP session store. Starting a session at the cap evicts the least recently used one, and a session idle past the TTL is dropped. Either way the client gets the same 404 as for an unknown `Mcp-Session-Id` and re-initializes. `0` disables a limit. This closes the "no LRU eviction cap" gap noted in earlier releases.
+- Per-column unmask: a profile's `unmask_columns = ["customers.users.email"]` shows that column while every other personal-data mask stays on. It never unmasks a `pii_columns` entry or a secret-looking name, follows lineage through aliases, subqueries, CTEs and views, and cannot be set from a project config. `doctor` lists unmasked columns (and entries that have no effect) on their own line. Library additions: `nexql_policy::is_unmasked_column`, `column_should_redact_with_unmask`, `analyze_output_lineage_with_unmask` and `UnmaskedLineage`; `PolicyFilter` is unchanged.
+
+- `docs/setup-api.md` documents the request and response bodies of the setup server's `GET /api/v1/clients/entries`, `POST /api/v1/clients/preview` and `POST /api/v1/clients/apply`, with a curl example each. The README's agent note links to it. A test parses the page's request examples into the real request types.
+- `SECURITY.md` has a "Prompt injection and untrusted data" section: what the server does when the model follows instructions found in rows, comments or names, and what it cannot do.
+
+### Security
+- A project config (`.nexql/config.toml`, `.nexql-mcp.toml`) that sets `unmask_columns`, `personal_data_heuristics` or `sensitive_name_heuristics` now gets a "forbidden field" warning. They were already ignored there; now the user is told.
+
+### Fixed
+- Connection failures name the target and the reason. Tool errors, startup, `doctor` and the log said only `error connecting to server` or `db error`. They now say e.g. `could not connect to app@db.internal:5432/shop: password authentication failed for user "app"` or `…: Connection refused (os error 111)`. The target is built from the parsed settings, so the password and URL query are never included. New in `nexql_conn`: `connection_target`, `postgres_error_reason`, `pool_error_reason`, `checkout_guarded_with_target`.
+- `run_select` with `format: "csv"` or `"markdown"` dropped `has_more`, `limit`, `total_count`, `piiRedactedColumns` and `piiNote`, so the model could not tell that rows were cut off or columns masked. They are kept now. Both formats list columns in query order instead of alphabetically, a markdown cell with a carriage return no longer breaks the table row, and CSV quotes a cell that contains a carriage return.
+- The setup wizard's keyring check left a `__setup_availability_probe__` entry in the OS keyring. It now removes it (new `nexql_conn::delete_keyring_password`).
+- The setup page and its profile list no longer show a connection URL as typed. A URL that still carries a password is shown without it, and its password source is reported as plain text instead of `none`.
+- Over HTTP, every session shared one tool session, so `switch_connection` in one chat moved every other chat to that connection. Each `Mcp-Session-Id` now has its own active connection, database, access policy and client capabilities; connection pools, the schema index and saved connections are still shared. Stdio is unchanged.
+
 ## [0.6.0] - 2026-10-31
 
 ### Added

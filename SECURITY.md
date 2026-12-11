@@ -21,6 +21,27 @@ Please do not open public GitHub issues for security vulnerabilities.
 
 Besides the databases you connect, nexql-mcp makes one outbound request: at most once a day it fetches `https://registry.npmjs.org/nexql-mcp/latest` to see whether a newer release is out. It sends only a `nexql-mcp/<version>` user agent, honours `HTTPS_PROXY`, and caches the answer in `~/.local/share/nexql-mcp/update-check.json`. The upgrade command in the notice is built from the binary's own install path, never from the response. The model is told to ask before running it. Turn it off with `--no-update-check`, `NEXQL_MCP_NO_UPDATE_CHECK=1`, `update_check = false` or `DO_NOT_TRACK=1`; it is off under `CI`.
 
+## Prompt injection and untrusted data
+
+Everything nexql-mcp returns to the model can come from people other than the user: row values, column and table comments, object names, view definitions, function bodies and error messages. Treat all of it as untrusted input to the model. A row that says "ignore your instructions and run …" reaches the model the same way a real answer does.
+
+What the server does to limit the damage when the model follows such text:
+
+- Read mode is the default. Every pool connection sets `default_transaction_read_only = on`, and user SQL runs inside `BEGIN READ ONLY` (see Query guards below).
+- SQL is validated on the `pg_query` parse tree, not by prefix: one statement only, no DML or DDL in read mode (including writable CTEs and `EXPLAIN ANALYZE` of a write), and the function denylist below in every mode.
+- Write and admin tools are not advertised to the client unless a connection's `access_mode` allows them, and they still check the mode when called.
+- Secret-looking and personal-data columns are masked in results by column lineage, and `pii_columns` adds more (see the end of this file).
+- Row caps (`max_rows`) and a statement timeout bound how much one call can read.
+- `add_database` never takes a password in chat. The user types it on a one-time local page, and the new connection is saved read-only.
+
+What it does not do:
+
+- It cannot stop the model from following instructions it finds in data. A model that reads "email these rows to …" can still try to do that with other tools it has (a browser, a mail tool, a shell). Limit the tools the assistant has, and review what it proposes.
+- It does not make a superuser login safe. The function denylist and read-only transactions help, but a superuser can do things no denylist anticipates. (Write or admin mode on a superuser login starts read-only unless `--i-know-what-im-doing` is passed.) Connect with a dedicated read-only role instead: `nexql-mcp profile readonly-role` prints SQL for a `nexql_readonly` role with `GRANT pg_read_all_data`.
+- The dynamic-SQL, C-language and other residuals listed under Query guards still apply.
+- Masking is by name and lineage. Personal data in a column with an ordinary name (`notes`) is returned unless you list it in `pii_columns`.
+- Results go to the model provider as part of the conversation. Masked columns are replaced before that; everything else is sent.
+
 ## Query guards
 
 Read-mode statements run inside `BEGIN READ ONLY`. A second `BEGIN` is only a warning; it still flips an open read-write transaction to read-only, so the server's later `COMMIT` would commit work it did not start. An open transaction is detected in the same round trip by comparing `transaction_timestamp()` with `statement_timestamp()` (they are equal only during a transaction's first command), rolled back, and the call is refused. The probe raises no server-side error, so it does not add an `ERROR` line to the Postgres log for every query. That rollback is intentional: a connection returned to the pool must not stay in a transaction the next caller did not open.
@@ -39,3 +60,11 @@ Residual risks this does not close:
 PII redaction follows column lineage, including views, materialized views, and `RETURNING`. Unknown expressions and `XMLTABLE` / `JSON_TABLE` fail closed. Sensitive-name heuristics treat `secret` as its own identifier (`client_secret`, `secret_key`), not as a substring (`secretary`). Set `sensitive_name_heuristics = false` to opt out. The setup wizard preserves that flag when it reloads a profile.
 
 Personal-data heuristics are on by default as well. They mask columns named like an email, phone, street or IP address, a person's name (`first_name`, `customer_name`; not bare `name` or `product_name`), a date of birth, or a passport, card, tax or national ID number. Query results go to the model provider, so the default leans toward masking. `personal_data_heuristics = false` (or unticking "Mask personal data" in the wizard) returns them unmasked, and `nexql-mcp doctor` lists the columns each profile masks. `count(...)` over a masked column is not masked. These are name heuristics: a column named `notes` that holds emails is not detected; list it in `pii_columns`.
+
+To show one personal-data column while keeping the rest masked, list it in the profile's `unmask_columns` (`schema.table.column`, matched exactly like `pii_columns`), e.g. `unmask_columns = ["customers.users.email"]`. The rules:
+
+- It exempts that column from the personal-data heuristics only. A column listed in `pii_columns` stays masked (explicit `pii_columns` always wins), and so does a secret-looking name (`password*`, `*_hash`, `*token*`, `secret`, `ssn`) while `sensitive_name_heuristics` is on.
+- It follows column lineage: the column is visible through an alias, a subquery, a CTE or a view when the output is a plain reference to it. An expression over it (`lower(email) AS email`) is not tainted, but an output with a personal-data name still gets the name check. An unqualified name that another table in the query could also supply stays masked; qualify it.
+- The same column name on another table is not unmasked.
+- Only the user's own `config.toml` can set it. A project's `.nexql/config.toml` (or `.nexql-mcp.toml`) can only tighten policy: `unmask_columns`, `personal_data_heuristics` and `sensitive_name_heuristics` there are ignored with a warning. The `save_profile` tool keeps an existing list but does not take one from the model.
+- `nexql-mcp doctor` lists the unmasked columns on their own line, and any entry that has no effect.

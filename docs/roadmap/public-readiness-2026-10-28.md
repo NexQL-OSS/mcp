@@ -19,8 +19,8 @@ Target user: a non-developer who wants to add their database to **Claude** (Desk
 - To do:
   - [ ] OAuth 2.1 resource server: PKCE, Protected Resource Metadata, a `WWW-Authenticate` header on 401, and client registration via CIMD (plus DCR for older clients).
   - [ ] A way to get a public HTTPS URL. Either `nexql-mcp serve --public`, which wraps cloudflared or ngrok and prints the URL to paste, or a hosted gateway that users reach their DB through. A user's DB is usually on localhost or a private VPC, so a hosted gateway also needs an agent or tunnel.
-  - [ ] Per-session state over HTTP. Today one `ToolSession` backs every HTTP session, so `switch_connection` in one chat probably moves the others too. I didn't verify this.
-  - [ ] Session-store LRU/TTL cap (listed as not implemented in the README).
+  - [x] Per-session state over HTTP. Confirmed: one `ToolSession` backed every HTTP session, so `switch_connection` in one chat moved the others. Each `Mcp-Session-Id` now gets its own (overnight 2026-12-10).
+  - [x] Session-store LRU/TTL cap: `--http-max-sessions` (256) and `--http-session-ttl-secs` (3600).
   - [ ] Client docs: "Add to ChatGPT (Developer Mode → Connectors)" and "Add to Claude (Settings → Connectors → Add custom connector)".
 
 ### 2. Read-only mode on a superuser can read server files (exfiltration risk)
@@ -69,7 +69,7 @@ To do:
 10. **CLI help.**
     - Most flags have no help text (`--profile`, `--host`, `--stdio`, `--http`, `--max-rows`, …).
     - `setup --no-open` is documented as "Open the setup UI in the default browser" (inverted).
-11. **Setup HTTP API.** The README tells agents to call `POST /api/v1/clients/preview`, but the body shape (`client_keys`, `copy_only_keys`, `profile_names`, `launch`) is undocumented. I hit 4 rounds of 422 errors before getting a request accepted. Publish the schema or drop it from the README.
+11. **Setup HTTP API.** (Documented in `docs/setup-api.md`, overnight 2026-12-10.) The README tells agents to call `POST /api/v1/clients/preview`, but the body shape (`client_keys`, `copy_only_keys`, `profile_names`, `launch`) is undocumented. I hit 4 rounds of 422 errors before getting a request accepted. Publish the schema or drop it from the README.
 12. **Logs.** They land in `~/.config/nexql-mcp/logs` (config dir rather than the state dir) and say only `error connecting to server`, with no host or reason.
 
 ## P1: how well natural-language querying works (as the model sees it)
@@ -105,7 +105,7 @@ Things that worked well and should be kept:
 - [ ] **README diet.** It lists 9 install methods. Two are unavailable (PyPI wheels "not published yet", no Homebrew tap). For the public, show 2 paths (Claude Desktop .mcpb; ChatGPT/Claude web via remote URL) and move the rest to docs.
 - [ ] **Directory listings** (Anthropic connector directory, ChatGPT apps). These need a hosted remote URL, a privacy policy, a support contact, accurate tool annotations (#14), a logo and a test account.
 - [ ] **Data-flow consent.** In remote mode, query results go to OpenAI or Anthropic. Say so in setup.
-- [ ] **Prompt-injection threat model** in SECURITY.md: DB rows are untrusted input to the model.
+- [x] **Prompt-injection threat model** in SECURITY.md: DB rows are untrusted input to the model (overnight 2026-12-10).
 - [ ] **Per-user query audit log** that users can review.
 - [ ] **`nexql-mcp demo`** with a bundled sample DB, so people can try it without connecting production.
 - [ ] Optional crash/usage telemetry (opt-in), so you can see where setup fails.
@@ -178,7 +178,7 @@ Done:
 Still open from this area:
 - `enums` in `orient` stays empty: the default `Structure` index depth does not profile values (#16, second bullet).
 - Index value profiles ignore `pii_columns` and the heuristics (`pii_excluded_columns` is always empty). It doesn't matter at the default depth, which stores no values, but deeper builds could store masked values.
-- No per-column unmask (e.g. keep `customers.users.email` visible while masking the rest). Today it is all-or-nothing per profile.
+- ~~No per-column unmask~~: `unmask_columns` landed (overnight 2026-12-10).
 - The wizard doesn't list the detected columns; `doctor` does.
 - The `.mcpb` one-click path and an OS-detecting install page (#4 second bullet), MCPB `user_config` (#8).
 - Output shape for chat apps (#19), argument-name consistency (#17), search ranking (#20).
@@ -223,7 +223,7 @@ All 9 correct; Q1, Q4 (16,075 at run time) and Q7 rechecked against the DB. 45 t
 Every call used the new argument names (`table`, `object`) with no argument errors.
 
 Still open:
-- Per-column unmask; the wizard doesn't list masked columns.
+- ~~Per-column unmask~~ (`unmask_columns`, overnight 2026-12-10); the wizard doesn't list masked columns.
 - A release so the live `.mcpb` carries the new form fields; deploy the site for `/install`.
 - Remote + OAuth (#1), README diet and directory listings (P2).
 

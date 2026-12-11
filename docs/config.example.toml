@@ -26,6 +26,11 @@ pii_columns = ["public.users.ssn", "public.users.email"]
 # addresses are masked by column name even without pii_columns. Uncomment to
 # return them unmasked (secrets such as password_hash stay masked):
 # personal_data_heuristics = false
+# Or keep masking on and show specific columns (schema.table.column). Never
+# unmasks a pii_columns entry or a secret-looking name (password*, *_hash,
+# *token*, secret, ssn). Only this file can set it; a project's
+# .nexql/config.toml cannot.
+# unmask_columns = ["public.users.email"]
 max_rows = 200
 
 [profiles.rds]

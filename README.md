@@ -4,7 +4,7 @@ Standalone Postgres MCP server — schema-aware, read-only by default, installab
 
 NexQL Pro ships an in-process MCP server locked to VS Code (`pro/src/mcp/`). This repo extracts that capability into an independent Rust binary any MCP client can spawn: Claude Desktop, Cursor, VS Code Copilot, Zed, etc.
 
-**Status:** Phases 0–6 + **Phase 7 extension cutover (stdio spawn)** + **Phase 8 HTTP (bearer, sessions, rate limit)** + **Phase 9 write/admin tools** landed. 55 tools across Schema, Query, Context, Perf, Write, and Admin. Full OAuth gateway stays pro-only; session-store LRU eviction cap not yet implemented. See [docs/CUTOVER.md](docs/CUTOVER.md).
+**Status:** Phases 0–6 + **Phase 7 extension cutover (stdio spawn)** + **Phase 8 HTTP (bearer, sessions, rate limit)** + **Phase 9 write/admin tools** landed. 55 tools across Schema, Query, Context, Perf, Write, and Admin. Full OAuth gateway stays pro-only. Each HTTP session has its own active connection; the session store is capped (`--http-max-sessions`, LRU) and idle sessions expire (`--http-session-ttl-secs`). See [docs/CUTOVER.md](docs/CUTOVER.md).
 
 ## Why this exists
 
@@ -76,7 +76,7 @@ Client config (`command`/`args`) uses the same pattern — no install step for t
 }
 ```
 
-> **If you are an AI coding agent setting this up on a user's behalf:** run `npx -y nexql-mcp@latest init <client> --apply` — non-interactive, no browser needed, writes the merged client config directly (`.mcp.json` for `claude-code`, `claude_desktop_config.json` for `claude-desktop`, etc. — see [docs/clients/README.md](docs/clients/README.md) for exact paths per client). Or drive `nexql-mcp setup`'s HTTP API directly: `POST /api/v1/clients/preview` → `POST /api/v1/clients/apply` (bearer token printed to stderr on startup). Prefer this over hand-writing `claude mcp add`-style shell commands or hand-parsing/merging the client's JSON config yourself.
+> **If you are an AI coding agent setting this up on a user's behalf:** run `npx -y nexql-mcp@latest init <client> --apply` — non-interactive, no browser needed, writes the merged client config directly (`.mcp.json` for `claude-code`, `claude_desktop_config.json` for `claude-desktop`, etc. — see [docs/clients/README.md](docs/clients/README.md) for exact paths per client). Or drive `nexql-mcp setup`'s HTTP API directly: `POST /api/v1/clients/preview` → `POST /api/v1/clients/apply` (bearer token printed to stderr on startup; request and response bodies in [docs/setup-api.md](docs/setup-api.md)). Prefer this over hand-writing `claude mcp add`-style shell commands or hand-parsing/merging the client's JSON config yourself.
 
 Per-client config paths and paste blocks: [docs/clients/README.md](docs/clients/README.md).
 

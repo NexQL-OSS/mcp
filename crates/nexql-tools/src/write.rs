@@ -1101,6 +1101,7 @@ mod tests {
                 caps: PolicyCaps::default(),
                 filter: PolicyFilter::default(),
                 environment: None,
+                unmask_columns: Vec::new(),
             },
         }
     }

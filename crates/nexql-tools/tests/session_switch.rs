@@ -323,3 +323,105 @@ async fn orient_lists_enum_like_columns_from_planner_stats() {
         );
     }
 }
+
+/// HTTP gives each `Mcp-Session-Id` its own client session. A
+/// `switch_connection` in one must not move another, while both share the
+/// pools behind them.
+#[tokio::test]
+async fn client_sessions_keep_independent_context() {
+    let Some(pg) = start_temp_pg() else {
+        eprintln!("skip: initdb/postgres unavailable");
+        return;
+    };
+    {
+        let (client, conn) = tokio_postgres::connect(&pg.url, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        client
+            .batch_execute("CREATE DATABASE nexql_iso_other")
+            .await
+            .unwrap();
+    }
+
+    let base = session_for(&pg.url).await;
+    let index_dir = TempDir::new().unwrap();
+    let template = nexql_tools::ToolRouter::with_index_store(
+        base.clone(),
+        Some(nexql_index::IndexStore::new(index_dir.path())),
+    );
+    let a = template.for_session(base.new_client_session().await);
+    let b = template.for_session(base.new_client_session().await);
+
+    let out = a
+        .call(
+            "switch_connection",
+            serde_json::json!({"database": "nexql_iso_other"}),
+        )
+        .await;
+    assert!(!out.is_error, "{}", out.text);
+    assert!(out.text.contains("nexql_iso_other"), "{}", out.text);
+
+    let out = b.call("get_current_context", serde_json::json!({})).await;
+    assert!(!out.is_error, "{}", out.text);
+    assert!(
+        out.text.contains("\"postgres\"") && !out.text.contains("nexql_iso_other"),
+        "session B moved with A: {}",
+        out.text
+    );
+
+    let db = |s: Arc<ToolSession>| async move {
+        let client = s.checkout().await.unwrap();
+        client
+            .query_one("SELECT current_database()", &[])
+            .await
+            .unwrap()
+            .get::<_, String>(0)
+    };
+    assert_eq!(db(a.session().clone()).await, "nexql_iso_other");
+    assert_eq!(db(b.session().clone()).await, "postgres");
+    // The base (template) session is untouched as well.
+    assert_eq!(base.active_context().await.1, "postgres");
+
+    // B can switch on its own, reusing the pool A created.
+    b.session()
+        .switch("default", Some("nexql_iso_other".into()))
+        .await
+        .unwrap();
+    assert_eq!(db(b.session().clone()).await, "nexql_iso_other");
+    a.session()
+        .switch("default", Some("postgres".into()))
+        .await
+        .unwrap();
+    assert_eq!(db(a.session().clone()).await, "postgres");
+    assert_eq!(db(b.session().clone()).await, "nexql_iso_other");
+}
+
+/// A tool call against a database that refuses connections tells the model
+/// which target failed and why, without the password.
+#[tokio::test]
+async fn refused_connection_error_names_target() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let password = "Tr0ub4dor-tools-pw";
+    let session = session_for(&format!(
+        "postgres://app:{password}@127.0.0.1:{port}/shop?sslmode=disable"
+    ))
+    .await;
+    let router = nexql_tools::ToolRouter::with_index_store(session, None);
+    let out = router
+        .call("run_select", serde_json::json!({"sql": "SELECT 1"}))
+        .await;
+    assert!(out.is_error, "{}", out.text);
+    assert!(
+        out.text
+            .contains(&format!("could not connect to app@127.0.0.1:{port}/shop")),
+        "{}",
+        out.text
+    );
+    assert!(out.text.to_lowercase().contains("refused"), "{}", out.text);
+    assert!(!out.text.contains(password), "{}", out.text);
+}

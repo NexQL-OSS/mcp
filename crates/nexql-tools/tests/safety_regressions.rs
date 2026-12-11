@@ -429,3 +429,96 @@ async fn open_router(
         .unwrap();
     ToolRouter::new(session)
 }
+
+/// Profile `unmask_columns` shows one personal-data column while the rest
+/// of the masking stays on.
+#[tokio::test]
+async fn unmask_columns_show_one_column_and_nothing_else() {
+    let Some(pg) = common::start_temp_pg() else {
+        eprintln!("skip: initdb/postgres not on PATH");
+        return;
+    };
+    let params = params_from_url(&pg.url).unwrap();
+    let setup = nexql_conn::connect_once(&params).await.unwrap();
+    setup
+        .batch_execute(
+            "CREATE SCHEMA customers;
+             CREATE TABLE customers.users (
+                id int PRIMARY KEY,
+                email text NOT NULL,
+                first_name text NOT NULL,
+                phone text NOT NULL,
+                api_token text NOT NULL
+             );
+             INSERT INTO customers.users VALUES
+                (1, 'ada@example.com', 'Ada', '+1-555-0100', 'tok-secret-1');
+             CREATE TABLE customers.leads (id int, email text NOT NULL);
+             INSERT INTO customers.leads VALUES (1, 'lead@example.com');
+             CREATE VIEW customers.v_users AS SELECT id, email, first_name FROM customers.users;",
+        )
+        .await
+        .unwrap();
+
+    let info = ConnectionInfo {
+        id: "default".into(),
+        name: "default".into(),
+        host: params.host.clone(),
+        port: params.port,
+        database: params.dbname.clone(),
+        params,
+        policy: policy_from_profile(
+            Some(&ProfileConfig {
+                pii_columns: vec!["customers.users.phone".into()],
+                unmask_columns: vec![
+                    "customers.users.email".into(),
+                    "customers.users.phone".into(),
+                    "customers.users.api_token".into(),
+                ],
+                ..Default::default()
+            }),
+            AccessMode::Read,
+            PolicyCaps::default().with_max_rows(20),
+        ),
+    };
+    let session = ToolSession::from_connections(vec![info], None)
+        .await
+        .unwrap();
+    let router = ToolRouter::new(session);
+    let run = |sql: &'static str| {
+        let router = &router;
+        async move {
+            let out = router.call("run_select", json!({ "sql": sql })).await;
+            assert!(!out.is_error, "{sql}: {}", out.text);
+            out.text
+        }
+    };
+
+    for sql in [
+        "SELECT email FROM customers.users",
+        "SELECT email AS contact FROM customers.users",
+        "SELECT u.email FROM customers.users u",
+        "SELECT s.email FROM (SELECT email FROM customers.users) s",
+        "WITH c AS (SELECT email FROM customers.users) SELECT email FROM c",
+        "SELECT email FROM customers.v_users",
+    ] {
+        let text = run(sql).await;
+        assert!(text.contains("ada@example.com"), "{sql}: {text}");
+    }
+
+    // Sibling personal-data column, secret and configured PII stay masked,
+    // even though phone and api_token are listed in unmask_columns.
+    let text = run("SELECT email, first_name, phone, api_token FROM customers.users").await;
+    assert!(text.contains("ada@example.com"), "{text}");
+    for leaked in ["Ada\"", "+1-555-0100", "tok-secret-1"] {
+        assert!(!text.contains(leaked), "{leaked} leaked: {text}");
+    }
+    let text = run("SELECT first_name FROM customers.v_users").await;
+    assert!(!text.contains("Ada\""), "{text}");
+
+    // Another table's email column is not unmasked.
+    let text = run("SELECT email FROM customers.leads").await;
+    assert!(!text.contains("lead@example.com"), "{text}");
+    // An expression renamed to a personal-data name keeps the name check.
+    let text = run("SELECT lower(email) AS email FROM customers.users").await;
+    assert!(!text.contains("ada@example.com"), "{text}");
+}

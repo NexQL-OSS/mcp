@@ -6,7 +6,10 @@
 use serde_json::Value;
 
 pub fn escape_markdown_cell(value: &str) -> String {
-    value.replace('|', "\\|").replace('\n', " ")
+    value
+        .replace('|', "\\|")
+        .replace("\r\n", " ")
+        .replace(['\n', '\r'], " ")
 }
 
 pub fn value_to_display_string(value: &Value) -> String {
@@ -67,6 +70,13 @@ mod tests {
         assert!(md.contains("| id | name |"));
         assert!(md.contains("| 1 | alice |"));
         assert!(md.contains("| 2 | bob |"));
+    }
+
+    #[test]
+    fn markdown_cells_stay_on_one_line() {
+        assert_eq!(escape_markdown_cell("a\r\nb\nc\rd"), "a b c d");
+        let md = rows_to_markdown(&["x".into()], &[vec![Value::Null], vec![json!("cr\r\nlf")]]);
+        assert_eq!(md, "| x |\n| --- |\n|  |\n| cr lf |\n");
     }
 
     #[test]

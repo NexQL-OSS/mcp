@@ -169,9 +169,11 @@ via `--http-token` / `NEXQL_MCP_HTTP_TOKEN`; refuse non-loopback without token; 
 fixed-window rate limit per bearer token (or per client IP with no token), `--http-rate-limit` /
 `NEXQL_MCP_HTTP_RATE_LIMIT` (default 600/min, `0` disables).
 
-**Deferred (pro / later):** OAuth authorization-server gateway; session-store LRU eviction cap (store is
-currently unbounded — fine for a single-tenant local/loopback deployment, not yet hardened for
-long-running multi-client HTTP exposure).
+Each session gets its own `ToolSession` (active connection, policy, elicitation) over shared pools
+and index; the store is capped with LRU eviction (`--http-max-sessions`, default 256) and an idle TTL
+(`--http-session-ttl-secs`, default 3600). `0` disables either.
+
+**Deferred (pro / later):** OAuth authorization-server gateway.
 
 ---
 

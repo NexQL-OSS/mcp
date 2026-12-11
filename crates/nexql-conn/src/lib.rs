@@ -24,7 +24,8 @@ pub use config::{
 pub use error::{ConnError, format_postgres_error};
 pub use pool::{
     BEGIN_READ_ONLY, ConnectionReport, PoolOptions, apply_session_guards, begin_read_only,
-    checkout_guarded, connect_once, create_pool, test_connection,
+    checkout_guarded, checkout_guarded_with_target, connect_once, connection_target, create_pool,
+    pool_error_reason, postgres_error_reason, test_connection,
 };
 pub use resolve::{
     ConnectionParams, ConnectionSource, DbEngine, ResolveInputs, ResolvedConnection,
@@ -32,9 +33,9 @@ pub use resolve::{
 };
 pub use secret::{
     CommandRunner, ENCRYPTED_FILE_PROVIDER, ProcessCommandRunner, RoutedCredential,
-    StoredCredential, encrypted_file_storage_warning, read_password_file, resolve_keyring_password,
-    resolve_profile_file_password, resolve_stored_profile_password, route_password_to_keyring,
-    store_keyring_password, store_profile_password,
+    StoredCredential, delete_keyring_password, encrypted_file_storage_warning, read_password_file,
+    resolve_keyring_password, resolve_profile_file_password, resolve_stored_profile_password,
+    route_password_to_keyring, store_keyring_password, store_profile_password,
 };
 pub use secret_encrypted::{
     delete_encrypted_profile_password, nexql_config_dir, resolve_encrypted_profile_password,

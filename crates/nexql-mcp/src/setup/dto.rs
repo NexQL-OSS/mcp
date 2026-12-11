@@ -57,6 +57,7 @@ impl ProfileListItem {
                 Some("encrypted_file") => "encrypted_file",
                 _ if p.password_file.is_some() => "file",
                 _ if p.password.is_some() => "inline",
+                _ if p.url.as_deref().is_some_and(url_has_password) => "inline",
                 _ => "none",
             }
         };
@@ -66,7 +67,8 @@ impl ProfileListItem {
             access_mode: p.access_mode.clone().unwrap_or_else(|| "read".into()),
             host_or_url: p
                 .url
-                .clone()
+                .as_deref()
+                .map(url_without_password)
                 .or_else(|| p.host.clone())
                 .unwrap_or_else(|| "(not set)".into()),
             host: p.host.clone(),
@@ -118,6 +120,10 @@ pub struct SanitizedProfile {
     /// Same as above for the personal-data heuristics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub personal_data_heuristics: Option<bool>,
+    /// Columns exempt from the personal-data heuristics. Round-tripped so a
+    /// wizard save does not drop entries set in `config.toml`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmask_columns: Vec<String>,
     pub password_stored: bool,
     pub has_inline_password: bool,
 }
@@ -146,6 +152,7 @@ impl From<&ProfileConfig> for SanitizedProfile {
             credential_provider: p.credential_provider.clone(),
             sensitive_name_heuristics: p.sensitive_name_heuristics,
             personal_data_heuristics: p.personal_data_heuristics,
+            unmask_columns: p.unmask_columns.clone(),
             password_stored: matches!(
                 p.credential_provider.as_deref(),
                 Some("keyring") | Some("os_keyring") | Some("encrypted_file")
@@ -180,6 +187,7 @@ impl From<SanitizedProfile> for ProfileConfig {
             credential_provider: s.credential_provider,
             sensitive_name_heuristics: s.sensitive_name_heuristics,
             personal_data_heuristics: s.personal_data_heuristics,
+            unmask_columns: s.unmask_columns,
         }
     }
 }
@@ -254,6 +262,25 @@ pub struct ImportRequest {
     pub toml: String,
 }
 
+/// True when a connection URL carries a password.
+fn url_has_password(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| u.password().is_some_and(|p| !p.is_empty()))
+}
+
+/// `url` with any password removed, for display. An unparseable URL is
+/// replaced rather than shown, since it may still hold a secret.
+fn url_without_password(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut u) => {
+            if u.password().is_some() {
+                let _ = u.set_password(None);
+            }
+            u.to_string()
+        }
+        Err(_) => "(connection URL)".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,5 +314,78 @@ mod tests {
             ProfileConfig::from(parsed).sensitive_name_heuristics,
             Some(false)
         );
+    }
+
+    #[test]
+    fn profile_summary_hides_url_password_and_reports_its_source() {
+        let p = ProfileConfig {
+            url: Some("postgres://app:Tr0ub4dor-dto-pw@db.example.com:5432/shop".into()),
+            ..Default::default()
+        };
+        let item = ProfileListItem::new("shop".into(), true, &p);
+        assert!(
+            !item.host_or_url.contains("Tr0ub4dor-dto-pw"),
+            "{}",
+            item.host_or_url
+        );
+        assert!(
+            item.host_or_url.contains("app@db.example.com"),
+            "{}",
+            item.host_or_url
+        );
+        assert_eq!(item.password_source, "inline");
+        let json = serde_json::to_string(&item).unwrap();
+        assert!(!json.contains("Tr0ub4dor-dto-pw"), "{json}");
+
+        let p = ProfileConfig {
+            url: Some("postgres://app@db.example.com/shop".into()),
+            credential_provider: Some("keyring".into()),
+            ..Default::default()
+        };
+        let item = ProfileListItem::new("shop".into(), true, &p);
+        assert_eq!(item.password_source, "keyring");
+
+        let p = ProfileConfig {
+            url: Some("postgres://app@db.example.com/shop".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            ProfileListItem::new("shop".into(), true, &p).password_source,
+            "none"
+        );
+        assert_eq!(url_without_password("not a url :pw@"), "(connection URL)");
+    }
+
+    /// The request examples in `docs/setup-api.md` must deserialize into the
+    /// real request types, so the doc cannot drift from the API.
+    #[test]
+    fn setup_api_doc_examples_parse() {
+        // Windows checkouts may have CRLF line endings.
+        let doc = include_str!("../../../../docs/setup-api.md").replace("\r\n", "\n");
+        let example = |marker: &str| -> String {
+            let start = doc
+                .find(marker)
+                .unwrap_or_else(|| panic!("missing {marker}"));
+            let rest = &doc[start..];
+            let open = rest.find("```json\n").expect("json block") + "```json\n".len();
+            let close = rest[open..].find("```").expect("block end");
+            rest[open..open + close].to_string()
+        };
+        let preview: ClientsPreviewRequest =
+            serde_json::from_str(&example("<!-- example: preview-request -->")).unwrap();
+        assert_eq!(preview.client_keys, vec!["claude-desktop", "cursor"]);
+        assert_eq!(preview.profile_names, vec!["shop"]);
+        let apply: ClientsApplyRequest =
+            serde_json::from_str(&example("<!-- example: apply-request -->")).unwrap();
+        assert_eq!(apply.apply_keys, vec!["claude-desktop"]);
+        assert_eq!(apply.preview.diffs.len(), 1);
+        for key in &preview.client_keys {
+            assert!(
+                crate::client_targets::mergeable_targets()
+                    .iter()
+                    .any(|t| t.key == key.as_str()),
+                "unknown client key in doc example: {key}"
+            );
+        }
     }
 }

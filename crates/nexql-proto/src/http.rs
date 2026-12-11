@@ -7,7 +7,7 @@
 //! `initialize`, required on every subsequent request, released via `DELETE`)
 //! and a per-token/per-IP fixed-window rate limit.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -48,35 +48,124 @@ impl HttpAuth {
     }
 }
 
+/// Builds the [`McpHandler`] for one new HTTP session. Each call should
+/// return a handler with its own per-client state (active connection,
+/// client capabilities) while sharing pools and indexes behind it.
+pub type SessionFactory = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = McpHandler> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Default cap on live HTTP sessions (`--http-max-sessions`).
+pub const DEFAULT_MAX_SESSIONS: usize = 256;
+/// Default idle lifetime of an HTTP session (`--http-session-ttl-secs`).
+pub const DEFAULT_SESSION_TTL: Duration = Duration::from_secs(3600);
+
+struct SessionEntry {
+    handler: Arc<McpHandler>,
+    last_used: Instant,
+}
+
 /// Live Streamable HTTP sessions: issued on `initialize`, required on every
 /// subsequent request, released via `DELETE`.
-#[derive(Clone, Default)]
+///
+/// Bounded: at most `max_sessions` live ids (the least recently used one is
+/// evicted to make room), and an id idle for longer than `ttl` is dropped.
+/// An evicted or expired id gets the same 404 as an unknown one, so the
+/// client re-initializes. `max_sessions == 0` / `ttl == None` disable the
+/// respective limit.
+#[derive(Clone)]
 struct SessionStore {
-    ids: Arc<RwLock<HashSet<String>>>,
+    entries: Arc<RwLock<HashMap<String, SessionEntry>>>,
+    max_sessions: usize,
+    ttl: Option<Duration>,
+}
+
+impl Default for SessionStore {
+    fn default() -> Self {
+        Self::new(DEFAULT_MAX_SESSIONS, Some(DEFAULT_SESSION_TTL))
+    }
 }
 
 impl SessionStore {
-    fn issue(&self) -> String {
+    fn new(max_sessions: usize, ttl: Option<Duration>) -> Self {
+        Self {
+            entries: Arc::new(RwLock::new(HashMap::new())),
+            max_sessions,
+            ttl,
+        }
+    }
+
+    fn expired(&self, entry: &SessionEntry, now: Instant) -> bool {
+        self.ttl
+            .is_some_and(|ttl| now.saturating_duration_since(entry.last_used) > ttl)
+    }
+
+    /// Register a new session served by `handler` and return its id.
+    fn issue(&self, handler: Arc<McpHandler>) -> String {
         let id = Uuid::new_v4().to_string();
-        self.ids
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.clone());
+        let now = Instant::now();
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        entries.retain(|_, e| !self.expired(e, now));
+        if self.max_sessions > 0 {
+            while entries.len() >= self.max_sessions {
+                let Some(oldest) = entries
+                    .iter()
+                    .min_by_key(|(_, e)| e.last_used)
+                    .map(|(k, _)| k.clone())
+                else {
+                    break;
+                };
+                entries.remove(&oldest);
+                tracing::info!("HTTP session store full; evicted least recently used session");
+            }
+        }
+        entries.insert(
+            id.clone(),
+            SessionEntry {
+                handler,
+                last_used: now,
+            },
+        );
         id
     }
 
-    fn contains(&self, id: &str) -> bool {
-        self.ids
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(id)
+    /// The handler for `id`, refreshing its last-used time. `None` when the
+    /// id is unknown, evicted or expired (an expired entry is removed).
+    fn get(&self, id: &str) -> Option<Arc<McpHandler>> {
+        let now = Instant::now();
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        let entry = entries.get_mut(id)?;
+        if self.expired(entry, now) {
+            entries.remove(id);
+            return None;
+        }
+        entry.last_used = now;
+        Some(entry.handler.clone())
     }
 
     fn remove(&self, id: &str) -> bool {
-        self.ids
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id)
+        let now = Instant::now();
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        match entries.remove(id) {
+            Some(entry) => !self.expired(&entry, now),
+            None => false,
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.read().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Test hook: pretend `id` was last used `ago` in the past.
+    #[cfg(test)]
+    fn backdate(&self, id: &str, ago: Duration) {
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(e) = entries.get_mut(id) {
+            e.last_used = Instant::now().checked_sub(ago).unwrap_or_else(Instant::now);
+        }
     }
 }
 
@@ -114,6 +203,9 @@ impl RateLimiter {
 #[derive(Clone)]
 struct AppState {
     handler: Arc<McpHandler>,
+    /// When set, every `initialize` gets its own handler from this factory;
+    /// otherwise all sessions share `handler`.
+    factory: Option<SessionFactory>,
     auth: HttpAuth,
     sessions: SessionStore,
     rate_limiter: RateLimiter,
@@ -121,21 +213,49 @@ struct AppState {
 
 pub struct HttpServer {
     handler: Arc<McpHandler>,
+    factory: Option<SessionFactory>,
     bind: String,
     port: u16,
     auth: HttpAuth,
     rate_limit_per_min: u32,
+    max_sessions: usize,
+    session_ttl: Option<Duration>,
 }
 
 impl HttpServer {
     pub fn new(handler: McpHandler, bind: impl Into<String>, port: u16, auth: HttpAuth) -> Self {
         Self {
             handler: Arc::new(handler),
+            factory: None,
             bind: bind.into(),
             port,
             auth,
             rate_limit_per_min: 600,
+            max_sessions: DEFAULT_MAX_SESSIONS,
+            session_ttl: Some(DEFAULT_SESSION_TTL),
         }
+    }
+
+    /// Give each HTTP session its own handler built by `factory`, so one
+    /// client's `switch_connection` does not move another's. Without a
+    /// factory every session shares the handler passed to [`Self::new`].
+    pub fn with_session_factory(mut self, factory: SessionFactory) -> Self {
+        self.factory = Some(factory);
+        self
+    }
+
+    /// Maximum live sessions; creating one more evicts the least recently
+    /// used. `0` disables the cap.
+    pub fn with_max_sessions(mut self, max: usize) -> Self {
+        self.max_sessions = max;
+        self
+    }
+
+    /// Idle time after which a session id is forgotten (404, re-initialize).
+    /// `None` (or `Duration::ZERO`) disables expiry.
+    pub fn with_session_ttl(mut self, ttl: Option<Duration>) -> Self {
+        self.session_ttl = ttl.filter(|d| !d.is_zero());
+        self
     }
 
     /// Requests per 60s window allowed per bearer token (or per client IP
@@ -152,8 +272,9 @@ impl HttpServer {
 
         let state = AppState {
             handler: self.handler,
+            factory: self.factory,
             auth: self.auth,
-            sessions: SessionStore::default(),
+            sessions: SessionStore::new(self.max_sessions, self.session_ttl),
             rate_limiter: RateLimiter::new(self.rate_limit_per_min),
         };
 
@@ -248,22 +369,29 @@ async fn handle_mcp(
     };
 
     let is_initialize = req.method.as_deref() == Some("initialize");
-    let session_id = if is_initialize {
-        Some(state.sessions.issue())
+    let (session_id, handler) = if is_initialize {
+        let handler = match &state.factory {
+            Some(factory) => Arc::new(factory().await),
+            None => state.handler.clone(),
+        };
+        (state.sessions.issue(handler.clone()), handler)
     } else {
         match headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()) {
-            Some(id) if state.sessions.contains(id) => Some(id.to_string()),
-            Some(_unknown) => return session_not_found(),
+            Some(id) => match state.sessions.get(id) {
+                Some(handler) => (id.to_string(), handler),
+                None => return session_not_found(),
+            },
             None => return session_required(),
         }
     };
+    let session_id = Some(session_id);
 
     // Notifications (no id) — acknowledge without a JSON-RPC body.
     if req.id.is_none() {
         return with_session_header(StatusCode::ACCEPTED.into_response(), session_id.as_deref());
     }
 
-    let response = state.handler.handle_request(req).await;
+    let response = handler.handle_request(req).await;
     let resp = match response {
         Some(resp) => json_response(StatusCode::OK, resp),
         None => StatusCode::ACCEPTED.into_response(),
@@ -360,6 +488,7 @@ mod tests {
     use async_trait::async_trait;
     use axum::body::Body;
     use axum::http::Request;
+    use serde_json::json;
     use tower::ServiceExt;
 
     struct FakeTools;
@@ -382,6 +511,7 @@ mod tests {
     fn test_state(token: Option<&str>, rate_limit_per_min: u32) -> AppState {
         AppState {
             handler: Arc::new(McpHandler::new(Arc::new(FakeTools))),
+            factory: None,
             auth: HttpAuth {
                 token: token.map(str::to_owned),
             },
@@ -561,6 +691,223 @@ mod tests {
             .unwrap();
         let resp = oneshot_with_conn_info(app, req).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// Tool backend with one piece of mutable "active connection" state,
+    /// standing in for `ToolSession`: `switch` sets it, `get` reads it.
+    #[derive(Default)]
+    struct StatefulTools {
+        active: std::sync::Mutex<String>,
+    }
+
+    #[async_trait]
+    impl ToolBackend for StatefulTools {
+        async fn list_tools(&self) -> Vec<ToolDescriptor> {
+            vec![]
+        }
+
+        async fn call_tool(&self, name: &str, arguments: Value) -> ToolCallResult {
+            let mut active = self.active.lock().unwrap();
+            if name == "switch" {
+                *active = arguments["to"].as_str().unwrap_or_default().to_string();
+            }
+            ToolCallResult {
+                text: active.clone(),
+                structured: None,
+                is_error: false,
+            }
+        }
+    }
+
+    async fn initialize(app: &Router) -> String {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#,
+            ))
+            .unwrap();
+        let resp = oneshot_with_conn_info(app.clone(), req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        resp.headers()
+            .get(SESSION_HEADER)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
+    async fn call(app: &Router, session: &str, tool: &str, args: Value) -> (StatusCode, String) {
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": args},
+        });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(SESSION_HEADER, session)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let resp = oneshot_with_conn_info(app.clone(), req).await;
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let text = v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        (status, text)
+    }
+
+    fn app_with_state(state: AppState) -> Router {
+        Router::new()
+            .route(
+                "/",
+                post(handle_mcp)
+                    .get(method_not_allowed)
+                    .delete(handle_delete),
+            )
+            .with_state(state)
+    }
+
+    fn stateful_factory() -> SessionFactory {
+        Arc::new(|| Box::pin(async { McpHandler::new(Arc::new(StatefulTools::default())) }))
+    }
+
+    #[tokio::test]
+    async fn sessions_have_independent_tool_state() {
+        let mut state = test_state(None, 0);
+        state.factory = Some(stateful_factory());
+        let app = app_with_state(state);
+
+        let a = initialize(&app).await;
+        let b = initialize(&app).await;
+        let (_, text) = call(&app, &a, "switch", json!({"to": "billing"})).await;
+        assert_eq!(text, "billing");
+        let (_, text) = call(&app, &b, "get", json!({})).await;
+        assert_eq!(text, "", "session B saw session A's switch");
+        let (_, text) = call(&app, &b, "switch", json!({"to": "crm"})).await;
+        assert_eq!(text, "crm");
+        let (_, text) = call(&app, &a, "get", json!({})).await;
+        assert_eq!(text, "billing");
+    }
+
+    #[tokio::test]
+    async fn without_factory_sessions_share_one_handler() {
+        // Library default kept for embedders that pass one handler.
+        let mut state = test_state(None, 0);
+        state.handler = Arc::new(McpHandler::new(Arc::new(StatefulTools::default())));
+        let app = app_with_state(state);
+        let a = initialize(&app).await;
+        let b = initialize(&app).await;
+        call(&app, &a, "switch", json!({"to": "billing"})).await;
+        let (_, text) = call(&app, &b, "get", json!({})).await;
+        assert_eq!(text, "billing");
+    }
+
+    #[tokio::test]
+    async fn session_cap_evicts_least_recently_used() {
+        let mut state = test_state(None, 0);
+        state.factory = Some(stateful_factory());
+        state.sessions = SessionStore::new(2, None);
+        let sessions = state.sessions.clone();
+        let app = app_with_state(state);
+
+        let a = initialize(&app).await;
+        let b = initialize(&app).await;
+        // Make `a` the most recently used; `b` becomes the LRU entry.
+        sessions.backdate(&a, Duration::from_secs(20));
+        sessions.backdate(&b, Duration::from_secs(10));
+        let (status, _) = call(&app, &a, "get", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let c = initialize(&app).await;
+        assert_eq!(sessions.len(), 2);
+        let (status, _) = call(&app, &b, "get", json!({})).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "LRU session b was not evicted"
+        );
+        let (status, _) = call(&app, &a, "get", json!({})).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "recently used session a was evicted"
+        );
+        let (status, _) = call(&app, &c, "get", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn session_cap_zero_is_unbounded() {
+        let mut state = test_state(None, 0);
+        state.sessions = SessionStore::new(0, None);
+        let sessions = state.sessions.clone();
+        let app = app_with_state(state);
+        for _ in 0..5 {
+            initialize(&app).await;
+        }
+        assert_eq!(sessions.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn idle_session_past_ttl_is_not_found_and_reinitialize_works() {
+        let mut state = test_state(None, 0);
+        state.factory = Some(stateful_factory());
+        state.sessions = SessionStore::new(0, Some(Duration::from_secs(60)));
+        let sessions = state.sessions.clone();
+        let app = app_with_state(state);
+
+        let a = initialize(&app).await;
+        let (status, _) = call(&app, &a, "get", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        sessions.backdate(&a, Duration::from_secs(61));
+        let (status, _) = call(&app, &a, "get", json!({})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // Expired ids are dropped, not just hidden.
+        assert_eq!(sessions.len(), 0);
+
+        let fresh = initialize(&app).await;
+        assert_ne!(fresh, a);
+        let (status, _) = call(&app, &fresh, "get", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn delete_of_expired_session_is_not_found() {
+        let mut state = test_state(None, 0);
+        state.sessions = SessionStore::new(0, Some(Duration::from_secs(60)));
+        let sessions = state.sessions.clone();
+        let app = app_with_state(state);
+        let a = initialize(&app).await;
+        sessions.backdate(&a, Duration::from_secs(61));
+        let req = Request::builder()
+            .method("DELETE")
+            .uri("/")
+            .header(SESSION_HEADER, a)
+            .body(Body::empty())
+            .unwrap();
+        let resp = oneshot_with_conn_info(app, req).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn zero_ttl_disables_expiry() {
+        let server = HttpServer::new(
+            McpHandler::new(Arc::new(FakeTools)),
+            "127.0.0.1",
+            0,
+            HttpAuth { token: None },
+        )
+        .with_session_ttl(Some(Duration::ZERO));
+        assert!(server.session_ttl.is_none());
     }
 
     #[tokio::test]

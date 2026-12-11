@@ -234,13 +234,10 @@ pub fn is_personal_data_column_name(column: &str) -> bool {
         ];
         return PERSON.contains(&segments[segments.len() - 2]);
     }
-    if matches!(
+    matches!(
         joined.as_str(),
         "firstname" | "lastname" | "fullname" | "username"
-    ) {
-        return true;
-    }
-    false
+    )
 }
 
 /// Configured PII or (when enabled) a sensitive column name.
@@ -249,6 +246,53 @@ pub fn column_should_redact(filter: &PolicyFilter, tables: &[ObjectRef], column:
         return true;
     }
     filter.name_is_sensitive(column)
+}
+
+/// True when `schema.table.column` is listed in `unmask` (exact match, like
+/// `pii_columns`) and may be shown despite the personal-data heuristics.
+///
+/// An unmask entry never overrides a stronger rule: a column listed in
+/// `filter.pii_columns`, or one whose name matches the secret heuristics
+/// (`password*`, `*_hash`, `*token*`, `secret`, `ssn`) while those are on,
+/// is never unmasked.
+pub fn is_unmasked_column(
+    filter: &PolicyFilter,
+    unmask: &[String],
+    schema: &str,
+    table: &str,
+    column: &str,
+) -> bool {
+    if unmask.is_empty() || !is_pii_column(unmask, schema, table, column) {
+        return false;
+    }
+    if is_pii_column(&filter.pii_columns, schema, table, column) {
+        return false;
+    }
+    !(filter.sensitive_name_heuristics && is_sensitive_column_name(column))
+}
+
+/// [`column_should_redact`] with per-column exemptions from the
+/// personal-data heuristics (see [`is_unmasked_column`]). A personal-data
+/// name match is waived only when the column is unmasked on every table in
+/// `tables`. With an empty `unmask` this is [`column_should_redact`].
+pub fn column_should_redact_with_unmask(
+    filter: &PolicyFilter,
+    unmask: &[String],
+    tables: &[ObjectRef],
+    column: &str,
+) -> bool {
+    if !column_should_redact(filter, tables, column) {
+        return false;
+    }
+    if unmask.is_empty()
+        || tables.is_empty()
+        || column_matches_pii_policy(&filter.pii_columns, tables, column)
+    {
+        return true;
+    }
+    !tables
+        .iter()
+        .all(|t| is_unmasked_column(filter, unmask, &t.schema, &t.name, column))
 }
 
 /// Configured PII columns (`schema.table.column`) that belong to one relation.
@@ -452,5 +496,65 @@ mod tests {
         let b = ObjectRef::new("auth", "sessions");
         let kept = f.filter_refs([&a, &b]);
         assert_eq!(kept, vec![&a]);
+    }
+
+    #[test]
+    fn unmask_waives_only_personal_data_heuristics() {
+        let filter = PolicyFilter {
+            pii_columns: vec!["crm.users.phone".into()],
+            ..Default::default()
+        };
+        let unmask: Vec<String> = vec![
+            "crm.users.email".into(),
+            "crm.users.phone".into(),
+            "crm.users.api_token".into(),
+            "crm.users.ssn".into(),
+        ];
+        let users = [ObjectRef::new("crm", "users")];
+        let leads = [ObjectRef::new("crm", "leads")];
+        assert!(is_unmasked_column(
+            &filter, &unmask, "crm", "users", "email"
+        ));
+        assert!(!column_should_redact_with_unmask(
+            &filter, &unmask, &users, "email"
+        ));
+        // Same column on a table that is not listed.
+        assert!(column_should_redact_with_unmask(
+            &filter, &unmask, &leads, "email"
+        ));
+        // Unmasked on one of two tables is not enough.
+        let both = [users[0].clone(), leads[0].clone()];
+        assert!(column_should_redact_with_unmask(
+            &filter, &unmask, &both, "email"
+        ));
+        // Sibling personal-data column.
+        assert!(column_should_redact_with_unmask(
+            &filter,
+            &unmask,
+            &users,
+            "first_name"
+        ));
+        // Configured PII wins over unmask.
+        assert!(!is_unmasked_column(
+            &filter, &unmask, "crm", "users", "phone"
+        ));
+        assert!(column_should_redact_with_unmask(
+            &filter, &unmask, &users, "phone"
+        ));
+        // Secrets are never unmasked.
+        assert!(column_should_redact_with_unmask(
+            &filter,
+            &unmask,
+            &users,
+            "api_token"
+        ));
+        assert!(column_should_redact_with_unmask(
+            &filter, &unmask, &users, "ssn"
+        ));
+        // Empty unmask is the old rule.
+        assert_eq!(
+            column_should_redact_with_unmask(&filter, &[], &users, "email"),
+            column_should_redact(&filter, &users, "email")
+        );
     }
 }

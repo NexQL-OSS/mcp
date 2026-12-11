@@ -1285,7 +1285,8 @@
       }[src] || src;
     }
     function targetOf(p) {
-      if (p.url) return p.url;
+      // Never echo a URL as typed: it may still carry a password.
+      if (p.url) return safeUrlLabel(p.url);
       const host = p.host || 'localhost';
       return `${host}${p.port ? `:${p.port}` : ''}${p.dbname ? `/${p.dbname}` : ''}`;
     }

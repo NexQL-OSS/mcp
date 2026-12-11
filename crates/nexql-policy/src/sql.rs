@@ -19,6 +19,10 @@ pub enum SqlDecision {
 }
 
 /// Validate that `sql` is permitted for `mode` (single statement, AST walk — no prefix checks).
+///
+/// `Ok(SqlDecision::Reject)` is **not** an error: a caller that only checks
+/// for `Err` lets the rejected statement through. Embedders that want a
+/// pass/fail answer should call [`ensure_write_sql`] instead.
 pub fn validate_write_sql(mode: AccessMode, sql: &str) -> Result<SqlDecision, PolicyError> {
     match mode {
         AccessMode::Read => validate_readonly_sql(sql),
@@ -28,6 +32,10 @@ pub fn validate_write_sql(mode: AccessMode, sql: &str) -> Result<SqlDecision, Po
 }
 
 /// Validate that `sql` is a single read-only statement (SELECT / WITH-select / EXPLAIN of those).
+///
+/// `Ok(SqlDecision::Reject)` is **not** an error: a caller that only checks
+/// for `Err` lets `DELETE` or `DROP TABLE` through. Embedders that want a
+/// pass/fail answer should call [`ensure_readonly_sql`] instead.
 pub fn validate_readonly_sql(sql: &str) -> Result<SqlDecision, PolicyError> {
     let result = parse_sql(sql)?;
     if let Some(decision) = reject_if_stacked(&result) {
@@ -73,6 +81,40 @@ pub fn validate_readonly_sql(sql: &str) -> Result<SqlDecision, PolicyError> {
     }
 
     Ok(SqlDecision::Allow)
+}
+
+/// Fail-closed form of [`validate_readonly_sql`]: `Ok(())` only when the
+/// statement is allowed. A `Reject` decision becomes
+/// [`PolicyError::SqlRejected`]; parse and policy errors pass through.
+pub fn ensure_readonly_sql(sql: &str) -> Result<(), PolicyError> {
+    match validate_readonly_sql(sql)? {
+        SqlDecision::Allow => Ok(()),
+        SqlDecision::Reject => Err(PolicyError::SqlRejected(
+            "only a single read-only statement (SELECT, WITH … SELECT, or EXPLAIN of one) is allowed in read mode".into(),
+        )),
+    }
+}
+
+/// Fail-closed form of [`validate_write_sql`]: `Ok(())` only when the
+/// statement is allowed for `mode`. A `Reject` decision becomes
+/// [`PolicyError::SqlRejected`] naming the mode; parse and policy errors pass
+/// through.
+pub fn ensure_write_sql(mode: AccessMode, sql: &str) -> Result<(), PolicyError> {
+    match validate_write_sql(mode, sql)? {
+        SqlDecision::Allow => Ok(()),
+        SqlDecision::Reject => Err(PolicyError::SqlRejected(format!(
+            "statement is not allowed in {} mode",
+            mode_label(mode)
+        ))),
+    }
+}
+
+fn mode_label(mode: AccessMode) -> &'static str {
+    match mode {
+        AccessMode::Read => "read",
+        AccessMode::Write => "write",
+        AccessMode::Admin => "admin",
+    }
 }
 
 /// Reject read queries that touch schema/table refs denied by [`PolicyFilter`].

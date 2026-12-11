@@ -183,6 +183,26 @@ struct TransportArgs {
         default_value_t = 600
     )]
     http_rate_limit: u32,
+
+    /// Maximum live HTTP sessions. Starting one more evicts the least
+    /// recently used session, whose client then re-initializes. `0` disables
+    /// the cap. Env: `NEXQL_MCP_HTTP_MAX_SESSIONS`.
+    #[arg(
+        long = "http-max-sessions",
+        env = "NEXQL_MCP_HTTP_MAX_SESSIONS",
+        default_value_t = 256
+    )]
+    http_max_sessions: usize,
+
+    /// Seconds an HTTP session may sit idle before its id is forgotten (the
+    /// client gets 404 and re-initializes). `0` disables expiry.
+    /// Env: `NEXQL_MCP_HTTP_SESSION_TTL_SECS`.
+    #[arg(
+        long = "http-session-ttl-secs",
+        env = "NEXQL_MCP_HTTP_SESSION_TTL_SECS",
+        default_value_t = 3600
+    )]
+    http_session_ttl_secs: u64,
 }
 
 #[derive(clap::Args, Default)]
@@ -1068,7 +1088,24 @@ fn connection_infos(
         .collect()
 }
 
-async fn build_mcp_handler(cli: &Cli) -> Result<McpHandler, Box<dyn std::error::Error>> {
+/// A [`connect_once`] error that names the target (`user@host:port/db`)
+/// and the reason, never the password or URL.
+fn connect_failure_message(
+    params: &nexql_conn::ConnectionParams,
+    err: &nexql_conn::ConnError,
+) -> String {
+    let reason = match err {
+        nexql_conn::ConnError::Postgres(pg) => nexql_conn::postgres_error_reason(pg),
+        other => other.to_string(),
+    };
+    format!(
+        "could not connect to {}: {reason}",
+        nexql_conn::connection_target(params)
+    )
+}
+type BuiltHandler = (McpHandler, Arc<HandlerTemplate>, Arc<ToolSession>);
+
+async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error::Error>> {
     migrate_legacy_secrets(cli);
     let resolved_list = nexql_conn::resolve_all(&resolve_inputs(cli))?;
     let active_resolved = resolved_list.first();
@@ -1090,7 +1127,9 @@ async fn build_mcp_handler(cli: &Cli) -> Result<McpHandler, Box<dyn std::error::
 
     let mut access_notice = None;
     if let Some(resolved) = active_resolved {
-        let client = connect_once(&resolved.params).await?;
+        let client = connect_once(&resolved.params)
+            .await
+            .map_err(|e| connect_failure_message(&resolved.params, &e))?;
         let row = client
             .query_one("SELECT current_setting('is_superuser')", &[])
             .await?;
@@ -1184,47 +1223,92 @@ async fn build_mcp_handler(cli: &Cli) -> Result<McpHandler, Box<dyn std::error::
         (None, Arc::default())
     };
 
-    let tools = Arc::new(RouterBackend { router, update });
-
-    let mut handler = McpHandler::new(tools)
-        .with_prompts(Arc::new(StaticPromptBackend))
-        .with_server_title("NexQL Postgres MCP");
-    if let Some(line) = update_line {
-        handler = handler.with_instructions_note(line);
-    }
-
-    if let Some(store) = session.index_store.clone() {
-        handler = handler
-            .with_resources(Arc::new(IndexResourceBackend {
-                provider: ResourceProvider::new(store.clone()),
-            }))
-            .with_completions(Arc::new(IndexCompletionBackend {
-                provider: CompletionsProvider::new(store),
-                session: session.clone(),
-            }));
-    }
-
-    // Wire real human-in-the-loop confirmation for destructive DDL
-    // (apply_ddl's CRITICAL-risk gate) — `handler.clone()` is a cheap shared
-    // handle (see McpHandler's Clone impl doc comment); it keeps working
-    // once the transport loop calls `set_outbound_tx` on the original,
-    // since both share the same underlying state.
-    session.set_elicitation_backend(Arc::new(McpElicitationAdapter {
-        handler: handler.clone(),
-    }));
+    let template = HandlerTemplate {
+        router,
+        update,
+        update_line,
+    };
 
     // add_database asks for the password on a page on 127.0.0.1, so only
     // offer it where the human is on this machine: stdio, or HTTP on loopback.
+    // Set before any client session is made, so HTTP sessions inherit it.
     if !cli.transport.http || is_loopback_bind(&cli.transport.bind) {
         let open_browser = std::env::var("NEXQL_MCP_OPEN_BROWSER").map_or(true, |v| v != "0");
         session.set_password_page(Arc::new(password_page::LocalPasswordPage { open_browser }));
     }
 
-    Ok(handler)
+    let handler = template.assemble(
+        session.clone(),
+        template.router.for_session(session.clone()),
+    );
+    Ok((handler, Arc::new(template), session))
+}
+
+/// What every client session's [`McpHandler`] is built from: the configured
+/// router (tool list, notices, semantic search) and the update notice.
+struct HandlerTemplate {
+    router: ToolRouter,
+    update: Arc<update_check::PendingNotice>,
+    update_line: Option<String>,
+}
+
+impl HandlerTemplate {
+    /// A handler for one client: `router` must be bound to `session`.
+    fn assemble(&self, session: Arc<ToolSession>, router: ToolRouter) -> McpHandler {
+        let tools = Arc::new(RouterBackend {
+            router,
+            update: self.update.clone(),
+        });
+
+        let mut handler = McpHandler::new(tools)
+            .with_prompts(Arc::new(StaticPromptBackend))
+            .with_server_title("NexQL Postgres MCP");
+        if let Some(line) = &self.update_line {
+            handler = handler.with_instructions_note(line.clone());
+        }
+
+        if let Some(store) = session.index_store.clone() {
+            handler = handler
+                .with_resources(Arc::new(IndexResourceBackend {
+                    provider: ResourceProvider::new(store.clone()),
+                }))
+                .with_completions(Arc::new(IndexCompletionBackend {
+                    provider: CompletionsProvider::new(store),
+                    session: session.clone(),
+                }));
+        }
+
+        // Wire real human-in-the-loop confirmation for destructive DDL
+        // (apply_ddl's CRITICAL-risk gate) — `handler.clone()` is a cheap shared
+        // handle (see McpHandler's Clone impl doc comment); it keeps working
+        // once the transport loop calls `set_outbound_tx` on the original,
+        // since both share the same underlying state.
+        session.set_elicitation_backend(Arc::new(McpElicitationAdapter {
+            handler: handler.clone(),
+        }));
+        handler
+    }
+}
+
+/// HTTP: each `initialize` gets its own client session (active connection,
+/// policy, elicitation) over the shared pools and index.
+fn http_session_factory(
+    template: Arc<HandlerTemplate>,
+    base: Arc<ToolSession>,
+) -> nexql_proto::SessionFactory {
+    Arc::new(move || {
+        let template = template.clone();
+        let base = base.clone();
+        Box::pin(async move {
+            let session = base.new_client_session().await;
+            let router = template.router.for_session(session.clone());
+            template.assemble(session, router)
+        })
+    })
 }
 
 async fn run_stdio_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
-    let handler = build_mcp_handler(cli).await?;
+    let (handler, _template, _session) = build_mcp_handler(cli).await?;
     let server = StdioServer::from_handler(handler);
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
@@ -1240,7 +1324,7 @@ async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let handler = build_mcp_handler(cli).await?;
+    let (handler, template, session) = build_mcp_handler(cli).await?;
     let auth = HttpAuth {
         token: cli.transport.http_token.clone(),
     };
@@ -1257,7 +1341,12 @@ async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         cli.transport.http_port,
         auth,
     )
-    .with_rate_limit_per_min(cli.transport.http_rate_limit);
+    .with_rate_limit_per_min(cli.transport.http_rate_limit)
+    .with_session_factory(http_session_factory(template, session))
+    .with_max_sessions(cli.transport.http_max_sessions)
+    .with_session_ttl(Some(std::time::Duration::from_secs(
+        cli.transport.http_session_ttl_secs,
+    )));
     server.serve().await?;
     Ok(())
 }
@@ -1327,7 +1416,9 @@ async fn run_build_request(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let connection_id = req.connection_id.clone();
     let database = req.database.clone();
-    let client = connect_once(&resolved.params).await?;
+    let client = connect_once(&resolved.params)
+        .await
+        .map_err(|e| connect_failure_message(&resolved.params, &e))?;
     let store = IndexStore::new(default_index_root());
     let db = PgCatalogDb::new(&client);
 
@@ -2056,19 +2147,78 @@ const USER_COLUMNS_SQL: &str = "SELECT n.nspname::text, c.relname::text, a.attna
 
 /// `schema.table.column` for each column the profile masks by name or by
 /// `pii_columns`, skipping tables the policy hides.
+#[cfg(test)]
 fn masked_columns(
     filter: &nexql_policy::PolicyFilter,
     columns: impl IntoIterator<Item = (String, String, String)>,
 ) -> Vec<String> {
-    columns
-        .into_iter()
-        .filter(|(schema, table, column)| {
-            let tables = [nexql_policy::ObjectRef::new(schema.clone(), table.clone())];
-            filter.allows_table(schema, table)
-                && nexql_policy::column_should_redact(filter, &tables, column)
+    masked_and_unmasked_columns(filter, &[], columns).0
+}
+
+/// `(masked, unmasked)`: columns the profile masks, and columns the name
+/// heuristics would mask but `unmask_columns` shows.
+fn masked_and_unmasked_columns(
+    filter: &nexql_policy::PolicyFilter,
+    unmask: &[String],
+    columns: impl IntoIterator<Item = (String, String, String)>,
+) -> (Vec<String>, Vec<String>) {
+    let mut masked = Vec::new();
+    let mut unmasked = Vec::new();
+    for (schema, table, column) in columns {
+        if !filter.allows_table(&schema, &table) {
+            continue;
+        }
+        let tables = [nexql_policy::ObjectRef::new(schema.clone(), table.clone())];
+        if !nexql_policy::column_should_redact(filter, &tables, &column) {
+            continue;
+        }
+        let name = format!("{schema}.{table}.{column}");
+        if nexql_policy::column_should_redact_with_unmask(filter, unmask, &tables, &column) {
+            masked.push(name);
+        } else {
+            unmasked.push(name);
+        }
+    }
+    (masked, unmasked)
+}
+
+/// `unmask_columns` entries that have no effect because `pii_columns` or the
+/// secret-name heuristics take precedence.
+fn ignored_unmask_entries(filter: &nexql_policy::PolicyFilter, unmask: &[String]) -> Vec<String> {
+    unmask
+        .iter()
+        .filter(|entry| {
+            let mut parts = entry.splitn(3, '.');
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(schema), Some(table), Some(column)) => {
+                    !nexql_policy::is_unmasked_column(filter, unmask, schema, table, column)
+                }
+                _ => true,
+            }
         })
-        .map(|(schema, table, column)| format!("{schema}.{table}.{column}"))
+        .cloned()
         .collect()
+}
+
+fn unmasked_columns_summary(unmasked: &[String], ignored: &[String]) -> Option<String> {
+    if unmasked.is_empty() && ignored.is_empty() {
+        return None;
+    }
+    let mut out = format!(
+        "unmasked (unmask_columns): {}",
+        if unmasked.is_empty() {
+            "none".to_string()
+        } else {
+            unmasked.join(", ")
+        }
+    );
+    if !ignored.is_empty() {
+        out.push_str(&format!(
+            "; ignored (pii_columns or a secret name wins, or not schema.table.column): {}",
+            ignored.join(", ")
+        ));
+    }
+    Some(out)
 }
 
 fn masked_columns_summary(filter: &nexql_policy::PolicyFilter, cols: &[String]) -> String {
@@ -2109,7 +2259,9 @@ async fn run_doctor(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         resolved.source, resolved.profile_name
     );
 
-    let client = connect_once(&resolved.params).await?;
+    let client = connect_once(&resolved.params)
+        .await
+        .map_err(|e| connect_failure_message(&resolved.params, &e))?;
     let version: String = client.query_one("SELECT version()", &[]).await?.get(0);
     println!(
         "connected: {}",
@@ -2164,11 +2316,16 @@ async fn run_doctor(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     apply_cli_schemas(&cli.access, &mut policy);
     match client.query(USER_COLUMNS_SQL, &[]).await {
         Ok(rows) => {
-            let cols = masked_columns(
+            let (cols, unmasked) = masked_and_unmasked_columns(
                 &policy.filter,
+                &policy.unmask_columns,
                 rows.iter().map(|r| (r.get(0), r.get(1), r.get(2))),
             );
             println!("{}", masked_columns_summary(&policy.filter, &cols));
+            let ignored = ignored_unmask_entries(&policy.filter, &policy.unmask_columns);
+            if let Some(line) = unmasked_columns_summary(&unmasked, &ignored) {
+                println!("{line}");
+            }
         }
         Err(e) => eprintln!("warning: could not list masked columns ({e})"),
     }
@@ -2561,6 +2718,66 @@ mod main_cli_tests {
         let masked = masked_columns(&off, columns);
         assert_eq!(masked, vec!["auth.sessions.token"]);
         assert!(masked_columns_summary(&off, &masked).contains("off (personal_data_heuristics"));
+    }
+    #[test]
+    fn connect_failure_message_names_target_not_password() {
+        let params = nexql_conn::params_from_url(
+            "postgres://app:Tr0ub4dor-cli-pw@db.example.com:6543/shop?sslmode=disable",
+        )
+        .unwrap();
+        let msg =
+            connect_failure_message(&params, &nexql_conn::ConnError::Pool("timed out".into()));
+        assert_eq!(
+            msg,
+            "could not connect to app@db.example.com:6543/shop: pool error: timed out"
+        );
+        assert!(!msg.contains("Tr0ub4dor-cli-pw"));
+    }
+
+    #[test]
+    fn doctor_lists_unmasked_columns_separately() {
+        let col = |s: &str, t: &str, c: &str| (s.to_string(), t.to_string(), c.to_string());
+        let columns = vec![
+            col("customers", "users", "email"),
+            col("customers", "users", "first_name"),
+            col("customers", "users", "password_hash"),
+            col("customers", "users", "phone"),
+        ];
+        let filter = nexql_policy::PolicyFilter {
+            pii_columns: vec!["customers.users.phone".into()],
+            ..Default::default()
+        };
+        let unmask = vec![
+            "customers.users.email".to_string(),
+            "customers.users.password_hash".to_string(),
+            "customers.users.phone".to_string(),
+            "not-a-column".to_string(),
+        ];
+        let (masked, unmasked) = masked_and_unmasked_columns(&filter, &unmask, columns);
+        assert_eq!(
+            masked,
+            vec![
+                "customers.users.first_name",
+                "customers.users.password_hash",
+                "customers.users.phone"
+            ]
+        );
+        assert_eq!(unmasked, vec!["customers.users.email"]);
+        let ignored = ignored_unmask_entries(&filter, &unmask);
+        assert_eq!(
+            ignored,
+            vec![
+                "customers.users.password_hash",
+                "customers.users.phone",
+                "not-a-column"
+            ]
+        );
+        let line = unmasked_columns_summary(&unmasked, &ignored).unwrap();
+        assert!(
+            line.starts_with("unmasked (unmask_columns): customers.users.email; ignored"),
+            "{line}"
+        );
+        assert!(unmasked_columns_summary(&[], &[]).is_none());
     }
 
     /// Guards the `--tools` help text against drifting from the real active tool

@@ -12,15 +12,15 @@ use nexql_index::{
 };
 use nexql_policy::{
     AccessMode, ObjectRef, PolicyCaps, PolicyFilter, SqlDecision, column_should_redact,
-    enforce_read_table_policy, select_table_refs, validate_readonly_sql,
+    enforce_read_table_policy, is_sensitive_column_name, select_table_refs, validate_readonly_sql,
 };
 use serde_json::{Value, json};
 
 use crate::catalog_guard::enforce_routine_guards;
 use crate::cell_json::{
     columnarize_read_payload, columnarize_row_arrays, ensure_redaction_names_present,
-    heuristic_output_names, metadata_sensitive_output_names, redact_named_columns_in_payload,
-    rows_to_json_array, sensitive_output_names,
+    heuristic_output_names, metadata_output_hits, redact_named_columns_in_payload,
+    rows_to_json_array, sensitive_output_names_with_unmask,
 };
 use crate::critique;
 use crate::error::ToolError;
@@ -75,6 +75,8 @@ struct ExecutionScope {
     ctx: ScopedContext,
     filter: PolicyFilter,
     caps: PolicyCaps,
+    /// Profile `unmask_columns` for this connection.
+    unmask: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -161,6 +163,28 @@ impl ToolRouter {
         }
     }
 
+    /// The same router configuration (tool list, access notices, semantic
+    /// search, index override) bound to another client session, e.g. one
+    /// made by [`ToolSession::new_client_session`] for a new HTTP session.
+    /// `add_database` setups stay process-wide.
+    pub fn for_session(&self, session: Arc<ToolSession>) -> Self {
+        Self {
+            session,
+            index_override: self.index_override.clone(),
+            use_semantic: self.use_semantic,
+            embedder: self.embedder.clone(),
+            specs: self.specs.clone(),
+            managed_extension: self.managed_extension,
+            access_notices: self.access_notices.clone(),
+            setups: self.setups.clone(),
+        }
+    }
+
+    /// The client session this router acts on.
+    pub fn session(&self) -> &Arc<ToolSession> {
+        &self.session
+    }
+
     /// Enable semantic RRF fusion for `search_schema` (requires embeddings on disk + embedder).
     pub fn with_semantic(
         mut self,
@@ -237,6 +261,7 @@ impl ToolRouter {
         Ok(ExecutionScope {
             filter: self.session.filter_for(&ctx.connection_id),
             caps: self.session.caps_for(&ctx.connection_id),
+            unmask: self.session.unmask_for(&ctx.connection_id),
             ctx,
         })
     }
@@ -2316,8 +2341,9 @@ impl ToolRouter {
             [schema, table] => (*schema, *table),
             _ => ("public", ref_),
         };
-        if column_should_redact(
-            &self.session.filter(),
+        if nexql_policy::column_should_redact_with_unmask(
+            &self.session.filter_for(&connection_id),
+            &self.session.unmask_for(&connection_id),
             &[ObjectRef::new(schema, table)],
             col,
         ) {
@@ -3788,6 +3814,7 @@ impl ToolRouter {
         columnar: bool,
         resolve_fks: bool,
         client: &deadpool_postgres::Object,
+        column_order: &[String],
     ) -> Result<ToolOutcome, ToolError> {
         if resolve_fks
             && let Some(store) = self.index_store()
@@ -3808,21 +3835,39 @@ impl ToolRouter {
 
         if format == RunSelectFormat::Csv {
             let row_objs = payload_to_row_objects(&payload);
-            let cols = columns_from_rows(&row_objs);
+            let cols = ordered_columns(column_order, columns_from_rows(&row_objs));
             let csv = rows_to_csv(&row_objs, &cols);
-            payload = json!({
+            let mut out = json!({
                 "format": "csv",
                 "csv": csv,
             });
+            carry_result_metadata(&payload, &mut out);
+            payload = out;
         } else if format == RunSelectFormat::Markdown {
-            let (cols, row_vecs) = payload_to_columnar(&payload);
+            let row_objs = payload_to_row_objects(&payload);
+            let (cols, row_vecs) = if row_objs.is_empty() {
+                payload_to_columnar(&payload)
+            } else {
+                let cols = ordered_columns(column_order, columns_from_rows(&row_objs));
+                let row_vecs = row_objs
+                    .iter()
+                    .map(|row| {
+                        cols.iter()
+                            .map(|c| row.get(c).cloned().unwrap_or(Value::Null))
+                            .collect()
+                    })
+                    .collect();
+                (cols, row_vecs)
+            };
             let md = rows_to_markdown(&cols, &row_vecs);
-            payload = json!({
+            let mut out = json!({
                 "format": "markdown",
                 "markdown": md,
                 "columns": cols,
                 "rows": row_vecs,
             });
+            carry_result_metadata(&payload, &mut out);
+            payload = out;
         } else if columnar {
             payload = columnarize_read_payload(payload);
         }
@@ -3892,6 +3937,7 @@ impl ToolRouter {
                     &rows,
                     ensure_structured_object(values),
                     &scope.filter,
+                    &scope.unmask,
                 )
                 .await?;
             return self
@@ -3903,6 +3949,7 @@ impl ToolRouter {
                     columnar,
                     resolve_fks,
                     &client,
+                    &result_column_names(&rows),
                 )
                 .await;
         };
@@ -3931,6 +3978,7 @@ impl ToolRouter {
                 &rows[..keep_len],
                 ensure_structured_object(rows_to_json(&rows[..keep_len])),
                 &scope.filter,
+                &scope.unmask,
             )
             .await?;
         if let Some(obj) = payload.as_object_mut() {
@@ -3948,6 +3996,7 @@ impl ToolRouter {
             columnar,
             resolve_fks,
             &client,
+            &result_column_names(&rows[..keep_len]),
         )
         .await
     }
@@ -4000,14 +4049,31 @@ impl ToolRouter {
         rows: &[tokio_postgres::Row],
         mut payload: Value,
         filter: &PolicyFilter,
+        unmask: &[String],
     ) -> Result<Value, ToolError> {
-        let mut names = sensitive_output_names(client, sql, filter).await?;
+        let (mut names, unmasked) =
+            sensitive_output_names_with_unmask(client, sql, filter, unmask).await?;
         if let Some(row) = rows.first() {
             let result_columns: Vec<&str> = row.columns().iter().map(|c| c.name()).collect();
             ensure_redaction_names_present(&names, &result_columns)?;
         }
-        names.extend(metadata_sensitive_output_names(client, rows, filter).await);
-        for extra in heuristic_output_names(&payload, filter) {
+        // An output that lineage traced straight to an `unmask_columns`
+        // entry skips the personal-data *name* checks below. Secret names
+        // and configured `pii_columns` still apply.
+        let waived = |name: &str| {
+            unmasked.iter().any(|u| u.eq_ignore_ascii_case(name))
+                && !(filter.sensitive_name_heuristics && is_sensitive_column_name(name))
+        };
+        let (hard, soft) = metadata_output_hits(client, rows, filter, unmask).await;
+        let extra = hard
+            .into_iter()
+            .chain(soft.into_iter().filter(|n| !waived(n)))
+            .chain(
+                heuristic_output_names(&payload, filter)
+                    .into_iter()
+                    .filter(|n| !waived(n)),
+            );
+        for extra in extra {
             if !names.iter().any(|name| name.eq_ignore_ascii_case(&extra)) {
                 names.push(extra);
             }
@@ -4059,6 +4125,50 @@ fn is_statement_timeout(err: &tokio_postgres::Error) -> bool {
     err.code()
         .map(|code| code.code() == "57014")
         .unwrap_or(false)
+}
+
+/// `present` columns in query order (`order`, from the result's
+/// `RowDescription`); anything not in `order` (e.g. keys added by FK
+/// resolution) follows in its existing order.
+fn ordered_columns(order: &[String], present: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(present.len());
+    for name in order {
+        if present.contains(name) && !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
+    for name in present {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// Paging and masking keys a reshaped (`csv` / `markdown`) result must keep,
+/// so the model still learns that rows were cut off or columns redacted.
+fn carry_result_metadata(from: &Value, to: &mut Value) {
+    const KEYS: &[&str] = &[
+        "limit",
+        "has_more",
+        "total_count",
+        "piiRedactedColumns",
+        "piiNote",
+    ];
+    let (Some(from), Some(to)) = (from.as_object(), to.as_object_mut()) else {
+        return;
+    };
+    for key in KEYS {
+        if let Some(v) = from.get(*key) {
+            to.insert((*key).to_string(), v.clone());
+        }
+    }
+}
+
+fn result_column_names(rows: &[tokio_postgres::Row]) -> Vec<String> {
+    rows.first()
+        .map(|r| r.columns().iter().map(|c| c.name().to_owned()).collect())
+        .unwrap_or_default()
 }
 
 fn payload_to_row_objects(payload: &Value) -> Vec<Value> {
@@ -4379,6 +4489,7 @@ mod tests {
                 caps: PolicyCaps::default(),
                 filter: PolicyFilter::default(),
                 environment: None,
+                unmask_columns: Vec::new(),
             },
         }
     }
