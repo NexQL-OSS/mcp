@@ -1,120 +1,17 @@
 ---
 import "../styles/theme.css";
-import { SITE_URL, SITE_VERSION, REPO_URL, NEXQL_URL, REGISTRY_URL, FACTS } from "../data/site";
+import Head from "./Head.astro";
+import type { Props as HeadProps } from "./Head.astro";
 
-interface Props {
-  title: string;
-  description: string;
-  canonical?: string;
-  ogImage?: string;
-}
-
-const { title, description, canonical, ogImage = `${SITE_URL}/assets/NexQL.png` } = Astro.props;
-
-const site = Astro.site?.href?.replace(/\/$/, "") ?? SITE_URL;
-const pageUrl = canonical ?? new URL(Astro.url.pathname, site).href;
-
-const jsonLd = {
-  "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  name: "NexQL MCP",
-  applicationCategory: "DeveloperApplication",
-  operatingSystem: "Windows, macOS, Linux",
-  description:
-    `Standalone Postgres MCP server with an offline schema index, ${FACTS.toolCount} guarded tools, ` +
-    "and production-aware diagnostics for AI agents.",
-  url: site,
-  downloadUrl: `${REPO_URL}/releases/latest`,
-  softwareVersion: SITE_VERSION,
-  keywords: "postgres mcp server, schema index, ai agents, mcp setup, claude mcp",
-  license: "https://www.gnu.org/licenses/gpl-3.0.html",
-  sameAs: [REPO_URL, NEXQL_URL, REGISTRY_URL],
-};
+type Props = HeadProps;
+const props: Props = Astro.props;
 ---
+
 
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    <meta name="robots" content="index, follow, max-image-preview:large" />
-    <link rel="canonical" href={pageUrl} />
-
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="NexQL MCP" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:url" content={pageUrl} />
-    <meta property="og:image" content={ogImage} />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content={title} />
-    <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content={ogImage} />
-
-    <link rel="icon" type="image/png" href="/assets/NexQL.png" />
-    <meta name="theme-color" content="#07080e" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#f4f2f8" media="(prefers-color-scheme: light)" />
-    <meta id="theme-color-force" name="theme-color" content="#07080e" media="not all" />
-    <script is:inline>
-      (function () {
-        var KEY = "nexql-theme";
-        var stored = null;
-        try {
-          stored = localStorage.getItem(KEY);
-        } catch (e) {
-          stored = null;
-        }
-        if (stored !== "light" && stored !== "dark" && stored !== "system") stored = "system";
-        var mq = window.matchMedia("(prefers-color-scheme: light)");
-        function paint(choice) {
-          var root = document.documentElement;
-          root.setAttribute("data-theme-choice", choice);
-          if (choice === "system") root.removeAttribute("data-theme");
-          else root.setAttribute("data-theme", choice);
-          var theme = choice === "system" ? (mq.matches ? "light" : "dark") : choice;
-          var force = document.getElementById("theme-color-force");
-          if (!force) return;
-          if (choice === "system") {
-            force.setAttribute("media", "not all");
-          } else {
-            force.removeAttribute("media");
-            force.setAttribute("content", theme === "light" ? "#f4f2f8" : "#07080e");
-          }
-        }
-        paint(stored);
-        mq.addEventListener("change", function () {
-          if (document.documentElement.getAttribute("data-theme-choice") === "system") paint("system");
-        });
-        window.__nexqlSetTheme = function (choice) {
-          if (choice !== "light" && choice !== "dark" && choice !== "system") return;
-          try {
-            localStorage.setItem(KEY, choice);
-          } catch (e) {
-            /* private mode: the choice lasts for this page only */
-          }
-          paint(choice);
-        };
-      })();
-    </script>
-
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-      media="print"
-      onload="this.media='all'"
-    />
-    <noscript>
-      <link
-        href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap"
-        rel="stylesheet"
-      />
-    </noscript>
-
-    <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+    <Head {...props}><slot name="head" slot="head" /></Head>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
