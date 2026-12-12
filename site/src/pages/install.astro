@@ -1,7 +1,8 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import SiteHeader from "../components/SiteHeader.astro";
-import SiteFooter from "../components/SiteFooter.astro";
+import Chrome from "../canvas/Chrome.js";
+import "../styles/nexql-web.css";
+import "../canvas/canvas.css";
 import { REPO_URL } from "../data/site";
 
 /** Release assets keep these names across versions, so `latest/download` always resolves. */
@@ -20,7 +21,7 @@ const BUNDLES = [
   description="One download for Claude Desktop: paste your Postgres connection string and ask questions about your data in plain English. Read-only by default, with personal data masked."
   canonical="https://nexql-mcp.astrx.dev/install"
 >
-  <SiteHeader current="install" />
+  <Chrome client:load site="mcp" />
   <main id="main" tabindex="-1" class="wrap page">
     <p class="eyebrow">Claude Desktop · one download</p>
     <h1>Ask your Postgres database questions in <span class="serif-em grad-text">Claude Desktop</span></h1>
@@ -84,13 +85,13 @@ const BUNDLES = [
         }
       </ul>
       <p class="hint">
-        Using Cursor, VS Code, Claude Code or another app? Take the <a href="/?app=cursor#app">guided tour</a>, or read
+        Using Cursor, VS Code, Claude Code or another app? Take the <a href="/start">guided setup</a>, or read
         the <a href={REPO_URL}>README</a>.
       </p>
     </section>
-    <p class="hint">Want the whole route, from install to adding more databases? <a href="/#app">Take the tour</a>.</p>
+    <p class="hint">Want the whole route, from install to adding more databases? <a href="/start">Start the guided setup</a>.</p>
   </main>
-  <SiteFooter />
+  <Chrome client:visible site="mcp" part="footer" />
 </BaseLayout>
 
 <script>

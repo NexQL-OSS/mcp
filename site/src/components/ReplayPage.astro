@@ -5,8 +5,9 @@
  * the docs for the tools it shows.
  */
 import BaseLayout from "../layouts/BaseLayout.astro";
-import SiteHeader from "./SiteHeader.astro";
-import SiteFooter from "./SiteFooter.astro";
+import Chrome from "../canvas/Chrome.js";
+import "../styles/nexql-web.css";
+import "../canvas/canvas.css";
 import SceneFlow from "./SceneFlow.astro";
 import { TOOLS, toolHref } from "../data/docs";
 import type { Replay } from "../data/scenes";
@@ -34,7 +35,7 @@ const other =
 ---
 
 <BaseLayout title={title} description={description} canonical={canonical}>
-  <SiteHeader current={current} />
+  <Chrome client:load site="mcp" />
   <main id="main" tabindex="-1" class="pp">
     <section class="pp-intro wrap">
       <p class="pp-eyebrow"><span class="live-dot" aria-hidden="true"></span>{eyebrow}</p>
@@ -67,8 +68,8 @@ const other =
     }
 
     <section class="pp-next wrap">
-      <a class="pp-card" href="/">
-        <span class="k">Guided tour</span>
+      <a class="pp-card" href="/start">
+        <span class="k">Guided setup</span>
         <strong>Set it up yourself in five minutes</strong>
         <span class="s">Pick your app, install, connect a database, ask.</span>
       </a>
@@ -84,7 +85,7 @@ const other =
       </a>
     </section>
   </main>
-  <SiteFooter />
+  <Chrome client:visible site="mcp" part="footer" />
 </BaseLayout>
 
 <style>

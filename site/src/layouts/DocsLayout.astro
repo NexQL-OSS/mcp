@@ -5,8 +5,9 @@
  * the Markdown guides, which pass their fields as `frontmatter`.
  */
 import BaseLayout from "./BaseLayout.astro";
-import SiteHeader from "../components/SiteHeader.astro";
-import SiteFooter from "../components/SiteFooter.astro";
+import Chrome from "../canvas/Chrome.js";
+import "../styles/nexql-web.css";
+import "../canvas/canvas.css";
 import { GUIDES, LINES, TOOLS, toolHref } from "../data/docs";
 import { REPO_URL } from "../data/site";
 
@@ -29,7 +30,7 @@ const editUrl = fm?.slug ? `${REPO_URL}/edit/main/site/src/pages/docs/${fm.slug}
 ---
 
 <BaseLayout title={`${title} · NexQL MCP docs`} description={description}>
-  <SiteHeader current="docs" />
+  <Chrome client:load site="mcp" />
   <div class="wrap docs">
     <aside class="side" aria-label="Docs">
       <details class="menu" open>
@@ -99,7 +100,7 @@ const editUrl = fm?.slug ? `${REPO_URL}/edit/main/site/src/pages/docs/${fm.slug}
       }
     </main>
   </div>
-  <SiteFooter />
+  <Chrome client:visible site="mcp" part="footer" />
 </BaseLayout>
 
 <script>
