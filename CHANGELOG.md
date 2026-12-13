@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-13
+
 ### Changed
 - **Approval instead of refusal.** Write and admin tools no longer refuse a statement for its kind. Anything the connected role could run in `psql` (DDL, `CREATE DATABASE`, `DO`, `CALL`, `SET`, several statements at once, VACUUM, …) now waits for the user's approval, asked through MCP elicitation. Reads still run at once, and `run_select` stays read-only. Write and admin tools are listed in every access mode; the access mode now decides what may run without a per-statement prompt in auto mode. See [docs/tools/README.md](docs/tools/README.md#approval-instead-of-refusal).
 - Clients without elicitation get an error that asks the agent to show the user the statement and call again with `approved_by_user: true`. This works only within the connection's access mode and never for statements that reach outside the database, so a `read` connection stays read-only for those clients. `apply_ddl`'s `confirm_destructive` is kept as another name for `approved_by_user`.
