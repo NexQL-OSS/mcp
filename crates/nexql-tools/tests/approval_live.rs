@@ -252,7 +252,7 @@ async fn turbo_mode_asks_once_then_only_for_critical() {
     ok(
         &r,
         "execute_sql",
-        json!({ "sql": "COPY (SELECT 1) TO PROGRAM 'true'" }),
+        json!({ "sql": "COPY (SELECT 1) TO PROGRAM 'cat > /dev/null'" }),
     )
     .await;
     assert_eq!(yes.asked.load(Ordering::SeqCst), 2);
