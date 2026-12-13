@@ -67,6 +67,8 @@ pub struct SetupState {
     pub test_jobs: Mutex<HashMap<String, TestJobState>>,
     pub idle_timeout: Duration,
     pub shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
+    /// Diffs returned by `clients/preview`; `clients/apply` writes only these.
+    pub issued_diffs: Mutex<HashMap<String, wire::IssuedDiff>>,
 }
 
 impl SetupState {
@@ -109,6 +111,7 @@ pub async fn run(options: SetupOptions) -> Result<(), Box<dyn std::error::Error>
         test_jobs: Mutex::new(HashMap::new()),
         idle_timeout: Duration::from_secs(options.idle_timeout_secs),
         shutdown_tx: Mutex::new(Some(shutdown_tx)),
+        issued_diffs: Mutex::new(HashMap::new()),
     });
 
     let app = Router::new()
@@ -777,6 +780,11 @@ async fn clients_preview(
         &body.launch,
         state.workspace_root.as_deref(),
     );
+    drop(config);
+    match state.issued_diffs.lock() {
+        Ok(mut issued) => wire::record_issued(&mut issued, &preview),
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
     Json(preview).into_response()
 }
 
@@ -789,7 +797,16 @@ async fn clients_apply(
         return unauthorized();
     }
     state.touch();
-    let results = apply_wire(&body.preview, &body.apply_keys);
+    let screened = match state.issued_diffs.lock() {
+        Ok(issued) => wire::screen_against_issued(&body.preview, &issued),
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let results = apply_wire(&screened, &body.apply_keys);
+    if let Ok(mut issued) = state.issued_diffs.lock() {
+        for r in results.iter().filter(|r| r.applied) {
+            issued.remove(&r.client_key);
+        }
+    }
     Json(ClientsApplyResponse { results }).into_response()
 }
 

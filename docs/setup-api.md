@@ -101,7 +101,7 @@ Request body:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `preview` | object | The response from `preview`, unchanged. |
+| `preview` | object | The response from `preview`, unchanged. Diffs the server did not issue are skipped. |
 | `apply_keys` | string[] | Which of `preview.diffs` to write, by `client_key`. Others are reported as skipped. |
 
 <!-- example: apply-request -->
@@ -142,4 +142,4 @@ Response: `{"results": [...]}`, one per diff in the preview:
 | `skipped` | bool | Not in `apply_keys`, or the diff was not `valid`. |
 | `error` | string or null | Why a write failed, or why the diff was invalid. |
 
-Apply writes `new_content` to `config_path` exactly as sent. Send the preview back unchanged; editing it changes what gets written.
+Apply writes only diffs that this server returned from `preview`. A diff is skipped, with an `error` that says to preview again, when its `client_key` was never previewed, its `config_path` or `new_content` differs from what the server computed, or the config file changed on disk after the preview. Send the preview back unchanged. A diff that was applied must be previewed again before it can be applied a second time.

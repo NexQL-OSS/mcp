@@ -135,6 +135,14 @@ pub struct ToolRouter {
     setups: crate::add_database::DatabaseSetups,
 }
 
+/// `approved_by_user`, or the older `confirm_destructive`, from tool args.
+/// Only used when the client cannot show an approval prompt.
+fn approved_by_user(args: &Value) -> bool {
+    ["approved_by_user", "confirm_destructive"]
+        .iter()
+        .any(|k| args.get(*k).and_then(Value::as_bool).unwrap_or(false))
+}
+
 impl ToolRouter {
     pub fn new(session: Arc<ToolSession>) -> Self {
         Self {
@@ -202,10 +210,11 @@ impl ToolRouter {
         self
     }
 
-    /// Drop tools that `mode` (the most permissive connection's access mode)
-    /// cannot run, so a read-only server does not advertise `execute_sql`.
-    pub fn with_access_ceiling(mut self, mode: nexql_policy::AccessMode) -> Self {
-        self.specs.retain(|s| s.name.runnable_in(mode));
+    /// Kept for callers. Write and admin tools stay listed whatever the
+    /// access mode: a call beyond the connection's mode asks the user (see
+    /// `crate::approval`) instead of being refused, so the agent needs to
+    /// see the tools to ask.
+    pub fn with_access_ceiling(self, _mode: nexql_policy::AccessMode) -> Self {
         self
     }
 
@@ -442,6 +451,10 @@ impl ToolRouter {
             ToolName::CreateIndexConcurrently => self.create_index_concurrently_tool(&args).await,
             ToolName::RunMaintenance => self.run_maintenance_tool(&args).await,
             ToolName::TerminateQuery => self.terminate_query_tool(&args).await,
+            ToolName::SetApprovalMode => {
+                let payload = crate::approval::set_approval_mode(&self.session, &args).await?;
+                Ok(ToolOutcome::ok_json(payload))
+            }
             ToolName::AutoTuneQuery => self.auto_tune_query(&args).await,
             ToolName::CheckDdlSafety => self.check_ddl_safety_tool(&args).await,
             ToolName::RebuildIndex => self.rebuild_index_tool(&args).await,
@@ -449,26 +462,7 @@ impl ToolRouter {
         }
     }
 
-    fn require_write(&self) -> Result<(), ToolError> {
-        if !self.session.access_mode().allows_writes() {
-            return Err(ToolError::Execution(
-                "write tools require --access-mode write or admin (current session: read)".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    fn require_admin(&self) -> Result<(), ToolError> {
-        if !self.session.access_mode().allows_admin() {
-            return Err(ToolError::Execution(
-                "admin tools require --access-mode admin".into(),
-            ));
-        }
-        Ok(())
-    }
-
     async fn execute_sql_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        self.require_write()?;
         let sql = args
             .get("sql")
             .and_then(|v| v.as_str())
@@ -485,7 +479,15 @@ impl ToolRouter {
             .get("timeout_ms")
             .and_then(|v| v.as_u64())
             .map(|n| n as u32);
-        let outcome = execute_sql(&self.session, sql, dry_run, include_diff, timeout_ms).await?;
+        let outcome = execute_sql(
+            &self.session,
+            sql,
+            dry_run,
+            include_diff,
+            timeout_ms,
+            approved_by_user(args),
+        )
+        .await?;
         Ok(self.attach_dml_critique(sql, outcome).await)
     }
 
@@ -540,17 +542,14 @@ impl ToolRouter {
     }
 
     async fn edit_row_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        self.require_write()?;
         edit_row(&self.session, args).await
     }
 
     async fn import_data_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        self.require_write()?;
         import_data(&self.session, args).await
     }
 
     async fn apply_ddl_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        self.require_admin()?;
         let sql = args
             .get("sql")
             .and_then(|v| v.as_str())
@@ -559,33 +558,33 @@ impl ToolRouter {
             .get("dry_run")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let confirm_destructive = args
-            .get("confirm_destructive")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
         let timeout_ms = args
             .get("timeout_ms")
             .and_then(|v| v.as_u64())
             .map(|n| n as u32);
-        apply_ddl(&self.session, sql, dry_run, confirm_destructive, timeout_ms).await
+        apply_ddl(
+            &self.session,
+            sql,
+            dry_run,
+            approved_by_user(args),
+            timeout_ms,
+        )
+        .await
     }
 
     async fn create_index_concurrently_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        self.require_admin()?;
         let sql = args
             .get("sql")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
-        create_index_concurrently(&self.session, sql).await
+        create_index_concurrently(&self.session, sql, approved_by_user(args)).await
     }
 
     async fn run_maintenance_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        self.require_admin()?;
         run_maintenance(&self.session, args).await
     }
 
     async fn terminate_query_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        self.require_admin()?;
         terminate_query(&self.session, args).await
     }
 
@@ -2596,6 +2595,7 @@ impl ToolRouter {
                 nexql_policy::AccessMode::Write => "write",
                 nexql_policy::AccessMode::Admin => "admin",
             },
+            "approval": self.session.approval_state().to_json(),
         })))
     }
 
@@ -4565,28 +4565,35 @@ mod tests {
         assert!(names.contains(&"terminate_query"));
     }
 
+    /// Write tools are not refused on a read connection: they ask for
+    /// approval. With no prompt available, the agent's own
+    /// `approved_by_user` cannot lift the access mode.
     #[tokio::test]
-    async fn write_tools_refuse_read_mode() {
+    async fn write_tools_ask_instead_of_refusing_on_read_mode() {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
         let router = ToolRouter::with_index_store(session, None);
-        for tool in [
-            "execute_sql",
-            "edit_row",
-            "import_data",
-            "apply_ddl",
-            "create_index_concurrently",
-            "run_maintenance",
-            "terminate_query",
+        for (tool, args) in [
+            (
+                "apply_ddl",
+                json!({ "sql": "DROP TABLE t", "approved_by_user": true }),
+            ),
+            (
+                "create_index_concurrently",
+                json!({ "sql": "CREATE INDEX CONCURRENTLY i ON t (a)", "approved_by_user": true }),
+            ),
+            (
+                "run_maintenance",
+                json!({ "action": "vacuum", "table": "public.t", "approved_by_user": true }),
+            ),
+            (
+                "edit_row",
+                json!({ "table": "public.t", "action": "insert", "values": { "a": 1 }, "approved_by_user": true }),
+            ),
         ] {
-            let out = router
-                .call(tool, json!({ "sql": "SELECT 1", "table": "public.t", "rows": [], "action": "insert", "values": {}, "pid": 1 }))
-                .await;
+            let out = router.call(tool, args).await;
             assert!(out.is_error, "{tool}: {}", out.text);
-            assert!(
-                out.text.contains("write") || out.text.contains("admin"),
-                "{tool}: {}",
-                out.text
-            );
+            assert!(out.text.contains("approval"), "{tool}: {}", out.text);
+            assert!(out.text.contains("access mode"), "{tool}: {}", out.text);
         }
     }
 

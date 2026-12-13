@@ -315,19 +315,26 @@ fn all_tool_cases(url: &str) -> Vec<ToolSmokeCase> {
         ToolSmokeCase {
             name: "create_index_concurrently",
             args: json!({
-                "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_nexql_smoke_users_email ON public.users (email)"
+                "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_nexql_smoke_users_email ON public.users (email)",
+                // No prompt in this harness; stands in for the user's yes.
+                "approved_by_user": true
             }),
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
             name: "run_maintenance",
-            args: json!({ "action": "analyze", "table": "public.users" }),
+            args: json!({ "action": "analyze", "table": "public.users", "approved_by_user": true }),
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
             name: "terminate_query",
             args: json!({ "pid": 9_999_999 }),
             expect: SmokeExpect::Respond,
+        },
+        ToolSmokeCase {
+            name: "set_approval_mode",
+            args: json!({ "mode": "prompt" }),
+            expect: SmokeExpect::Success,
         },
     ]
 }

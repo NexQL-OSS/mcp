@@ -7,6 +7,7 @@
 //! This crate must NOT depend on `nexql-proto`.
 
 mod add_database;
+pub mod approval;
 pub mod catalog_guard;
 pub mod cell_json;
 pub mod completions;

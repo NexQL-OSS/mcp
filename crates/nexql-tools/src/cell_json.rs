@@ -949,7 +949,8 @@ mod tests {
             out["columns"]["rows"],
             json!([["id", "integer"], ["status", "text"]])
         );
-        assert_eq!(out["constraints"]["columns"], json!(["definition", "name"]));
+        // Keys keep insertion (query) order, not alphabetical order.
+        assert_eq!(out["constraints"]["columns"], json!(["name", "definition"]));
     }
 
     #[test]

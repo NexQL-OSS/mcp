@@ -10,8 +10,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use deadpool_postgres::Object;
 use nexql_conn::begin_read_only;
 use nexql_policy::{
-    AccessMode, ObjectRef, SqlDecision, column_should_redact, enforce_read_table_policy,
-    select_table_refs, validate_readonly_sql, validate_write_sql,
+    AccessMode, ObjectRef, column_should_redact, enforce_read_table_policy, select_table_refs,
 };
 use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
@@ -19,6 +18,7 @@ use tokio_postgres::SimpleQueryMessage;
 use tokio_postgres::types::{Json, ToSql};
 use uuid::Uuid;
 
+use crate::approval::{self, ApprovalRequest, require_approval};
 use crate::catalog_guard::enforce_routine_guards;
 use crate::cell_json::{
     ensure_redaction_names_present, redact_named_columns_in_payload, rows_to_json_vec,
@@ -33,28 +33,49 @@ const IMPORT_BATCH_SIZE: usize = 100;
 const MUTATION_DIFF_ROW_CAP: i64 = 100;
 
 /// Run validated SQL inside an explicit transaction; roll back on error or `dry_run`.
+///
+/// Nothing is refused for its kind: reads run, and anything else waits for
+/// the user's approval (see [`crate::approval`]). Statements that cannot run
+/// in a transaction (VACUUM, `CONCURRENTLY`, CREATE DATABASE, their own
+/// BEGIN/COMMIT, …) run in autocommit and cannot be dry-run.
 pub async fn execute_sql(
     session: &Arc<ToolSession>,
     sql: &str,
     dry_run: bool,
     include_diff: bool,
     timeout_ms: Option<u32>,
+    approved_by_user: bool,
 ) -> Result<ToolOutcome, ToolError> {
-    let mode = session.access_mode();
-    match validate_write_sql(mode, sql)? {
-        SqlDecision::Allow => {}
-        SqlDecision::Reject => {
-            return Err(ToolError::Execution(format!(
-                "Security Error: SQL is not permitted in {:?} mode.",
-                mode
+    let assessment = nexql_policy::assess_sql(sql)?;
+    let client = session.checkout().await?;
+    let mut request = ApprovalRequest::from_assessment("run SQL", sql, &assessment);
+    let guard_issue = routine_guard_issue(&client, sql).await?;
+    if let Some(issue) = &guard_issue {
+        request.critical = true;
+        request.needs_mode = AccessMode::Admin;
+        request.reasons.push(issue.clone());
+    }
+    let read = approval::is_read(&assessment) && guard_issue.is_none();
+    let mut approved = approval::Approved::NotNeeded;
+    if read {
+        enforce_read_table_policy(&session.filter(), sql)?;
+    } else {
+        if dry_run && assessment.needs_autocommit {
+            return Err(ToolError::InvalidArgs(format!(
+                "dry_run is not possible here: {}. Run it without dry_run.",
+                assessment.reasons.join("; ")
             )));
         }
-    }
-    if matches!(validate_readonly_sql(sql)?, SqlDecision::Allow) {
-        enforce_read_table_policy(&session.filter(), sql)?;
+        // A dry run rolls back, so within the access mode it needs no
+        // approval (as with apply_ddl and edit_row).
+        let dry_run_within_mode = dry_run
+            && nexql_policy::mode_covers(session.access_mode(), request.needs_mode)
+            && !request.critical;
+        if !dry_run_within_mode {
+            approved = require_approval(session, &request, approved_by_user).await?;
+        }
     }
 
-    let client = session.checkout().await?;
     // Unlike `run_select`'s `timeout_ms` (which only ever lowers below the
     // profile default), this may *raise* it — bounded by
     // `nexql_policy::max_raised_timeout_ms()` (env: NEXQL_MCP_MAX_TIMEOUT_MS),
@@ -65,27 +86,36 @@ pub async fn execute_sql(
     {
         ToolSession::set_statement_timeout(&client, ms).await?;
     }
-    enforce_routine_guards(&client, sql).await?;
-    let lineage_names = sensitive_output_names(&client, sql, &session.filter()).await?;
-    if mode == AccessMode::Read {
+    let lineage_names = match sensitive_output_names(&client, sql, &session.filter()).await {
+        Ok(names) => names,
+        // Lineage cannot follow every utility command; it still guards reads
+        // and DML (RETURNING).
+        Err(_) if assessment.risk == nexql_policy::SqlRisk::Serious => Vec::new(),
+        Err(err) => return Err(err),
+    };
+    let (outcome, rolled_back) = if read {
         begin_read_only(&client)
             .await
             .map_err(|err| ToolError::Execution(err.to_string()))?;
-    } else {
-        client.batch_execute("BEGIN").await?;
-    }
-    let outcome = async {
-        let (rows, command_tag) = run_simple_query(&client, sql).await?;
-        Ok::<_, ToolError>((rows, command_tag))
-    }
-    .await;
-
-    let rolled_back = dry_run || outcome.is_err();
-    if rolled_back {
+        let outcome = run_simple_query(&client, sql).await;
         let _ = client.batch_execute("ROLLBACK").await;
+        (outcome, true)
+    } else if assessment.needs_autocommit {
+        (run_autocommit(&client, sql).await, false)
     } else {
-        let _ = client.batch_execute("COMMIT").await;
+        run_in_write_transaction(&client, sql, dry_run).await
+    };
+    if !read && !rolled_back && outcome.is_ok() {
+        let (connection_id, database) = session.active_context().await;
+        if assessment.risk == nexql_policy::SqlRisk::Serious {
+            session.mark_index_stale(&connection_id, &database);
+        }
     }
+    let rolled_back = if read {
+        dry_run || outcome.is_err()
+    } else {
+        rolled_back
+    };
 
     match outcome {
         Ok((rows, rows_affected)) => {
@@ -99,6 +129,7 @@ pub async fn execute_sql(
                 "rolled_back": rolled_back,
                 "rows_affected": rows_affected,
                 "rows": rows,
+                "approval": approved,
             });
             if include_diff && !rows.is_empty() {
                 payload["after"] = json!(rows.clone());
@@ -107,6 +138,100 @@ pub async fn execute_sql(
         }
         Err(e) => Err(append_constraint_hint(e)),
     }
+}
+
+/// A catalog-guard finding (a SECURITY DEFINER wrapper, a function that
+/// calls a server-file function, …) as an approval reason. Such SQL asks
+/// every time instead of being refused. SQL the parser cannot read has no
+/// routines to inspect.
+async fn routine_guard_issue(client: &Object, sql: &str) -> Result<Option<String>, ToolError> {
+    match enforce_routine_guards(client, sql).await {
+        Ok(()) => Ok(None),
+        Err(ToolError::Policy(nexql_policy::PolicyError::SqlParse(_))) => Ok(None),
+        Err(ToolError::Policy(err)) => Ok(Some(err.to_string())),
+        Err(ToolError::Execution(msg)) => Ok(Some(msg)),
+        Err(err) => Err(err),
+    }
+}
+
+/// Run approved SQL in one read-write transaction (even on a connection
+/// whose sessions default to read-only). Rolls back on error or `dry_run`.
+/// Returns the outcome and whether it was rolled back.
+async fn run_in_write_transaction(
+    client: &Object,
+    sql: &str,
+    dry_run: bool,
+) -> (Result<(Vec<Value>, Option<u64>), ToolError>, bool) {
+    if let Err(err) = client.batch_execute("BEGIN READ WRITE").await {
+        return (Err(err.into()), true);
+    }
+    let outcome = run_simple_query(client, sql).await;
+    let rolled_back = dry_run || outcome.is_err();
+    let finish = if rolled_back { "ROLLBACK" } else { "COMMIT" };
+    let committed = client.batch_execute(finish).await;
+    reset_pooled_session(client).await;
+    match (outcome, committed) {
+        (Ok(_), Err(err)) if !rolled_back => (Err(err.into()), true),
+        (outcome, _) => (outcome, rolled_back),
+    }
+}
+
+/// Run approved SQL that cannot sit inside a transaction block, the way
+/// `psql` would: autocommit, each statement on its own.
+async fn run_autocommit(
+    client: &Object,
+    sql: &str,
+) -> Result<(Vec<Value>, Option<u64>), ToolError> {
+    client
+        .batch_execute("SET default_transaction_read_only = off")
+        .await?;
+    let outcome = run_simple_query(client, sql).await;
+    reset_pooled_session(client).await;
+    outcome
+}
+
+/// Leave the pooled connection as a fresh one: no open transaction and no
+/// session state (SET, temp tables, LISTEN, prepared statements) carried
+/// into the next call. Guards are applied again on the next checkout.
+async fn reset_pooled_session(client: &Object) {
+    let _ = client.batch_execute("ROLLBACK").await;
+    let _ = client.batch_execute("DISCARD ALL").await;
+}
+
+/// Approval for the structured row tools (`edit_row`, `import_data`).
+async fn approve_row_change(
+    session: &Arc<ToolSession>,
+    action: String,
+    args: &Value,
+) -> Result<approval::Approved, ToolError> {
+    let approved_by_user = args
+        .get("approved_by_user")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let mut shown = args.clone();
+    if let Some(obj) = shown.as_object_mut() {
+        obj.remove("approved_by_user");
+        if let Some(rows) = obj.get("rows").and_then(|r| r.as_array())
+            && rows.len() > 5
+        {
+            let n = rows.len();
+            let head: Vec<Value> = rows.iter().take(5).cloned().collect();
+            obj.insert("rows".into(), json!(head));
+            obj.insert("rows_not_shown".into(), json!(n - 5));
+        }
+    }
+    require_approval(
+        session,
+        &ApprovalRequest {
+            action,
+            sql: Some(serde_json::to_string_pretty(&shown).unwrap_or_default()),
+            needs_mode: AccessMode::Write,
+            critical: false,
+            reasons: vec!["data change".into()],
+        },
+        approved_by_user,
+    )
+    .await
 }
 
 fn append_constraint_hint(err: ToolError) -> ToolError {
@@ -150,9 +275,17 @@ pub async fn edit_row(session: &Arc<ToolSession>, args: &Value) -> Result<ToolOu
             "Table \"{schema}.{table}\" is denied by policy filter."
         )));
     }
+    if !dry_run || !session.access_mode().allows_writes() {
+        approve_row_change(
+            session,
+            format!("{} a row in {schema}.{table}", action.to_ascii_lowercase()),
+            args,
+        )
+        .await?;
+    }
 
     let client = session.checkout().await?;
-    client.batch_execute("BEGIN").await?;
+    client.batch_execute("BEGIN READ WRITE").await?;
 
     let result = async {
         match action.to_ascii_lowercase().as_str() {
@@ -456,8 +589,15 @@ pub async fn import_data(
         cols
     };
 
+    approve_row_change(
+        session,
+        format!("insert {} row(s) into {schema}.{table}", rows_val.len()),
+        args,
+    )
+    .await?;
+
     let client = session.checkout().await?;
-    client.batch_execute("BEGIN").await?;
+    client.batch_execute("BEGIN READ WRITE").await?;
 
     let mut total_imported = 0u64;
     let mut batches = 0u32;
@@ -534,72 +674,46 @@ pub async fn apply_ddl(
     session: &Arc<ToolSession>,
     sql: &str,
     dry_run: bool,
-    confirm_destructive: bool,
+    approved_by_user: bool,
     timeout_ms: Option<u32>,
 ) -> Result<ToolOutcome, ToolError> {
     assert_ddl_statement(sql)?;
-    match validate_write_sql(AccessMode::Admin, sql)? {
-        SqlDecision::Allow => {}
-        SqlDecision::Reject => {
-            // CREATE/DROP DATABASE are always rejected (never a permission an
-            // agent could fix by requesting more access) — say so explicitly
-            // instead of the generic denial.
-            if crate::dba_guard::is_database_ddl(sql) {
-                return Err(ToolError::Execution(format!(
-                    "Security Error: {}",
-                    crate::dba_guard::DATABASE_DDL_SCOPE_ERROR
-                )));
-            }
-            return Err(ToolError::Execution(
-                "Security Error: DDL statement is not permitted.".into(),
-            ));
+    let assessment = nexql_policy::assess_sql(sql)?;
+    let mut request = ApprovalRequest::from_assessment("apply DDL", sql, &assessment);
+    // `check_ddl_safety`'s findings go into the prompt so the user sees why
+    // a statement is risky (table rewrite, data loss, long lock, …).
+    let report = crate::dba_guard::analyze_ddl_safety(sql);
+    if let Some(risk) = report.get("overall_risk").and_then(|v| v.as_str()) {
+        let issues: Vec<String> = report
+            .get("issues")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|issue| issue.get("issue").and_then(|v| v.as_str()))
+            .map(str::to_string)
+            .collect();
+        if !issues.is_empty() {
+            request
+                .reasons
+                .push(format!("{risk} risk: {}", issues.join("; ")));
         }
     }
-
-    // Destructive-confirm gate: `dry_run` calls are inherently safe (they
-    // always roll back) and never need confirmation — the gate only applies
-    // to statements that would actually execute. Reuses `check_ddl_safety`'s
-    // own classification so the two never disagree about what counts as
-    // CRITICAL.
-    if !dry_run && !confirm_destructive {
-        let report = crate::dba_guard::analyze_ddl_safety(sql);
-        if report.get("overall_risk").and_then(|v| v.as_str()) == Some("CRITICAL") {
-            let reasons: Vec<String> = report
-                .get("issues")
-                .and_then(|v| v.as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(|issue| issue.get("issue").and_then(|v| v.as_str()))
-                .map(str::to_string)
-                .collect();
-            let reason_text = reasons.join("; ");
-
-            // Prefer asking the human directly via MCP elicitation over the
-            // static error below — real human-in-the-loop, not just an
-            // agent-settable argument. Falls back to the static gate when no
-            // backend is injected, the client didn't advertise elicitation
-            // support, or the request itself fails — never silently
-            // proceeds on an elicitation failure.
-            match session.elicit_confirmation(&format!(
-                "nexql-mcp wants to run a DDL statement classified CRITICAL risk: {reason_text}\n\nSQL: {sql}\n\nProceed?"
-            )).await {
-                Some(Ok(crate::elicitation::ConfirmationOutcome::Confirmed)) => {
-                    // Fall through to execution below — treated the same as
-                    // an explicit confirm_destructive: true.
-                }
-                Some(Ok(crate::elicitation::ConfirmationOutcome::Declined)) => {
-                    return Err(ToolError::Execution(format!(
-                        "The user declined to confirm this CRITICAL-risk statement: {reason_text}"
-                    )));
-                }
-                Some(Err(_)) | None => {
-                    return Err(ToolError::Execution(format!(
-                        "This statement is classified CRITICAL risk by check_ddl_safety and was not executed: {reason_text}. Pass confirm_destructive: true to proceed, or dry_run: true to preview."
-                    )));
-                }
-            }
-        }
+    if assessment.needs_autocommit && dry_run {
+        return Err(ToolError::InvalidArgs(format!(
+            "dry_run is not possible here: {}. Run it without dry_run.",
+            assessment.reasons.join("; ")
+        )));
     }
+    // A dry run always rolls back, so it needs no approval within the
+    // connection's access mode.
+    let approved = if dry_run
+        && nexql_policy::mode_covers(session.access_mode(), request.needs_mode)
+        && !request.critical
+    {
+        approval::Approved::NotNeeded
+    } else {
+        require_approval(session, &request, approved_by_user).await?
+    };
 
     let client = session.checkout().await?;
     // See `execute_sql`'s identical comment: may raise above the profile
@@ -609,14 +723,13 @@ pub async fn apply_ddl(
     {
         ToolSession::set_statement_timeout(&client, ms).await?;
     }
-    client.batch_execute("BEGIN").await?;
-    let outcome = run_simple_query(&client, sql).await;
-    let rolled_back = dry_run || outcome.is_err();
-    if rolled_back {
-        let _ = client.batch_execute("ROLLBACK").await;
+    let (outcome, rolled_back) = if assessment.needs_autocommit {
+        let outcome = run_autocommit(&client, sql).await;
+        let failed = outcome.is_err();
+        (outcome, failed)
     } else {
-        let _ = client.batch_execute("COMMIT").await;
-    }
+        run_in_write_transaction(&client, sql, dry_run).await
+    };
     let (rows, rows_affected) = outcome?;
     if !rolled_back {
         let (connection_id, database) = session.active_context().await;
@@ -628,6 +741,7 @@ pub async fn apply_ddl(
         "rows_affected": rows_affected,
         "rows": rows,
         "indexStale": !rolled_back,
+        "approval": approved,
     })))
 }
 
@@ -635,6 +749,7 @@ pub async fn apply_ddl(
 pub async fn create_index_concurrently(
     session: &Arc<ToolSession>,
     sql: &str,
+    approved_by_user: bool,
 ) -> Result<ToolOutcome, ToolError> {
     let upper = sql.trim().to_ascii_uppercase();
     if !upper.contains("CREATE INDEX") || !upper.contains("CONCURRENTLY") {
@@ -642,17 +757,17 @@ pub async fn create_index_concurrently(
             "sql must be a CREATE INDEX CONCURRENTLY statement".into(),
         ));
     }
-    match validate_write_sql(AccessMode::Admin, sql)? {
-        SqlDecision::Allow => {}
-        SqlDecision::Reject => {
-            return Err(ToolError::Execution(
-                "Security Error: index statement is not permitted.".into(),
-            ));
-        }
-    }
+    approval::approve_sql(
+        session,
+        "create an index concurrently",
+        sql,
+        approved_by_user,
+        Vec::new(),
+    )
+    .await?;
 
     let client = session.checkout().await?;
-    let (rows, rows_affected) = run_simple_query(&client, sql).await?;
+    let (rows, rows_affected) = run_autocommit(&client, sql).await?;
     let (connection_id, database) = session.active_context().await;
     session.mark_index_stale(&connection_id, &database);
     Ok(ToolOutcome::ok_json(json!({
@@ -685,17 +800,21 @@ pub async fn run_maintenance(
         }
     };
 
-    match validate_write_sql(AccessMode::Admin, &sql)? {
-        SqlDecision::Allow => {}
-        SqlDecision::Reject => {
-            return Err(ToolError::Execution(
-                "Security Error: maintenance statement is not permitted.".into(),
-            ));
-        }
-    }
+    let approved_by_user = args
+        .get("approved_by_user")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    approval::approve_sql(
+        session,
+        &format!("run {action}"),
+        &sql,
+        approved_by_user,
+        Vec::new(),
+    )
+    .await?;
 
     let client = session.checkout().await?;
-    let (rows, rows_affected) = run_simple_query(&client, &sql).await?;
+    let (rows, rows_affected) = run_autocommit(&client, &sql).await?;
     Ok(ToolOutcome::ok_json(json!({
         "action": action,
         "sql": sql,
@@ -743,18 +862,46 @@ pub async fn terminate_query(
         )));
     };
     let usesuper: bool = row.get("usesuper");
-    if usesuper {
-        return Err(ToolError::Execution(
-            "refusing to cancel/terminate a superuser backend — use a direct superuser session if required"
-                .into(),
-        ));
-    }
-
     let fn_name = if force {
         "pg_terminate_backend"
     } else {
         "pg_cancel_backend"
     };
+    let user: Option<String> = row.get("usename");
+    let query: Option<String> = row.get("query");
+    let mut reasons = vec![format!(
+        "backend {pid} of {} running: {}",
+        user.as_deref().unwrap_or("?"),
+        query
+            .as_deref()
+            .unwrap_or("")
+            .chars()
+            .take(200)
+            .collect::<String>()
+    )];
+    if usesuper {
+        reasons.push("the backend belongs to a superuser".into());
+    }
+    let approved_by_user = args
+        .get("approved_by_user")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    require_approval(
+        session,
+        &ApprovalRequest {
+            action: format!(
+                "{} backend {pid}",
+                if force { "terminate" } else { "cancel" }
+            ),
+            sql: Some(format!("SELECT {fn_name}({pid})")),
+            needs_mode: AccessMode::Admin,
+            // Killing a superuser's work always asks, even in auto mode.
+            critical: usesuper,
+            reasons,
+        },
+        approved_by_user,
+    )
+    .await?;
     let sql = format!("SELECT {fn_name}($1)");
     let result: bool = client.query_one(&sql, &[&(pid as i32)]).await?.get(0);
 
@@ -1127,89 +1274,119 @@ mod tests {
         }
     }
 
-    /// When the client supports elicitation and the human confirms, a
-    /// CRITICAL-risk statement proceeds without `confirm_destructive` —
-    /// real human-in-the-loop, not just an agent-settable argument.
-    #[tokio::test]
-    async fn apply_ddl_elicitation_confirmed_bypasses_confirm_destructive_arg() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        session.set_elicitation_backend(Arc::new(FakeElicitationRequester {
+    fn admin_session() -> Arc<ToolSession> {
+        let mut conn = test_conn();
+        conn.policy.access_mode = SessionAccessMode::Admin;
+        let s = ToolSession::for_tests(vec![conn], PolicyFilter::default(), None);
+        s.set_approval_state(crate::approval::ApprovalState::default());
+        s
+    }
+
+    fn prompting(
+        outcome: Result<crate::elicitation::ConfirmationOutcome, String>,
+    ) -> Arc<FakeElicitationRequester> {
+        Arc::new(FakeElicitationRequester {
             supports: true,
-            outcome: Ok(crate::elicitation::ConfirmationOutcome::Confirmed),
-        }));
+            outcome,
+        })
+    }
+
+    /// The person says yes in the prompt: the statement proceeds (to the
+    /// checkout, which `for_tests` cannot serve).
+    #[tokio::test]
+    async fn apply_ddl_prompt_confirmed_proceeds() {
+        let session = admin_session();
+        session.set_elicitation_backend(prompting(Ok(
+            crate::elicitation::ConfirmationOutcome::Confirmed,
+        )));
         let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
             .await
             .expect_err("no live pool in for_tests()");
-        // Proceeded past the gate to attempt the real DB checkout — not
-        // rejected by the CRITICAL-risk gate.
         assert!(err.to_string().contains("no active pool"), "{err}");
     }
 
-    /// When the human declines via elicitation, the call is rejected with a
-    /// clear "declined" message — distinct from the generic
-    /// confirm_destructive-required error, since this is a final answer
-    /// from a human, not a missing argument the agent could just add.
     #[tokio::test]
-    async fn apply_ddl_elicitation_declined_is_rejected() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        session.set_elicitation_backend(Arc::new(FakeElicitationRequester {
-            supports: true,
-            outcome: Ok(crate::elicitation::ConfirmationOutcome::Declined),
-        }));
+    async fn apply_ddl_prompt_declined_is_rejected() {
+        let session = admin_session();
+        session.set_elicitation_backend(prompting(Ok(
+            crate::elicitation::ConfirmationOutcome::Declined,
+        )));
         let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
             .await
             .expect_err("human declined");
-        let msg = err.to_string();
-        assert!(msg.contains("declined"), "{msg}");
+        assert!(err.to_string().contains("declined"), "{err}");
     }
 
-    /// A failed elicitation attempt (transport error, client bug, …) must
-    /// fall back to the static confirm_destructive-required gate — never
-    /// silently proceed just because the ask itself failed.
+    /// No prompt available (failed or unsupported): within the access mode
+    /// the agent is told to ask in chat and pass approved_by_user. It never
+    /// proceeds on its own.
     #[tokio::test]
-    async fn apply_ddl_elicitation_failure_falls_back_to_static_gate() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        session.set_elicitation_backend(Arc::new(FakeElicitationRequester {
-            supports: true,
-            outcome: Err("transport closed".into()),
-        }));
-        let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
-            .await
-            .expect_err("elicitation failed, must not proceed");
-        let msg = err.to_string();
-        assert!(msg.contains("CRITICAL"), "{msg}");
-        assert!(msg.contains("confirm_destructive"), "{msg}");
-    }
-
-    /// A client that doesn't advertise elicitation support must fall back to
-    /// the static gate too, without ever attempting the request.
-    #[tokio::test]
-    async fn apply_ddl_elicitation_unsupported_falls_back_to_static_gate() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        session.set_elicitation_backend(Arc::new(FakeElicitationRequester {
-            supports: false,
-            outcome: Ok(crate::elicitation::ConfirmationOutcome::Confirmed),
-        }));
-        let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
-            .await
-            .expect_err("client doesn't support elicitation");
-        let msg = err.to_string();
-        assert!(msg.contains("CRITICAL"), "{msg}");
-        assert!(msg.contains("confirm_destructive"), "{msg}");
-    }
-
-    /// `confirm_destructive: true` must still bypass the gate entirely
-    /// without ever consulting the elicitation backend — an explicit
-    /// argument from the agent is still honored on its own, not overridden
-    /// by an elicitation attempt.
-    #[tokio::test]
-    async fn apply_ddl_confirm_destructive_arg_skips_elicitation() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        session.set_elicitation_backend(Arc::new(FakeElicitationRequester {
-            supports: true,
-            outcome: Err("must not be called".into()),
-        }));
+    async fn apply_ddl_without_prompt_needs_approved_by_user() {
+        for supports in [true, false] {
+            let session = admin_session();
+            session.set_elicitation_backend(Arc::new(FakeElicitationRequester {
+                supports,
+                outcome: Err("transport closed".into()),
+            }));
+            let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
+                .await
+                .expect_err("must not proceed");
+            let msg = err.to_string();
+            assert!(msg.contains("approved_by_user"), "{msg}");
+            assert!(msg.contains("Nothing was run"), "{msg}");
+        }
+        let session = admin_session();
         let err = apply_ddl(&session, "DROP TABLE users", false, true, None)
+            .await
+            .expect_err("no live pool in for_tests()");
+        assert!(err.to_string().contains("no active pool"), "{err}");
+    }
+
+    /// The check_ddl_safety findings are in the approval message.
+    #[tokio::test]
+    async fn apply_ddl_approval_message_names_the_risk() {
+        let session = admin_session();
+        let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
+            .await
+            .expect_err("needs approval");
+        assert!(err.to_string().contains("CRITICAL risk"), "{err}");
+    }
+
+    /// CREATE/DROP DATABASE are no longer refused: they ask like any other
+    /// serious command and run outside a transaction.
+    #[tokio::test]
+    async fn apply_ddl_create_database_asks_instead_of_refusing() {
+        let session = admin_session();
+        for sql in ["CREATE DATABASE foo", "DROP DATABASE foo"] {
+            let err = apply_ddl(&session, sql, false, false, None)
+                .await
+                .expect_err("needs approval");
+            assert!(err.to_string().contains("approved_by_user"), "{sql}: {err}");
+            let err = apply_ddl(&session, sql, false, true, None)
+                .await
+                .expect_err("no live pool in for_tests()");
+            assert!(err.to_string().contains("no active pool"), "{sql}: {err}");
+            let err = apply_ddl(&session, sql, true, false, None)
+                .await
+                .expect_err("cannot dry-run");
+            assert!(err.to_string().contains("dry_run"), "{sql}: {err}");
+        }
+    }
+
+    /// On a read connection with no prompt, approved_by_user cannot lift the
+    /// access mode.
+    #[tokio::test]
+    async fn apply_ddl_on_read_connection_needs_a_real_prompt() {
+        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
+        session.set_approval_state(crate::approval::ApprovalState::default());
+        let err = apply_ddl(&session, "DROP TABLE users", false, true, None)
+            .await
+            .expect_err("read connection");
+        assert!(err.to_string().contains("access mode"), "{err}");
+        session.set_elicitation_backend(prompting(Ok(
+            crate::elicitation::ConfirmationOutcome::Confirmed,
+        )));
+        let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
             .await
             .expect_err("no live pool in for_tests()");
         assert!(err.to_string().contains("no active pool"), "{err}");
@@ -1225,91 +1402,21 @@ mod tests {
         assert!(assert_ddl_statement("CREATE TABLE t (id int)").is_ok());
     }
 
-    /// `apply_ddl` must short-circuit CREATE/DROP DATABASE with the specific
-    /// scope-boundary error, not the generic "not permitted" denial — an
-    /// agent needs the signal that this is architectural, not a permission
-    /// gap it could fix by requesting more access. Both statements are
-    /// rejected before any DB checkout (`validate_write_sql` runs first), so
-    /// this test needs no live connection.
+    /// A dry run within the access mode always rolls back and needs no
+    /// approval.
     #[tokio::test]
-    async fn apply_ddl_create_database_gives_scope_error_not_generic_denial() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        for sql in ["CREATE DATABASE foo", "DROP DATABASE foo"] {
-            let err = apply_ddl(&session, sql, false, false, None)
-                .await
-                .expect_err(&format!("{sql} must be rejected"));
-            let msg = err.to_string();
-            assert!(
-                msg.contains("outside this server's scope"),
-                "{sql}: expected scope-boundary error, got: {msg}"
-            );
-            assert!(
-                !msg.contains("DDL statement is not permitted"),
-                "{sql}: must not fall back to the generic denial, got: {msg}"
-            );
-        }
-    }
-
-    /// A single `apply_ddl` call with a CRITICAL-risk statement (per
-    /// `check_ddl_safety`'s own classification) must not execute without
-    /// `confirm_destructive: true` — closes the false-"SAFE" /
-    /// zero-friction-DROP gap. The gate fires before any DB checkout, so
-    /// this test needs no live connection.
-    #[tokio::test]
-    async fn apply_ddl_drop_table_without_confirm_destructive_is_rejected() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
-            .await
-            .expect_err("DROP TABLE without confirm_destructive must be rejected");
-        let msg = err.to_string();
-        assert!(msg.contains("CRITICAL"), "{msg}");
-        assert!(msg.contains("confirm_destructive"), "{msg}");
-    }
-
-    /// `confirm_destructive: true` must let the same statement past the
-    /// gate — it should proceed to attempt the real DB checkout instead of
-    /// being rejected by the gate. `ToolSession::for_tests` has no live
-    /// pool, so it still fails, but with "no active pool" (checkout), not
-    /// the CRITICAL-risk gate error — proving the gate was bypassed. Real
-    /// execution against a live database is out of scope for this crate's
-    /// unit tests (no testcontainers harness here).
-    #[tokio::test]
-    async fn apply_ddl_drop_table_with_confirm_destructive_succeeds() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        let err = apply_ddl(&session, "DROP TABLE users", false, true, None)
-            .await
-            .expect_err("no live pool in for_tests()");
-        let msg = err.to_string();
-        assert!(
-            !msg.contains("CRITICAL") && !msg.contains("confirm_destructive"),
-            "confirm_destructive: true must bypass the gate, got: {msg}"
-        );
-        assert!(msg.contains("no active pool"), "{msg}");
-    }
-
-    /// `dry_run: true` calls are inherently safe (they always roll back) and
-    /// must never require `confirm_destructive` — the gate is only on
-    /// statements that would actually execute.
-    #[tokio::test]
-    async fn apply_ddl_dry_run_bypasses_confirm_requirement() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
+    async fn apply_ddl_dry_run_needs_no_approval() {
+        let session = admin_session();
         let err = apply_ddl(&session, "DROP TABLE users", true, false, None)
             .await
             .expect_err("no live pool in for_tests()");
-        let msg = err.to_string();
-        assert!(
-            !msg.contains("CRITICAL") && !msg.contains("confirm_destructive"),
-            "dry_run: true must bypass the gate, got: {msg}"
-        );
-        assert!(msg.contains("no active pool"), "{msg}");
+        assert!(err.to_string().contains("no active pool"), "{err}");
     }
 
-    /// Low-risk DDL (not classified CRITICAL by `check_ddl_safety`) must not
-    /// newly require `confirm_destructive` — the gate is scoped to CRITICAL
-    /// risk only.
+    /// Low-risk DDL asks too: every DDL is a serious command.
     #[tokio::test]
-    async fn apply_ddl_low_risk_ddl_unaffected() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
+    async fn apply_ddl_low_risk_ddl_also_asks() {
+        let session = admin_session();
         let err = apply_ddl(
             &session,
             "ALTER TABLE users ADD COLUMN note text",
@@ -1318,13 +1425,8 @@ mod tests {
             None,
         )
         .await
-        .expect_err("no live pool in for_tests()");
-        let msg = err.to_string();
-        assert!(
-            !msg.contains("CRITICAL") && !msg.contains("confirm_destructive"),
-            "low-risk DDL must not require confirm_destructive, got: {msg}"
-        );
-        assert!(msg.contains("no active pool"), "{msg}");
+        .expect_err("needs approval");
+        assert!(err.to_string().contains("approved_by_user"), "{err}");
     }
 
     #[test]
@@ -1353,7 +1455,7 @@ mod tests {
     #[tokio::test]
     async fn execute_sql_timeout_ms_raises_above_profile_default() {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        let err = execute_sql(&session, "SELECT 1", true, false, Some(120_000))
+        let err = execute_sql(&session, "SELECT 1", true, false, Some(120_000), false)
             .await
             .expect_err("no live pool in for_tests()");
         assert!(err.to_string().contains("no active pool"), "{err}");
@@ -1367,7 +1469,7 @@ mod tests {
     #[tokio::test]
     async fn execute_sql_timeout_ms_capped_by_server_max() {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        let err = execute_sql(&session, "SELECT 1", true, false, Some(u32::MAX))
+        let err = execute_sql(&session, "SELECT 1", true, false, Some(u32::MAX), false)
             .await
             .expect_err("no live pool in for_tests()");
         assert!(err.to_string().contains("no active pool"), "{err}");
@@ -1378,12 +1480,12 @@ mod tests {
     /// after checkout, before `BEGIN`/execution (see the function body).
     #[tokio::test]
     async fn apply_ddl_timeout_ms_applied_before_execution() {
-        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
+        let session = admin_session();
         let err = apply_ddl(
             &session,
             "ALTER TABLE users ADD COLUMN note text",
             false,
-            false,
+            true,
             Some(120_000),
         )
         .await

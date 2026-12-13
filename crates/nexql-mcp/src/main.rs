@@ -1278,8 +1278,8 @@ impl HandlerTemplate {
                 }));
         }
 
-        // Wire real human-in-the-loop confirmation for destructive DDL
-        // (apply_ddl's CRITICAL-risk gate) — `handler.clone()` is a cheap shared
+        // Wire real human-in-the-loop approval for writes and serious
+        // commands (`nexql_tools::approval`) — `handler.clone()` is a cheap shared
         // handle (see McpHandler's Clone impl doc comment); it keeps working
         // once the transport loop calls `set_outbound_tx` on the original,
         // since both share the same underlying state.

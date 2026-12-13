@@ -1,4 +1,4 @@
-Active catalog (55 tools across Schema, Query, Context, Perf, Write, Admin, and Meta):
+Active catalog (56 tools across Schema, Query, Context, Perf, Write, Admin, and Meta):
 
 nexql-mcp is a standalone Postgres MCP server: schema-aware SQL exploration, query
 tuning, index/DDL safety, and live database diagnostics for an LLM agent talking to
@@ -26,7 +26,7 @@ only when a connection's `access_mode` allows them.
 
 - **Schema:** `search_schema`, `inspect_or_search`, `search_all_databases`, `describe_object`, `get_join_path`, `sample_values`, `get_ddl`, `list_schemas`, `list_objects`, `list_databases`, `list_extensions`, `find_missing_fks`, `list_roles`, `schema_diff`, `generate_migration`, `resolve_target`, `orient`
 - **Query:** `run_select`, `explain_query`, `export_query`, `deep_plan_analysis`, `auto_tune_query`
-- **Context:** `list_connections`, `get_current_context`, `switch_connection`, `get_index_status`, `server_settings`, `db_dashboard`
+- **Context:** `list_connections`, `get_current_context`, `switch_connection`, `set_approval_mode`, `get_index_status`, `server_settings`, `db_dashboard`
 - **Perf:** `table_stats`, `index_usage`, `list_running_queries`, `find_blocking_locks`, `slow_queries`, `db_health_check`, `suggest_indexes`, `find_unused_indexes`, `bloat_report`
 - **Write (Write+):** `execute_sql`, `edit_row`, `import_data`, `check_ddl_safety`
 - **Admin:** `apply_ddl`, `create_index_concurrently`, `run_maintenance`, `terminate_query`
@@ -34,33 +34,41 @@ only when a connection's `access_mode` allows them.
 - **Connection setup:** `add_database` (the user types the password on a one-time local page, never in chat), `setup_connection`, `save_profile`, `test_profile`, `export_profile`, `import_profile`
 - **Meta:** `discover_tools` (lazy tool activation for the `meta` tool profile), `run_doctor`
 
-## Access gating
+## Approval instead of refusal
 
-All tools appear in `tools/list` regardless of `--access-mode`. At call time:
+All tools appear in `tools/list` regardless of `--access-mode`. Nothing the connected role could run in `psql` is refused for its kind. Reads run at once. Anything else waits for the user's approval, which the server asks for through MCP elicitation (a prompt in the client).
 
-| Mode | Read tools | Write tools | Admin tools |
-|------|------------|-------------|-------------|
-| `read` (default) | allowed | refused | refused |
-| `write` | allowed | allowed | refused |
-| `admin` | allowed | allowed | allowed |
+The connection's access mode decides what can run without a per-statement prompt once the user has chosen auto mode:
 
-Write/admin tools return an error in read mode. Write/admin against a superuser connection runs read-only unless `--i-know-what-im-doing` is set; results then carry an `accessNote` saying why.
+| Mode | Reads | Data changes (DML) | DDL, maintenance, session and server commands |
+|------|-------|--------------------|-----------------------------------------------|
+| `read` (default) | run | ask every time | ask every time |
+| `write` | run | ask, or run unasked in auto mode | ask every time |
+| `admin` | run | ask, or run unasked in auto mode | ask, or run unasked in auto mode |
+
+**Approval modes** (per client session, shown by `get_current_context`):
+
+- `prompt` (default): every write or serious command asks.
+- `auto` / `turbo`: for an agent running unattended. The agent calls `set_approval_mode`, or the user starts the server with `NEXQL_MCP_APPROVAL=auto` (or `turbo`). The user is asked once per session; after a yes, statements within the access mode run without asking. Two kinds always ask, even in auto mode: statements beyond the connection's access mode, and statements that reach outside the database (`pg_read_file` and other server-file functions, `COPY … TO/FROM` a file or `PROGRAM`, large objects, `dblink`, `ALTER SYSTEM`, `LOAD`, functions that wrap them, and cancelling a superuser's backend). A no turns the session back to `prompt`.
+
+**Clients without approval prompts.** When the client does not support MCP elicitation, the tool returns an error asking the agent to show the user the statement and call again with `approved_by_user: true` if they agree. That argument works only within the connection's access mode and never for statements that reach outside the database, so a `read` connection stays read-only for such clients. `set_approval_mode` cannot turn on auto mode without a prompt; `NEXQL_MCP_APPROVAL` can, because the user set it.
+
+A superuser connection with `write`/`admin` and without `--i-know-what-im-doing` behaves as `read`, so every change asks.
+
+Approved SQL runs in one read-write transaction (`dry_run` rolls back). Statements that cannot run in a transaction (VACUUM, `CONCURRENTLY`, CREATE/DROP DATABASE, ALTER SYSTEM, tablespaces, or SQL with its own BEGIN/COMMIT) run in autocommit, like `psql`, and cannot be dry-run. After a write the pooled connection is reset (`DISCARD ALL`), so `SET`, temp tables and the like do not carry into later calls.
 
 ## Write tools
 
 | Tool | Notes |
 |------|-------|
-| `execute_sql` | DML in write mode; DML+DDL in admin mode. Explicit transaction; `dry_run=true` rolls back; errors roll back. `timeout_ms` may *raise* the statement timeout for this call — see [docs/bulk-operations.md](../bulk-operations.md) |
-| `edit_row` | Parameterized insert/update/delete by PK columns |
-| `import_data` | Batched INSERT from JSON `rows` array |
-| `apply_ddl` | DDL only; transaction + optional `dry_run`; CRITICAL-risk statements ask the human directly via MCP elicitation when the client supports it, else need `confirm_destructive: true`. `timeout_ms` may raise the statement timeout — see [docs/bulk-operations.md](../bulk-operations.md). **Scope boundary:** objects within the connected database only — see below |
-| `create_index_concurrently` | **No transaction** — `CREATE INDEX CONCURRENTLY` only |
-| `run_maintenance` | **No transaction** — `VACUUM` / `ANALYZE` / `REINDEX` |
-| `terminate_query` | `pg_cancel_backend` or `pg_terminate_backend` by pid; refuses superuser targets and own session |
-
-### Scope boundary: no database-catalog operations
-
-`apply_ddl` manages objects *within* the connected database (tables, indexes, columns, …). It does not, and will not, manage the database catalog itself: `CREATE DATABASE` / `DROP DATABASE` are rejected by `nexql-policy` in every access mode (`is_forbidden_always`), unconditionally — there is no `access_mode` that unlocks them. `check_ddl_safety` classifies both as CRITICAL rather than reporting a false "SAFE". This is permanent, intentional scope, not a placeholder for a future `create_database` tool: connect directly to the target database, or use external tooling, for database-level operations.
+| `execute_sql` | Any SQL, one or more statements. Reads run; the rest asks (see above). Explicit transaction; `dry_run=true` rolls back; errors roll back. `timeout_ms` may *raise* the statement timeout for this call — see [docs/bulk-operations.md](../bulk-operations.md) |
+| `edit_row` | Parameterized insert/update/delete by PK columns; asks |
+| `import_data` | Batched INSERT from JSON `rows` array; asks |
+| `apply_ddl` | DDL, including CREATE/DROP DATABASE (autocommit). The prompt includes `check_ddl_safety`'s findings. `confirm_destructive` is the older name of `approved_by_user`. `timeout_ms` may raise the statement timeout — see [docs/bulk-operations.md](../bulk-operations.md) |
+| `create_index_concurrently` | **No transaction** — `CREATE INDEX CONCURRENTLY` only; asks |
+| `run_maintenance` | **No transaction** — `VACUUM` / `ANALYZE` / `REINDEX`; asks |
+| `terminate_query` | `pg_cancel_backend` or `pg_terminate_backend` by pid; asks, and a superuser's backend always asks. Refuses only its own session |
+| `set_approval_mode` | `prompt`, `auto` or `turbo`. Auto/turbo asks the user once for the session |
 
 ## Advisory tools (SQL approach)
 

@@ -913,6 +913,11 @@
                       <p class="help" id="h-pii"><code>schema.table.column</code>, on top of the automatic rules.</p>
                     </div>
                     <div class="field">
+                      <label for="f-unmask-columns">Show these columns unmasked</label>
+                      <input id="f-unmask-columns" type="text" autocomplete="off" spellcheck="false" placeholder="public.users.email" aria-describedby="h-unmask" />
+                      <p class="help" id="h-unmask"><code>schema.table.column</code> that the automatic personal-data rules would mask. Columns listed above, and secrets such as passwords and tokens, stay masked.</p>
+                    </div>
+                    <div class="field">
                       <label for="f-max-rows">Row cap</label>
                       <input id="f-max-rows" type="number" inputmode="numeric" min="1" placeholder="500" aria-describedby="h-rows" />
                       <p class="help" id="h-rows">Most rows one query returns. Empty means 500.</p>
@@ -1477,9 +1482,10 @@
       $('f-deny-schemas').value = (p.deny_schemas || []).join(', ');
       $('f-deny-tables').value = (p.deny_tables || []).join(', ');
       $('f-pii-columns').value = (p.pii_columns || []).join(', ');
+      $('f-unmask-columns').value = (p.unmask_columns || []).join(', ');
       $('f-max-rows').value = p.max_rows || '';
       $('f-timeout').value = p.statement_timeout_ms || '';
-      $('limits-details').open = !!((p.schemas || []).length || (p.deny_schemas || []).length || (p.deny_tables || []).length || (p.pii_columns || []).length || p.max_rows || p.statement_timeout_ms);
+      $('limits-details').open = !!((p.schemas || []).length || (p.deny_schemas || []).length || (p.deny_tables || []).length || (p.pii_columns || []).length || (p.unmask_columns || []).length || p.max_rows || p.statement_timeout_ms);
       $('f-default').checked = !!isDefault || profiles.length === 0;
       ['f-name', 'f-host'].forEach((id) => setFieldError(id, ''));
       updateSslHelp();
@@ -1566,6 +1572,7 @@
         deny_schemas: csv($('f-deny-schemas').value),
         deny_tables: csv($('f-deny-tables').value),
         pii_columns: csv($('f-pii-columns').value),
+        unmask_columns: csv($('f-unmask-columns').value),
         max_rows: numOrNull('f-max-rows'),
         statement_timeout_ms: numOrNull('f-timeout'),
         password_stored: !!p.password_stored,

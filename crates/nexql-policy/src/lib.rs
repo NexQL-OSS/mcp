@@ -4,6 +4,7 @@
 //! Safety policy — access modes, schema/table filters, row caps, SQL validation.
 
 pub mod access;
+pub mod assess;
 pub mod caps;
 pub mod error;
 pub mod filter;
@@ -13,6 +14,7 @@ pub mod sql;
 pub use access::{
     AccessMode, NEXQL_READONLY_ROLE, readonly_role_sql, superuser_warning, superuser_write_notice,
 };
+pub use assess::{SqlAssessment, SqlRisk, assess_sql, mode_covers};
 pub use caps::{
     AGENT_STATEMENT_TIMEOUT_MS, DEFAULT_MAX_RAISED_TIMEOUT_MS, DEFAULT_MAX_RESULT_CHARS,
     DEFAULT_MAX_ROWS, DEFAULT_STATEMENT_TIMEOUT_MS, PolicyCaps, clamp_max_rows,

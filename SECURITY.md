@@ -28,8 +28,8 @@ Everything nexql-mcp returns to the model can come from people other than the us
 What the server does to limit the damage when the model follows such text:
 
 - Read mode is the default. Every pool connection sets `default_transaction_read_only = on`, and user SQL runs inside `BEGIN READ ONLY` (see Query guards below).
-- SQL is validated on the `pg_query` parse tree, not by prefix: one statement only, no DML or DDL in read mode (including writable CTEs and `EXPLAIN ANALYZE` of a write), and the function denylist below in every mode.
-- Write and admin tools are not advertised to the client unless a connection's `access_mode` allows them, and they still check the mode when called.
+- SQL is validated on the `pg_query` parse tree, not by prefix. `run_select` and the other read tools take one read-only statement (no writable CTEs, no `EXPLAIN ANALYZE` of a write) and apply the function denylist below.
+- Everything else goes through `execute_sql` and the other write tools, which ask the user before anything that is not a read runs (MCP elicitation). Nothing is refused for its kind; the user decides. In auto/turbo mode the user is asked once per session, and after that statements within the connection's `access_mode` run without asking. Statements beyond the access mode, and statements that reach outside the database (the denylisted functions, `COPY` to a file or `PROGRAM`, `ALTER SYSTEM`, `LOAD`, wrappers around them), ask every time. A model cannot approve its own call: without a prompt, `approved_by_user` works only within the access mode and never for those statements. See [docs/tools/README.md](docs/tools/README.md#approval-instead-of-refusal).
 - Secret-looking and personal-data columns are masked in results by column lineage, and `pii_columns` adds more (see the end of this file).
 - Row caps (`max_rows`) and a statement timeout bound how much one call can read.
 - `add_database` never takes a password in chat. The user types it on a one-time local page, and the new connection is saved read-only.
@@ -42,13 +42,17 @@ What it does not do:
 - Masking is by name and lineage. Personal data in a column with an ordinary name (`notes`) is returned unless you list it in `pii_columns`.
 - Results go to the model provider as part of the conversation. Masked columns are replaced before that; everything else is sent.
 
+## HTTP sessions
+
+Over `--http`, each `Mcp-Session-Id` has its own active connection, policy, elicitation channel and approval mode. The connection registry is shared: a connection added mid-chat (`add_database`, `save_profile`) is visible to every session. That fits one user on loopback. Do not expose one HTTP server to several users until registries are per session.
+
 ## Query guards
 
 Read-mode statements run inside `BEGIN READ ONLY`. A second `BEGIN` is only a warning; it still flips an open read-write transaction to read-only, so the server's later `COMMIT` would commit work it did not start. An open transaction is detected in the same round trip by comparing `transaction_timestamp()` with `statement_timestamp()` (they are equal only during a transaction's first command), rolled back, and the call is refused. The probe raises no server-side error, so it does not add an `ERROR` line to the Postgres log for every query. That rollback is intentional: a connection returned to the pool must not stay in a transaction the next caller did not open.
 
-These functions are rejected in every access mode, including schema-qualified and nested calls: `pg_read_file`, `pg_read_binary_file`, `pg_ls_*`, `pg_stat_file`, `pg_file_*`, `pg_logdir_ls`, `lo_*`, `loread`, `lowrite`, `dblink*`, `set_config`, `pg_sleep*`, and the XML helpers that execute a query string (`query_to_xml`, `table_to_xml`, `schema_to_xml`, `database_to_xml`, `cursor_to_xml`, including `*_and_xmlschema`). `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, and `COPY` to a file or `PROGRAM` are admin-only.
+Read tools reject these functions, including schema-qualified and nested calls; the write tools treat them as reaching outside the database and ask the user every time, even in auto mode: `pg_read_file`, `pg_read_binary_file`, `pg_ls_*`, `pg_stat_file`, `pg_file_*`, `pg_logdir_ls`, `lo_*`, `loread`, `lowrite`, `dblink*`, `set_config`, `pg_sleep*`, and the XML helpers that execute a query string (`query_to_xml`, `table_to_xml`, `schema_to_xml`, `database_to_xml`, `cursor_to_xml`, including `*_and_xmlschema`). `pg_terminate_backend`, `pg_cancel_backend` and `pg_reload_conf` need admin mode to run unasked in auto mode.
 
-Before a statement runs, each call is resolved in `pg_proc`. A function outside `pg_catalog` is rejected when it is `SECURITY DEFINER`, or when its body (followed a few calls deep) invokes a denied function. The body scan includes string literals and comments, so plpgsql `EXECUTE 'SELECT pg_read_file(…)'` is caught; a denied name that merely appears in a comment is also rejected, which is the intended trade-off. Unquoted names are folded to lowercase the way PostgreSQL resolves them. `LANGUAGE c` / `internal` bodies are rejected when the symbol itself is a denied name.
+Before a statement runs, each call is resolved in `pg_proc`. A function outside `pg_catalog` is rejected by the read tools (and asks every time in the write tools) when it is `SECURITY DEFINER`, or when its body (followed a few calls deep) invokes a denied function. The body scan includes string literals and comments, so plpgsql `EXECUTE 'SELECT pg_read_file(…)'` is caught; a denied name that merely appears in a comment is also rejected, which is the intended trade-off. Unquoted names are folded to lowercase the way PostgreSQL resolves them. `LANGUAGE c` / `internal` bodies are rejected when the symbol itself is a denied name.
 
 Residual risks this does not close:
 

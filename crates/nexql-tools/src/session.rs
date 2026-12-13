@@ -102,6 +102,8 @@ pub struct ToolSession {
     password_page: RwLock<Option<Arc<dyn crate::password_page::PasswordPage>>>,
     /// In-process single-flight for startup auto-index and tool-triggered builds.
     pub index_builds: Arc<IndexBuildGate>,
+    /// Per-client approval mode (prompt / auto / turbo); see `crate::approval`.
+    approval: RwLock<crate::approval::ApprovalState>,
 }
 
 fn filter_from_profile(profile: &ProfileConfig) -> PolicyFilter {
@@ -344,6 +346,7 @@ impl ToolSession {
             elicitation: RwLock::new(None),
             password_page: RwLock::new(None),
             index_builds: IndexBuildGate::new(),
+            approval: RwLock::new(crate::approval::ApprovalState::from_env()),
         }))
     }
 
@@ -373,6 +376,7 @@ impl ToolSession {
             elicitation: RwLock::new(None),
             password_page: RwLock::new(self.password_page()),
             index_builds: self.index_builds.clone(),
+            approval: RwLock::new(crate::approval::ApprovalState::from_env()),
         })
     }
 
@@ -415,6 +419,31 @@ impl ToolSession {
             return None;
         }
         Some(backend.request_confirmation(prompt).await)
+    }
+
+    /// This client's approval state.
+    pub fn approval_state(&self) -> crate::approval::ApprovalState {
+        self.approval
+            .read()
+            .map(|a| a.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
+    }
+
+    /// Replace this client's approval state.
+    pub fn set_approval_state(&self, state: crate::approval::ApprovalState) {
+        match self.approval.write() {
+            Ok(mut guard) => *guard = state,
+            Err(e) => *e.into_inner() = state,
+        }
+    }
+
+    /// Whether the connected client can show an approval prompt.
+    pub fn can_elicit(&self) -> bool {
+        self.elicitation
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+            .is_some_and(|b| b.supports_elicitation())
     }
 
     pub async fn from_connections_with_filter(
@@ -652,7 +681,7 @@ impl ToolSession {
             .clone()
             .unwrap_or_else(|| "postgres".into());
         let policy = ConnectionPolicy {
-            access_mode: AccessMode::Read,
+            access_mode: connections[0].policy.access_mode,
             caps: PolicyCaps::default(),
             filter,
             environment: None,
@@ -671,6 +700,7 @@ impl ToolSession {
             elicitation: RwLock::new(None),
             password_page: RwLock::new(None),
             index_builds: IndexBuildGate::new(),
+            approval: RwLock::new(crate::approval::ApprovalState::from_env()),
         })
     }
 }

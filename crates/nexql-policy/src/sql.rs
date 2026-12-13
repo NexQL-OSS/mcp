@@ -326,7 +326,7 @@ fn validate_mode_sql<P: SqlModePolicy>(sql: &str) -> Result<SqlDecision, PolicyE
     Ok(SqlDecision::Allow)
 }
 
-fn parse_sql(sql: &str) -> Result<ParseResult, PolicyError> {
+pub(crate) fn parse_sql(sql: &str) -> Result<ParseResult, PolicyError> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
         return Err(PolicyError::SqlRejected("empty SQL".into()));
@@ -414,7 +414,10 @@ fn is_ddl_or_admin_utility(node_ref: NodeRef<'_>) -> bool {
 /// that execute SQL passed as a string (`query_to_xml`, `table_to_xml`, …)
 /// are rejected in every mode. Backend cancel/terminate, `pg_reload_conf`, and `COPY` to a
 /// file or program are rejected unless `allow_admin_ops`.
-fn enforce_dangerous_calls(result: &ParseResult, allow_admin_ops: bool) -> Result<(), PolicyError> {
+pub(crate) fn enforce_dangerous_calls(
+    result: &ParseResult,
+    allow_admin_ops: bool,
+) -> Result<(), PolicyError> {
     for (node_ref, _depth, _ctx, _) in result.protobuf.nodes() {
         match node_ref {
             NodeRef::FuncCall(func) => {

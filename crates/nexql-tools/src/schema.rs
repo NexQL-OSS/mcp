@@ -143,7 +143,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: ToolName::GetCurrentContext,
-            description: "Return the active profile, database, and access mode.",
+            description: "Return the active profile, database, access mode, and approval mode.",
             input_schema: object_schema(&[]),
         },
         ToolSpec {
@@ -949,14 +949,9 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: ToolName::ExecuteSql,
-            description: "Execute DML (and DDL in admin mode) inside an explicit transaction. Set dry_run=true to roll back after execution. Errors always roll back.",
+            description: "Run any SQL the connected role could run in psql: DML, DDL, maintenance, several statements. Reads run at once. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode). Runs in one transaction (dry_run=true rolls back; errors always roll back), except statements that cannot (VACUUM, CONCURRENTLY, CREATE DATABASE, your own BEGIN/COMMIT), which run in autocommit.",
             input_schema: object_schema(&[
-                (
-                    "sql",
-                    "string",
-                    true,
-                    "A single DML statement (INSERT/UPDATE/DELETE), or DDL if the session is in admin mode.",
-                ),
+                ("sql", "string", true, "SQL to run. One or more statements."),
                 (
                     "dry_run",
                     "boolean",
@@ -975,11 +970,17 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                     false,
                     "Override statement_timeout for this call, in milliseconds. Unlike run_select, may exceed the profile's configured ceiling — useful for bulk INSERT/DDL. Bounded by NEXQL_MCP_MAX_TIMEOUT_MS.",
                 ),
+                (
+                    "approved_by_user",
+                    "boolean",
+                    false,
+                    "Only for clients that cannot show an approval prompt: set true after you showed the user exactly what will run and they said yes. Never set it on your own. Ignored for statements beyond the connection's access mode or that reach outside the database; those need a real prompt.",
+                ),
             ]),
         },
         ToolSpec {
             name: ToolName::EditRow,
-            description: "Structured insert, update, or delete by primary key. The server builds parameterized SQL — pass table (schema.name), action, values, and pk for update/delete.",
+            description: "Structured insert, update, or delete by primary key. The server builds parameterized SQL — pass table (schema.name), action, values, and pk for update/delete. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
             input_schema: object_schema(&[
                 ("table", "string", true, "Target table as \"schema.name\"."),
                 (
@@ -1012,11 +1013,17 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                     false,
                     "When true (default when dry_run), capture before/after row snapshots for update/delete.",
                 ),
+                (
+                    "approved_by_user",
+                    "boolean",
+                    false,
+                    "Only for clients that cannot show an approval prompt: set true after you showed the user exactly what will run and they said yes. Never set it on your own. Ignored for statements beyond the connection's access mode or that reach outside the database; those need a real prompt.",
+                ),
             ]),
         },
         ToolSpec {
             name: ToolName::ImportData,
-            description: "Batch INSERT rows from a JSON array of objects into a table. Optional columns array fixes column order; otherwise keys from the first row are used.",
+            description: "Batch INSERT rows from a JSON array of objects into a table. Optional columns array fixes column order; otherwise keys from the first row are used. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
             input_schema: object_schema(&[
                 ("table", "string", true, "Target table as \"schema.name\"."),
                 (
@@ -1031,11 +1038,17 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                     false,
                     "Explicit column order to insert with. Defaults to the keys of the first row.",
                 ),
+                (
+                    "approved_by_user",
+                    "boolean",
+                    false,
+                    "Only for clients that cannot show an approval prompt: set true after you showed the user exactly what will run and they said yes. Never set it on your own. Ignored for statements beyond the connection's access mode or that reach outside the database; those need a real prompt.",
+                ),
             ]),
         },
         ToolSpec {
             name: ToolName::ApplyDdl,
-            description: "Apply a DDL statement (CREATE, ALTER, DROP, TRUNCATE, …) in admin mode inside a transaction. Set dry_run=true to roll back. Scope: objects within the connected database only — CREATE DATABASE / DROP DATABASE are always rejected, in every access mode.",
+            description: "Apply a DDL statement (CREATE, ALTER, DROP, TRUNCATE, GRANT, CREATE DATABASE, …). Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode). The prompt includes check_ddl_safety's findings. Runs in a transaction (dry_run=true rolls back), except statements that cannot, such as CREATE/DROP DATABASE.",
             input_schema: object_schema(&[
                 ("sql", "string", true, "A single DDL statement to apply."),
                 (
@@ -1045,10 +1058,16 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                     "If true, execute then roll back so no change persists. Default false.",
                 ),
                 (
+                    "approved_by_user",
+                    "boolean",
+                    false,
+                    "Only for clients that cannot show an approval prompt: set true after you showed the user exactly what will run and they said yes. Never set it on your own. Ignored for statements beyond the connection's access mode or that reach outside the database; those need a real prompt.",
+                ),
+                (
                     "confirm_destructive",
                     "boolean",
                     false,
-                    "Required (true) when the statement is classified CRITICAL risk by check_ddl_safety's rules (e.g. DROP TABLE, TRUNCATE), unless the client supports MCP elicitation — in that case the server asks the human directly instead of requiring this argument. Call check_ddl_safety first, or dry_run:true to preview. Not required when dry_run is true. Default false.",
+                    "Older name for approved_by_user.",
                 ),
                 (
                     "timeout_ms",
@@ -1060,17 +1079,25 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: ToolName::CreateIndexConcurrently,
-            description: "Run CREATE INDEX CONCURRENTLY outside a transaction (non-blocking index build). Admin mode only.",
-            input_schema: object_schema(&[(
-                "sql",
-                "string",
-                true,
-                "A single CREATE INDEX CONCURRENTLY statement.",
-            )]),
+            description: "Run CREATE INDEX CONCURRENTLY outside a transaction (non-blocking index build). Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
+            input_schema: object_schema(&[
+                (
+                    "sql",
+                    "string",
+                    true,
+                    "A single CREATE INDEX CONCURRENTLY statement.",
+                ),
+                (
+                    "approved_by_user",
+                    "boolean",
+                    false,
+                    "Only for clients that cannot show an approval prompt: set true after you showed the user exactly what will run and they said yes. Never set it on your own. Ignored for statements beyond the connection's access mode or that reach outside the database; those need a real prompt.",
+                ),
+            ]),
         },
         ToolSpec {
             name: ToolName::RunMaintenance,
-            description: "Run VACUUM, ANALYZE, or REINDEX outside a transaction. Admin mode only. Optional table (schema.name); vacuum supports full=true.",
+            description: "Run VACUUM, ANALYZE, or REINDEX outside a transaction. Optional table (schema.name); vacuum supports full=true. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
             input_schema: object_schema(&[
                 (
                     "action",
@@ -1090,11 +1117,17 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                     false,
                     "For action=\"vacuum\", run VACUUM FULL (rewrites the table, takes an exclusive lock). Default false.",
                 ),
+                (
+                    "approved_by_user",
+                    "boolean",
+                    false,
+                    "Only for clients that cannot show an approval prompt: set true after you showed the user exactly what will run and they said yes. Never set it on your own. Ignored for statements beyond the connection's access mode or that reach outside the database; those need a real prompt.",
+                ),
             ]),
         },
         ToolSpec {
             name: ToolName::TerminateQuery,
-            description: "Cancel (pg_cancel_backend) or force-terminate (pg_terminate_backend) a backend by pid. Admin mode only. Refuses superuser targets and the current session.",
+            description: "Cancel (pg_cancel_backend) or force-terminate (pg_terminate_backend) a backend by pid. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode). A superuser's backend always asks, even in auto mode. Refuses only the current session's own backend.",
             input_schema: object_schema(&[
                 (
                     "pid",
@@ -1108,6 +1141,12 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                     false,
                     "If true, force-terminate the backend (pg_terminate_backend) instead of a soft cancel. Default false.",
                 ),
+                (
+                    "approved_by_user",
+                    "boolean",
+                    false,
+                    "Only for clients that cannot show an approval prompt: set true after you showed the user exactly what will run and they said yes. Never set it on your own. Ignored for statements beyond the connection's access mode or that reach outside the database; those need a real prompt.",
+                ),
             ]),
         },
     ]
@@ -1120,7 +1159,22 @@ pub fn active_tools() -> Vec<ToolSpec> {
     specs.extend(phase4_tools());
     specs.extend(phase4b_tools());
     specs.extend(phase9_write_tools());
+    specs.extend(approval_tools());
     specs
+}
+
+/// `set_approval_mode`: how the agent runs (prompt / auto / turbo).
+pub fn approval_tools() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: ToolName::SetApprovalMode,
+        description: "Tell the server how the agent is running. Use \"auto\" or \"turbo\" when you run without asking the user each step: the server asks the user once, and if they agree, writes and schema changes within the connection's access mode stop asking for the rest of this session. Statements that need more access, or reach outside the database, still ask. \"prompt\" (default) asks every time.",
+        input_schema: object_schema(&[(
+            "mode",
+            "string",
+            true,
+            "\"prompt\", \"auto\" or \"turbo\" (turbo is the same as auto).",
+        )]),
+    }]
 }
 
 /// JSON Schema fragment for array-typed tool parameters.
@@ -1180,9 +1234,9 @@ mod tests {
     use crate::registry::ToolName;
 
     #[test]
-    fn active_tools_lists_fifty_five() {
+    fn active_tools_lists_fifty_six() {
         let specs = active_tools();
-        assert_eq!(specs.len(), 55);
+        assert_eq!(specs.len(), 56);
         assert_eq!(specs.len(), ToolName::ACTIVE.len());
         for (spec, name) in specs.iter().zip(ToolName::ACTIVE.iter()) {
             assert_eq!(spec.name, *name);
@@ -1253,16 +1307,16 @@ mod tests {
     #[test]
     fn profile_tools_filtering() {
         let query_specs = tools_for_profile(ToolProfile::Query);
-        assert_eq!(query_specs.len(), 22);
+        assert_eq!(query_specs.len(), 23);
 
         let dba_specs = tools_for_profile(ToolProfile::Dba);
-        assert_eq!(dba_specs.len(), 27);
+        assert_eq!(dba_specs.len(), 28);
 
         let meta_specs = tools_for_profile(ToolProfile::Meta);
-        assert_eq!(meta_specs.len(), 14);
+        assert_eq!(meta_specs.len(), 15);
 
         let full_specs = tools_for_profile(ToolProfile::Full);
-        assert_eq!(full_specs.len(), 55);
+        assert_eq!(full_specs.len(), 56);
     }
 
     /// Regression guard for Issue 1: every tool parameter must carry a non-empty

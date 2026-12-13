@@ -66,8 +66,9 @@ pub fn superuser_warning() -> String {
     )
 }
 
-/// Why writes are off for a connection, when they are: write/admin against a
-/// superuser needs the explicit override. Callers run such a connection
+/// Why a connection runs as read-only, when it does: write/admin against a
+/// superuser needs the explicit override. Changes still run after the user
+/// approves each one (see `nexql_tools::approval`). Callers run such a connection
 /// read-only instead of refusing to start, because a one-click install that
 /// ticked "allow changes" has no way to pass a flag or read stderr. The text
 /// is shown to the model so it can tell the user.
@@ -77,9 +78,10 @@ pub fn superuser_write_notice(
     override_flag: bool,
 ) -> Option<String> {
     (is_superuser && mode.allows_writes() && !override_flag).then(|| {
-        "Changes to data are switched off: this connection logs in as a database superuser, \
-and nexql-mcp only allows writes through a role that is not one. Tell the user. To allow \
-changes, connect as a role that is not a superuser and has the write privileges it needs."
+        "This connection logs in as a database superuser, so it runs as read-only: every \
+change asks the user first, even in auto mode, and clients that cannot show an approval \
+prompt cannot make changes. Tell the user. To let changes run under the access mode, \
+connect as a role that is not a superuser and has the write privileges it needs."
             .to_owned()
     })
 }

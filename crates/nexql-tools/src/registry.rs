@@ -96,6 +96,7 @@ pub enum ToolName {
     ExportProfile,
     ImportProfile,
     AddDatabase,
+    SetApprovalMode,
 }
 
 impl ToolName {
@@ -116,6 +117,7 @@ impl ToolName {
         Self::TestProfile,
         Self::ExportProfile,
         Self::ImportProfile,
+        Self::SetApprovalMode,
     ];
 
     /// Index-backed tools (require `nexql-mcp index build` or `rebuild_index`).
@@ -162,8 +164,8 @@ impl ToolName {
         Self::CheckDdlSafety,
     ];
 
-    /// Phase 9 write/admin tools. Listed only when a connection's access mode
-    /// can run them (see `required_mode`), and still gated at call time.
+    /// Phase 9 write/admin tools. Always listed; each call goes through the
+    /// approval gate (see `crate::approval`).
     pub const PHASE9: &'static [ToolName] = &[
         Self::ExecuteSql,
         Self::EditRow,
@@ -231,6 +233,7 @@ impl ToolName {
         Self::CreateIndexConcurrently,
         Self::RunMaintenance,
         Self::TerminateQuery,
+        Self::SetApprovalMode,
     ];
 
     /// Tools that do not write config, session routing, index files, or SQL.
@@ -303,6 +306,7 @@ impl ToolName {
         Self::RunDoctor,
         Self::GetDdl,
         Self::ExportQuery,
+        Self::SetApprovalMode,
     ];
 
     /// Subset of tools optimized for database administration, performance tuning, and health checks.
@@ -334,6 +338,7 @@ impl ToolName {
         Self::RebuildIndex,
         Self::RefreshIndex,
         Self::RunDoctor,
+        Self::SetApprovalMode,
     ];
 
     /// Minimal initial tool surface with discover_tools for lazy tool activation.
@@ -352,6 +357,7 @@ impl ToolName {
         Self::SetupConnection,
         Self::SaveProfile,
         Self::TestProfile,
+        Self::SetApprovalMode,
     ];
 
     pub fn for_profile(profile: ToolProfile) -> &'static [ToolName] {
@@ -380,6 +386,7 @@ impl ToolName {
             Self::ListSchemas => "list_schemas",
             Self::ListObjects => "list_objects",
             Self::GetCurrentContext => "get_current_context",
+            Self::SetApprovalMode => "set_approval_mode",
             Self::SwitchConnection => "switch_connection",
             Self::GetDdl => "get_ddl",
             Self::TableStats => "table_stats",
@@ -427,8 +434,8 @@ impl ToolName {
         Self::ACTIVE.iter().copied().find(|t| t.as_str() == s)
     }
 
-    /// Lowest access mode that can run this tool. Write tools are hidden from
-    /// `tools/list` when no connection allows them, so the model never tries one.
+    /// Lowest access mode that runs this tool without a per-call prompt in
+    /// auto mode. Calls beyond it ask the user (see `crate::approval`).
     pub fn required_mode(self) -> nexql_policy::AccessMode {
         use nexql_policy::AccessMode;
         match self {
@@ -574,6 +581,7 @@ mod tests {
             ("create_index_concurrently", false, false),
             ("run_maintenance", false, true),
             ("terminate_query", false, true),
+            ("set_approval_mode", false, false),
         ];
         assert_eq!(expected.len(), ToolName::ACTIVE.len());
         for tool in ToolName::ACTIVE {
@@ -596,8 +604,8 @@ mod tests {
     }
 
     #[test]
-    fn active_surface_is_fifty_five_tools() {
-        assert_eq!(ToolName::ACTIVE.len(), 55);
+    fn active_surface_is_fifty_six_tools() {
+        assert_eq!(ToolName::ACTIVE.len(), 56);
     }
 
     #[test]

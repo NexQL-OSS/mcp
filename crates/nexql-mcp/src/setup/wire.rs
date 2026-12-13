@@ -252,6 +252,75 @@ pub fn preview_wire(
     WirePreview { diffs, snippets }
 }
 
+/// A diff the setup server computed in `preview`, kept so `apply` writes only
+/// what the server itself produced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedDiff {
+    pub config_path: String,
+    pub old_content: String,
+    pub new_content: String,
+}
+
+/// Remember every valid diff of `preview`, keyed by client.
+pub fn record_issued(
+    issued: &mut std::collections::HashMap<String, IssuedDiff>,
+    preview: &WirePreview,
+) {
+    for diff in preview.diffs.iter().filter(|d| d.valid) {
+        let old_content = std::fs::read_to_string(&diff.config_path).unwrap_or_default();
+        issued.insert(
+            diff.client_key.clone(),
+            IssuedDiff {
+                config_path: diff.config_path.clone(),
+                old_content,
+                new_content: diff.new_content.clone(),
+            },
+        );
+    }
+}
+
+/// Mark invalid every diff in a client-sent `preview` that the server did not
+/// issue: an unknown client, another path, other content, or a config file
+/// that changed on disk since the preview. Only the server's own preview
+/// output can then reach [`apply_wire`].
+pub fn screen_against_issued(
+    preview: &WirePreview,
+    issued: &std::collections::HashMap<String, IssuedDiff>,
+) -> WirePreview {
+    let diffs = preview
+        .diffs
+        .iter()
+        .map(|diff| {
+            let mut diff = diff.clone();
+            if !diff.valid {
+                return diff;
+            }
+            let problem = match issued.get(&diff.client_key) {
+                None => Some("this client was not previewed by this server; preview again"),
+                Some(i)
+                    if i.config_path != diff.config_path || i.new_content != diff.new_content =>
+                {
+                    Some("the diff does not match the server's preview; preview again")
+                }
+                Some(i) => {
+                    let now = std::fs::read_to_string(&i.config_path).unwrap_or_default();
+                    (now != i.old_content)
+                        .then_some("the config file changed since the preview; preview again")
+                }
+            };
+            if let Some(problem) = problem {
+                diff.valid = false;
+                diff.error = Some(problem.to_owned());
+            }
+            diff
+        })
+        .collect();
+    WirePreview {
+        diffs,
+        snippets: preview.snippets.clone(),
+    }
+}
+
 pub fn apply_wire(preview: &WirePreview, apply_keys: &[String]) -> Vec<WireApplyResult> {
     let mut results = Vec::new();
     for diff in &preview.diffs {
@@ -482,6 +551,87 @@ pub fn profile_from_wire_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wire_diff(key: &str, path: &str, content: &str) -> WireDiff {
+        WireDiff {
+            client_key: key.into(),
+            display_name: key.into(),
+            config_path: path.into(),
+            unified_diff: String::new(),
+            new_content: content.into(),
+            valid: true,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn apply_writes_only_server_issued_diffs() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("client.json");
+        std::fs::write(&cfg, "{}").unwrap();
+        let cfg_s = cfg.display().to_string();
+        let issued_preview = WirePreview {
+            diffs: vec![wire_diff("cursor", &cfg_s, "{\"ok\":1}")],
+            snippets: Vec::new(),
+        };
+        let mut issued = std::collections::HashMap::new();
+        record_issued(&mut issued, &issued_preview);
+
+        let evil = dir.path().join("evil");
+        let sent = WirePreview {
+            diffs: vec![
+                wire_diff("cursor", &cfg_s, "{\"ok\":1}"),
+                wire_diff("vscode", &evil.display().to_string(), "x"),
+            ],
+            snippets: Vec::new(),
+        };
+        let screened = screen_against_issued(&sent, &issued);
+        let results = apply_wire(&screened, &["cursor".into(), "vscode".into()]);
+        assert!(results[0].applied, "{:?}", results[0]);
+        assert!(!results[1].applied);
+        assert!(!evil.exists());
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "{\"ok\":1}");
+    }
+
+    #[test]
+    fn apply_rejects_tampered_path_content_or_changed_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("client.json");
+        std::fs::write(&cfg, "{}").unwrap();
+        let cfg_s = cfg.display().to_string();
+        let mut issued = std::collections::HashMap::new();
+        record_issued(
+            &mut issued,
+            &WirePreview {
+                diffs: vec![wire_diff("cursor", &cfg_s, "new")],
+                snippets: Vec::new(),
+            },
+        );
+        let other = dir.path().join("other.json").display().to_string();
+        for d in [
+            wire_diff("cursor", &other, "new"),
+            wire_diff("cursor", &cfg_s, "tampered"),
+        ] {
+            let p = WirePreview {
+                diffs: vec![d],
+                snippets: Vec::new(),
+            };
+            assert!(!screen_against_issued(&p, &issued).diffs[0].valid);
+        }
+        std::fs::write(&cfg, "{\"edited\":true}").unwrap();
+        let p = WirePreview {
+            diffs: vec![wire_diff("cursor", &cfg_s, "new")],
+            snippets: Vec::new(),
+        };
+        let screened = screen_against_issued(&p, &issued);
+        assert!(
+            screened.diffs[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("changed")
+        );
+    }
 
     #[test]
     fn launch_path_uses_binary_name() {

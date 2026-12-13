@@ -109,3 +109,24 @@ async fn csv_and_markdown_keep_paging_and_masking_metadata() {
         assert!(!body.contains("@example.com"), "{format}: {body}");
     }
 }
+
+#[tokio::test]
+async fn default_json_keeps_query_column_order() {
+    let Some(pg) = common::start_temp_pg() else {
+        eprintln!("skip: initdb/postgres not on PATH");
+        return;
+    };
+    let router = router(&pg.url).await;
+    let payload = run(
+        &router,
+        json!({ "sql": "SELECT 1 AS zeta, 2 AS alpha, 3 AS mid" }),
+    )
+    .await;
+    let columns: Vec<&str> = payload["columns"]
+        .as_array()
+        .unwrap_or_else(|| panic!("columnar payload expected: {payload}"))
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(columns, ["zeta", "alpha", "mid"], "{payload}");
+}

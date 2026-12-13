@@ -23,6 +23,16 @@ CI on the PR: `check` passes on Linux, macOS and Windows, along with `msrv`, `in
 4. Over HTTP, connections added mid-chat (`add_database`, `save_profile`) go into the shared registry, so every session can see and switch to them. Fine for single-user loopback; for multi-user remote use you may want them per session.
 5. The default `run_select` JSON/columnar output lists columns alphabetically (serde_json `Map`), not in query order. csv/markdown are fixed. Change the default too? Some tests pin the current shape.
 
+### Answers (2026-12-13)
+
+1. Desktop builds `ProfileConfig` only with `..Default::default()` (`nexql-spike`) and never builds `PolicyFilter` literally, so neither breaks it. `#[non_exhaustive]` would forbid that literal syntax too, so it waits for a breaking release with constructors.
+2. Fixed: apply writes only diffs the server issued from `preview`, and refuses a diff whose file changed since.
+3. No. The model still cannot set `unmask_columns`; the setup page now has a field for it.
+4. Kept for single-user loopback. Per-session connection registries are needed before multi-user remote HTTP.
+5. Fixed: JSON output keeps query column order.
+
+Also in the same batch: write tools ask for approval instead of refusing (see CHANGELOG).
+
 ---
 
 ## Running notes
