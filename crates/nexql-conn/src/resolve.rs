@@ -495,6 +495,28 @@ fn load_env_file(path: &Path, env: &mut HashMap<String, String>) -> Result<(), C
     Ok(())
 }
 
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 pub fn params_from_url(url_str: &str) -> Result<ConnectionParams, ConnError> {
     let normalized = if url_str.starts_with("postgresql://") {
         url_str.replacen("postgresql://", "postgres://", 1)
@@ -515,7 +537,7 @@ pub fn params_from_url(url_str: &str) -> Result<ConnectionParams, ConnError> {
     let host = parsed.host_str().map(str::to_owned);
     let port = parsed.port();
     let dbname = if engine == DbEngine::Sqlite || engine == DbEngine::DuckDb {
-        Some(parsed.path().to_string())
+        Some(percent_decode(parsed.path()))
     } else {
         parsed
             .path()
@@ -523,14 +545,14 @@ pub fn params_from_url(url_str: &str) -> Result<ConnectionParams, ConnError> {
             .split('/')
             .next()
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+            .map(percent_decode)
     };
     let user = if parsed.username().is_empty() {
         None
     } else {
-        Some(parsed.username().to_string())
+        Some(percent_decode(parsed.username()))
     };
-    let password = parsed.password().map(str::to_owned);
+    let password = parsed.password().map(percent_decode);
     let sslmode = parsed
         .query_pairs()
         .find(|(k, _)| k == "sslmode")
@@ -1449,5 +1471,17 @@ mod tests {
         }
         let params = resolve_profile(PROFILE, &profile).unwrap();
         assert_eq!(params.password.as_deref(), Some("kr-secret"));
+    }
+
+    #[test]
+    fn params_from_url_percent_decodes_credentials_and_dbname() {
+        let p = params_from_url(
+            "postgresql://admin%40corp:p%40ss%23word%251@db.example.com:5432/my%20db?sslmode=require",
+        )
+        .unwrap();
+        assert_eq!(p.user.as_deref(), Some("admin@corp"));
+        assert_eq!(p.password.as_deref(), Some("p@ss#word%1"));
+        assert_eq!(p.dbname.as_deref(), Some("my db"));
+        assert_eq!(p.sslmode.as_deref(), Some("require"));
     }
 }
