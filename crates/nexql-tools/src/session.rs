@@ -145,6 +145,9 @@ pub fn policy_from_profile(
     }
 }
 
+/// What a tool that needs a database says while none is connected.
+pub const NO_CONNECTION_MESSAGE: &str = "no database is connected yet. Call add_database with the host, database and user (never a password: the user types it on the page it opens), or ask the user to run `npx -y nexql-mcp@latest setup`. Then retry.";
+
 struct SessionInner {
     active_id: String,
     database: String,
@@ -333,13 +336,29 @@ impl ToolSession {
             .database
             .clone()
             .unwrap_or_else(|| "postgres".into());
-        Ok(Arc::new(Self {
+        Ok(Self::assemble(
+            connections,
+            pools,
+            active_policy,
+            active,
+            database,
+        ))
+    }
+
+    fn assemble(
+        connections: Vec<ConnectionInfo>,
+        pools: HashMap<String, Pool>,
+        policy: ActivePolicy,
+        active_id: String,
+        database: String,
+    ) -> Arc<Self> {
+        Arc::new(Self {
             connections: Arc::new(RwLock::new(connections)),
             stale_index_keys: Arc::new(RwLock::new(HashSet::new())),
-            policy: RwLock::new(active_policy),
+            policy: RwLock::new(policy),
             index_store: Some(IndexStore::new(default_index_root())),
             inner: AsyncRwLock::new(SessionInner {
-                active_id: active,
+                active_id,
                 database,
             }),
             pools: Arc::new(AsyncRwLock::new(pools)),
@@ -347,7 +366,45 @@ impl ToolSession {
             password_page: RwLock::new(None),
             index_builds: IndexBuildGate::new(),
             approval: RwLock::new(crate::approval::ApprovalState::from_env()),
-        }))
+        })
+    }
+
+    /// A session with no connection yet: a first launch before any profile is
+    /// saved. Only the tools that do not need a database work (`ToolName::works_without_connection`);
+    /// once `add_database` (or a saved profile) registers one, the next tool
+    /// call makes it active ([`Self::activate_first_if_idle`]).
+    pub fn empty() -> Arc<Self> {
+        let policy = ConnectionPolicy {
+            access_mode: AccessMode::Read,
+            caps: PolicyCaps::default(),
+            filter: PolicyFilter::default(),
+            environment: None,
+            unmask_columns: Vec::new(),
+        };
+        Self::assemble(
+            Vec::new(),
+            HashMap::new(),
+            active_policy_from(&policy),
+            String::new(),
+            "postgres".into(),
+        )
+    }
+
+    /// True while no connection is active (see [`Self::empty`]).
+    pub async fn is_idle(&self) -> bool {
+        self.inner.read().await.active_id.is_empty()
+    }
+
+    /// If nothing is active yet and a connection has been registered since,
+    /// make the first one active.
+    pub async fn activate_first_if_idle(&self) -> Result<(), ToolError> {
+        if !self.is_idle().await {
+            return Ok(());
+        }
+        let Some(first) = self.connections().into_iter().next() else {
+            return Ok(());
+        };
+        self.switch(&first.id, None).await
     }
 
     /// A new client session over the same connections, pools and index.
@@ -516,6 +573,9 @@ impl ToolSession {
 
     pub async fn checkout(&self) -> Result<Object, ToolError> {
         let (active_id, database) = self.active_context().await;
+        if active_id.is_empty() {
+            return Err(ToolError::Execution(NO_CONNECTION_MESSAGE.into()));
+        }
         let key = pool_key(&active_id, &database);
         let pool = self
             .pools
@@ -759,6 +819,49 @@ mod tests {
         let names: Vec<_> = session.connections().iter().map(|c| c.id.clone()).collect();
         assert!(names.contains(&"existing".to_string()));
         assert!(names.contains(&"newdb".to_string()));
+    }
+
+    #[tokio::test]
+    async fn empty_session_is_idle_and_checkout_says_what_to_do() {
+        let session = ToolSession::empty();
+        assert!(session.is_idle().await);
+        assert!(session.connections().is_empty());
+        let err = session.checkout().await.unwrap_err().to_string();
+        assert!(err.contains("add_database"), "{err}");
+        // Nothing registered: activating changes nothing and does not fail.
+        session.activate_first_if_idle().await.unwrap();
+        assert!(session.is_idle().await);
+    }
+
+    #[tokio::test]
+    async fn registered_profile_becomes_active_on_the_next_activation() {
+        let session = ToolSession::empty();
+        let profile = ProfileConfig {
+            host: Some("127.0.0.1".into()),
+            port: Some(5432),
+            dbname: Some("app".into()),
+            user: Some("app".into()),
+            ..Default::default()
+        };
+        session
+            .register_profile("first", &profile, AccessMode::Read, PolicyCaps::default())
+            .unwrap();
+        assert!(
+            session.is_idle().await,
+            "registering alone does not activate"
+        );
+        session.activate_first_if_idle().await.unwrap();
+        assert!(!session.is_idle().await);
+        assert_eq!(
+            session.active_context().await,
+            ("first".to_string(), "app".to_string())
+        );
+        // A second profile never steals the active connection.
+        session
+            .register_profile("second", &profile, AccessMode::Read, PolicyCaps::default())
+            .unwrap();
+        session.activate_first_if_idle().await.unwrap();
+        assert_eq!(session.active_context().await.0, "first");
     }
 
     #[tokio::test]

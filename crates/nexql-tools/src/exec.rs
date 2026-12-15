@@ -332,6 +332,10 @@ impl ToolRouter {
     }
 
     async fn tag_outcome_with_context(&self, mut outcome: ToolOutcome) -> ToolOutcome {
+        if self.session.is_idle().await {
+            // No connection yet: there is no context to name.
+            return outcome;
+        }
         let (connection_id, database) = if let Some(structured) = &outcome.structured {
             let cid = structured.get("connectionId").and_then(|v| v.as_str());
             let db = structured.get("database").and_then(|v| v.as_str());
@@ -397,6 +401,17 @@ impl ToolRouter {
 
     async fn call_inner(&self, name: &str, args: Value) -> Result<ToolOutcome, ToolError> {
         let tool = ToolName::parse(name).ok_or_else(|| ToolError::Unknown(name.to_string()))?;
+        // A connection added since the last call (add_database, save_profile)
+        // becomes active here, so the first launch needs no restart.
+        let activation = self.session.activate_first_if_idle().await;
+        if self.session.is_idle().await && !tool.works_without_connection() {
+            return Err(match activation {
+                Err(e) => ToolError::Execution(format!(
+                    "the saved connection could not be opened: {e}. Call switch_connection once it is fixed, or add_database for another."
+                )),
+                Ok(()) => ToolError::Execution(crate::session::NO_CONNECTION_MESSAGE.into()),
+            });
+        }
         match tool {
             ToolName::ListConnections => Ok(self.list_connections()),
             ToolName::ListDatabases => self.list_databases(&args).await,
@@ -2578,6 +2593,13 @@ impl ToolRouter {
     }
 
     async fn get_current_context(&self) -> Result<ToolOutcome, ToolError> {
+        if self.session.is_idle().await {
+            return Ok(ToolOutcome::ok_json(json!({
+                "connected": false,
+                "message": crate::session::NO_CONNECTION_MESSAGE,
+                "approval": self.session.approval_state().to_json(),
+            })));
+        }
         let (connection_id, database) = self.session.active_context().await;
         let conn = self
             .session

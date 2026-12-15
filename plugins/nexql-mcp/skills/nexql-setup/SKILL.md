@@ -28,8 +28,9 @@ The rules that matter most:
 1. **Check state.** If the `nexql` tools are available, call `list_connections` and
    `get_current_context`. If not, the server did not start: run
    `npx -y nexql-mcp@latest profile list`, then `npx -y nexql-mcp@latest doctor` for the error.
-   `no connection source resolved` means no profile exists yet. `could not connect to ...`
-   means the default profile is unreachable, which stops the server.
+   `could not connect to ...` means the default profile is unreachable, which stops the server.
+   `no database is connected yet` means no profile exists: the server runs and `add_database`
+   works. On an older release the same case exits with `no connection source resolved`.
 2. **Add a database.**
    - Tools available: call `add_database` (host, port, database, user, no password). Tell the
      user to check the details and type the password on the page that opens.

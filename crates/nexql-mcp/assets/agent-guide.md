@@ -35,11 +35,13 @@ If the server is already connected in this session, call `get_current_context` a
 database and user, and no password. It opens a one-time page on the user's machine
 (127.0.0.1, single-use, expires in 10 minutes). Tell the user to check the details and
 type the password there. The database is tested, saved read-only and added to the running
-session with no restart.
+session with no restart. This also works on a first install: with no saved profile the
+server still starts, every database tool answers `no database is connected yet`, and the
+first database added becomes the active one on your next call.
 
-**Server is not running** (first install, or it fails to start, see section 5): you
-cannot answer a hidden password prompt, so have the **user** run one of these in their own
-terminal:
+**Server is not running** (releases before this behaviour exist, or it fails to start, see
+section 5): you cannot answer a hidden password prompt, so have the **user** run one of
+these in their own terminal:
 
 ```bash
 npx -y nexql-mcp@latest setup        # browser page: connect, safety, apps
@@ -95,7 +97,8 @@ Code, `/mcp` shows the server's state and `claude --debug` shows its stderr.
 
 | You see | Cause | Fix |
 |---|---|---|
-| `server error: no connection source resolved` | No saved profile and no `DATABASE_URL`. The server exits at startup, so no tools exist. | Add a profile (section 2), then reconnect. |
+| `no database is connected yet` (a tool result) | No saved profile and no `DATABASE_URL`. The server runs, but only connection tools work. | `add_database` (section 2). The new connection is active on your next call. |
+| `server error: no connection source resolved` | Same cause on an older release, where the server exits at startup and has no tools. Also what `doctor` prints. | Add a profile from a terminal (section 2), then reconnect. |
 | `server error: could not connect to user@host:port/db: ...` | The first profile (the default, or `DATABASE_URL` if set) is connected at startup and its failure stops the server, even if other profiles are fine. | `profile test <default>`. Fix its host, port, user, password or `--sslmode`, or point `default_profile` in config.toml at a working profile. |
 | `warning: profile "x" could not be resolved: ...` | That profile is skipped (bad `password_command`, missing file, ...). Others still load. | Fix or remove it: `profile list`, `profile test x`. |
 | `profile not found: x` | The client entry is pinned to a name that does not exist. | Remove `--profile x` from the entry (`init <client> --apply` rewrites it), or save that profile. |
