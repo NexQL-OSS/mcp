@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `generate_migration` and `nexql_tools::schema_diff`: a table that exists only in the target schema is now created with its primary key, unique and check constraints, foreign keys and indexes. Before, only its columns were written.
+- A constraint or index whose definition differs is now dropped and created again. Before, it showed as changed but the script left it alone.
+- Comparing two schemas with different names no longer marks every index and same-schema foreign key as changed, and the script points them at the schema it changes instead of the one it was read from. A foreign key to a table on the search path now names that table's schema.
+- The index a primary key, unique or exclusion constraint owns is no longer listed (and created) a second time next to the constraint.
+- Foreign keys are added after every table, so a new table can reference another new table.
+- Columns, constraints and indexes come out in a stable order, columns as the table declares them. Names in the script are quoted with embedded quotes escaped.
+
 ## [0.7.0] - 2026-12-13
 
 ### Changed
