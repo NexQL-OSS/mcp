@@ -3,6 +3,7 @@
 
 //! CLI entrypoint for the standalone NexQL Postgres MCP server.
 
+mod agent_note;
 mod client_targets;
 mod init_clients;
 mod init_diff;
@@ -121,6 +122,16 @@ struct Cli {
         value_parser = clap::builder::FalseyValueParser::new()
     )]
     no_update_check: bool,
+
+    /// Do not add the nexql-mcp note to your CLAUDE.md / AGENTS.md / GEMINI.md
+    /// when `init --apply` or `setup --apply` wires a client.
+    /// Env: `NEXQL_MCP_NO_AGENT_NOTE`.
+    #[arg(
+        long,
+        env = "NEXQL_MCP_NO_AGENT_NOTE",
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
+    no_agent_note: bool,
 
     #[command(subcommand)]
     command: Option<Commands>,
@@ -251,6 +262,17 @@ enum Commands {
         action: ProfileAction,
     },
     Doctor,
+    /// Print the guide for AI agents: add, switch and debug connections without pinning a profile.
+    AgentGuide,
+    /// Add (or `--remove`) the one-line nexql-mcp note in your CLAUDE.md / AGENTS.md / GEMINI.md.
+    AgentNote {
+        /// Clients to write for: claude-code, codex, gemini-cli. Default: every one whose
+        /// config folder exists.
+        clients: Vec<String>,
+        /// Take the note out again.
+        #[arg(long)]
+        remove: bool,
+    },
     /// Onboard to AI models / client setup (interactive wizard or snippet printing).
     Init {
         #[arg(help = init_clients::client_arg_help())]
@@ -726,6 +748,13 @@ async fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             },
+            Commands::AgentGuide => {
+                print!("{}", agent_note::GUIDE);
+                return ExitCode::SUCCESS;
+            }
+            Commands::AgentNote { clients, remove } => {
+                return run_agent_note(clients, *remove);
+            }
             Commands::Init { client, tui, apply } => {
                 if *tui || client.is_none() {
                     return match tui::run_onboarding(cli.connection.config.clone()).await {
@@ -741,6 +770,9 @@ async fn main() -> ExitCode {
                     if let Err(e) = run_init_apply(&cli, client_name) {
                         eprintln!("{e}");
                         return ExitCode::FAILURE;
+                    }
+                    if !cli.no_agent_note {
+                        agent_note::report(&init_client_key(client_name));
                     }
                 } else if let Some(url) = cli.connection_string.as_deref() {
                     let snippet = if init_clients::url_contains_password(url) {
@@ -864,7 +896,14 @@ async fn main() -> ExitCode {
                     })
                     .await
                     {
-                        Ok(()) => ExitCode::SUCCESS,
+                        Ok(()) => {
+                            if *apply && !cli.no_agent_note {
+                                for c in client {
+                                    agent_note::report(&init_client_key(c));
+                                }
+                            }
+                            ExitCode::SUCCESS
+                        }
                         Err(e) => {
                             eprintln!("setup error: {e}");
                             ExitCode::FAILURE
@@ -1733,15 +1772,82 @@ fn profile_targets(
 /// already exercises, in-process instead of over HTTP. Turns "hand-parse and
 /// merge JSON" into one non-interactive, no-browser, no-TTY command — the
 /// path an AI coding agent should use to set this up on a user's behalf.
-fn run_init_apply(cli: &Cli, client_name: &str) -> Result<(), String> {
+/// The client key a user-typed name stands for. "claude" is init_snippet's
+/// copy-paste alias for Claude Desktop; the mergeable target is keyed
+/// "claude-desktop".
+fn init_client_key(client_name: &str) -> String {
     let key = client_name.trim().to_ascii_lowercase();
-    // "claude" is init_snippet's copy-paste alias for Claude Desktop; the
-    // mergeable target is keyed "claude-desktop".
-    let key = if key == "claude" {
+    if key == "claude" {
         "claude-desktop".to_string()
     } else {
         key
+    }
+}
+
+/// `nexql-mcp agent-note`: add or remove the note for the named clients, or for
+/// every client whose config folder exists.
+fn run_agent_note(clients: &[String], remove: bool) -> ExitCode {
+    let keys: Vec<String> = if clients.is_empty() {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
+        agent_note::NOTE_CLIENTS
+            .iter()
+            .filter(|k| {
+                agent_note::note_path(k, home.as_deref(), &|v| std::env::var_os(v))
+                    .and_then(|p| p.parent().map(|d| d.is_dir()))
+                    .unwrap_or(false)
+            })
+            .map(|k| k.to_string())
+            .collect()
+    } else {
+        clients.iter().map(|c| init_client_key(c)).collect()
     };
+    if keys.is_empty() {
+        println!(
+            "no client folders found (looked for {}); name one: nexql-mcp agent-note claude-code",
+            agent_note::NOTE_CLIENTS.join(", ")
+        );
+        return ExitCode::SUCCESS;
+    }
+    let mut failed = false;
+    for key in &keys {
+        match agent_note::apply(key, remove) {
+            Ok(Some((path, outcome, backup))) => {
+                let verb = match outcome {
+                    agent_note::NoteOutcome::Added => "added the note to",
+                    agent_note::NoteOutcome::Updated => "refreshed the note in",
+                    agent_note::NoteOutcome::Unchanged => "note already in",
+                    agent_note::NoteOutcome::Removed => "removed the note from",
+                    agent_note::NoteOutcome::NotPresent => "no note in",
+                };
+                println!("✓ {key}: {verb} {}", path.display());
+                if let Some(b) = backup {
+                    println!("  (previous file backed up to {})", b.display());
+                }
+            }
+            Ok(None) => {
+                failed = true;
+                eprintln!(
+                    "✗ {key}: no user-level instruction file for this client (use {})",
+                    agent_note::NOTE_CLIENTS.join(", ")
+                );
+            }
+            Err(e) => {
+                failed = true;
+                eprintln!("✗ {key}: {e}");
+            }
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn run_init_apply(cli: &Cli, client_name: &str) -> Result<(), String> {
+    let key = init_client_key(client_name);
 
     let targets = client_targets::mergeable_targets();
     if !targets.iter().any(|t| t.key == key.as_str()) {
