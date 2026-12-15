@@ -37,6 +37,15 @@ Get the bundle for your computer from **[nexql.astrx.dev/mcp/install](https://ne
 double-click it, and paste your database URL. No terminal, Node or PATH setup. The install form also has
 an "Allow changes to data" switch (off by default) and an optional schema list.
 
+### Claude Code — plugin
+
+```text
+/plugin marketplace add NexQL-OSS/mcp
+/plugin install nexql-mcp@nexql
+```
+
+Adds the server with no profile pinned, so Claude can switch between all your saved connections. See [plugins/nexql-mcp](plugins/nexql-mcp/README.md).
+
 ### npx — recommended for every other client
 
 ```bash

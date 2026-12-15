@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "nexql": {
+      "command": "npx",
+      "args": ["-y", "nexql-mcp@latest"]
+    }
+  }
+}

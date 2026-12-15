@@ -51,7 +51,14 @@ Restart Claude Desktop after editing.
 
 ## Claude Code (`claude-code`)
 
-Project file `.mcp.json` (or user-level Claude Code MCP settings):
+Plugin (no config file to edit, no profile pinned):
+
+```text
+/plugin marketplace add NexQL-OSS/mcp
+/plugin install nexql-mcp@nexql
+```
+
+Or wire it by hand: project file `.mcp.json` (or user-level Claude Code MCP settings):
 
 ```bash
 npx -y nexql-mcp@latest init claude-code postgres://dev@localhost:5432/appdb

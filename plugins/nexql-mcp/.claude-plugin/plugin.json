@@ -1,0 +1,13 @@
+{
+  "name": "nexql-mcp",
+  "displayName": "NexQL Postgres MCP",
+  "description": "Postgres MCP server: schema-aware, read-only by default, with every saved connection available to switch between.",
+  "author": {
+    "name": "NexQL",
+    "url": "https://github.com/NexQL-OSS"
+  },
+  "homepage": "https://nexql.astrx.dev/mcp",
+  "repository": "https://github.com/NexQL-OSS/mcp",
+  "license": "GPL-3.0-only",
+  "keywords": ["postgres", "postgresql", "sql", "mcp", "database", "schema"]
+}
