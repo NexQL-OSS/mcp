@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-15
+
+### Fixed
+- On Windows and macOS, a password stored with `profile set-password` is now saved in the OS keyring (Windows Credential Manager, macOS Keychain). The keyring crate was built without those stores, so it used an in-memory one that lost the password when the command exited, and the server then failed with "No matching entry found in secure storage". Run `nexql-mcp profile set-password <name>` once after upgrading.
+- The keyring write is now verified through a fresh handle, so a store that does not persist falls back to the encrypted file instead of reporting success.
+- On Windows, `password_command` runs through `cmd /C` instead of `sh -c`.
+
 ## [0.7.1] - 2026-12-15
 
 ### Fixed
