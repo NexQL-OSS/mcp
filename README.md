@@ -33,7 +33,7 @@ Layering is one-directional: `policy` + `conn` are leaves → `index` → `tools
 
 ### Claude Desktop — one download
 
-Get the bundle for your computer from **[nexql-mcp.astrx.dev/install](https://nexql-mcp.astrx.dev/install)**,
+Get the bundle for your computer from **[nexql.astrx.dev/mcp/install](https://nexql.astrx.dev/mcp/install)**,
 double-click it, and paste your database URL. No terminal, Node or PATH setup. The install form also has
 an "Allow changes to data" switch (off by default) and an optional schema list.
 
@@ -223,7 +223,7 @@ docker run --rm -i nexql-mcp:0.7.1 postgres://dev@host.docker.internal:5432/appd
 <summary><strong>Claude Desktop (MCPB one-click bundle)</strong></summary>
 
 Each release attaches a platform `.mcpb` bundle (`nexql-mcp-<vendor>.mcpb`).
-[nexql-mcp.astrx.dev/install](https://nexql-mcp.astrx.dev/install) picks the right one for your OS; they
+[nexql.astrx.dev/mcp/install](https://nexql.astrx.dev/mcp/install) picks the right one for your OS; they
 are also on the [Releases page](https://github.com/NexQL-OSS/mcp/releases/latest). Double-click to install
 into Claude Desktop. The install form maps to `DATABASE_URL`, `NEXQL_MCP_ALLOW_WRITES` and
 `NEXQL_MCP_SCHEMAS`. Built from [`mcpb/manifest.json`](mcpb/manifest.json) via
