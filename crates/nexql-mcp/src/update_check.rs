@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 const REGISTRY_URL: &str = "https://registry.npmjs.org/nexql-mcp/latest";
 const RELEASES_URL: &str = "https://github.com/NexQL-OSS/mcp/releases";
-const BUNDLE_URL: &str = "https://nexql-mcp.astrx.dev/install";
+const BUNDLE_URL: &str = "https://nexql.astrx.dev/mcp/install";
 const INSTALL_SH: &str = "https://raw.githubusercontent.com/NexQL-OSS/mcp/main/scripts/install.sh";
 const INSTALL_PS1: &str =
     "https://raw.githubusercontent.com/NexQL-OSS/mcp/main/scripts/install.ps1";
