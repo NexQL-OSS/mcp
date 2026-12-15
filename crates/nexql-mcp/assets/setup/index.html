@@ -34,24 +34,26 @@
     })();
   </script>
   <style>
-    /* Tokens copied from mcp/site/src/styles/theme.css. Dark is "Mute Dark",
-       light is daylight; the two light blocks must stay identical. No web
-       fonts are loaded: the site's faces are used when installed locally. */
+    /* Tokens follow the unified site (NexQL-OSS/Website, src/styles/nexql-web.css
+       with the .site-mcp accent). Dark is "Mute Dark", light is daylight; the
+       two light blocks must stay identical. The three faces are bundled below
+       (Latin subset, OFL) so the page never fetches anything. */
+    /*@fonts*/
     :root {
       color-scheme: dark;
       --bg: #0b0e14;
       --bg-deep: #07080e;
       --panel: #11151d;
       --panel-2: #161b25;
-      --line: #3e4a5c;
+      --line: #222a37;
       --line-2: #526078;
       --fg: #e6edf3;
       --prose: #c9d1d9;
       --muted: #a0a8b3;
       --faint: #7d8590;
-      --accent: #e0a4cc;
+      --accent: #9db4ff;
       --accent-ink: #0b0e14;
-      --accent-hover: #ebbcdb;
+      --accent-hover: #b9c9ff;
       --kw: #8a9ad0;
       --str: #ffa588;
       --comment: #84909c;
@@ -68,27 +70,25 @@
       --diff-del: rgba(242, 107, 58, 0.1);
       --nex-grad: linear-gradient(105deg, #3d6fe0, #6c4cd6 30%, #a23bc9 52%, #e0388f 72%, #f26b3a 90%, #f5b23a);
       --nex-grad-text: var(--nex-grad);
-      --selection: rgba(224, 164, 204, 0.3);
+      --selection: rgba(157, 180, 255, 0.3);
       --hover: rgba(255, 255, 255, 0.03);
-      --mark-glow: 0 0 18px rgba(224, 56, 143, 0.35);
       --shadow-1: 1px 2px 3px rgba(0, 0, 0, 0.6), inset 1px 1px 0 rgba(255, 255, 255, 0.09), inset -1px -1px 0 rgba(0, 0, 0, 0.4);
       --shadow-2: 1px 2px 4px rgba(0, 0, 0, 0.55), 8px 16px 30px -10px rgba(0, 0, 0, 0.85), inset 1px 1px 0 rgba(255, 255, 255, 0.11), inset -1px -1px 0 rgba(0, 0, 0, 0.45);
       --shadow-3: 2px 4px 8px rgba(0, 0, 0, 0.55), 14px 28px 50px -16px rgba(0, 0, 0, 0.9), 0 0 36px -8px rgba(108, 76, 214, 0.28), inset 1px 1px 0 rgba(255, 255, 255, 0.13), inset -1px -1px 0 rgba(0, 0, 0, 0.5);
-      --btn-primary-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.5), inset -1px -1px 0 rgba(80, 20, 60, 0.35), 1px 2px 3px rgba(0, 0, 0, 0.55), 6px 12px 26px -10px rgba(224, 164, 204, 0.55);
-      --btn-primary-shadow-hover: inset 1px 1px 0 rgba(255, 255, 255, 0.55), inset -1px -1px 0 rgba(80, 20, 60, 0.35), 2px 5px 9px rgba(0, 0, 0, 0.5), 9px 18px 34px -12px rgba(224, 164, 204, 0.65);
-      --btn-primary-shadow-active: inset 2px 2px 5px rgba(80, 20, 60, 0.45), inset -1px -1px 0 rgba(255, 255, 255, 0.3);
-      --btn-focus-shadow: 0 0 0 4px rgba(224, 164, 204, 0.24);
+      --btn-primary-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.5), inset -1px -1px 0 rgba(20, 28, 90, 0.35), 1px 2px 3px rgba(0, 0, 0, 0.55), 6px 12px 26px -10px rgba(157, 180, 255, 0.55);
+      --btn-primary-shadow-hover: inset 1px 1px 0 rgba(255, 255, 255, 0.55), inset -1px -1px 0 rgba(20, 28, 90, 0.35), 2px 5px 9px rgba(0, 0, 0, 0.5), 9px 18px 34px -12px rgba(157, 180, 255, 0.65);
+      --btn-primary-shadow-active: inset 2px 2px 5px rgba(20, 28, 90, 0.45), inset -1px -1px 0 rgba(255, 255, 255, 0.3);
+      --btn-focus-shadow: 0 0 0 4px rgba(157, 180, 255, 0.24);
       --btn-lift: -1px;
       --page-bg:
-        radial-gradient(880px 480px at 8% -10%, rgba(224, 56, 143, 0.11), transparent 60%),
-        radial-gradient(800px 440px at 96% -8%, rgba(80, 112, 214, 0.12), transparent 58%),
-        radial-gradient(600px 380px at 74% 40%, rgba(162, 59, 201, 0.05), transparent 62%),
+        radial-gradient(900px 520px at 50% -12%, rgba(108, 76, 214, 0.18), transparent 62%),
+        radial-gradient(700px 420px at 92% 30%, rgba(80, 112, 214, 0.1), transparent 60%),
         #0b0e14;
       --header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 46%), #0e131c;
       --code-bg: #10141e;
       --pill-bg: color-mix(in srgb, #151c28 88%, transparent);
-      --selected-shadow: 0 0 0 1px var(--accent) inset, 0 0 24px -4px rgba(224, 164, 204, 0.32), 0 14px 30px -14px rgba(224, 56, 143, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-      --rail-active: color-mix(in srgb, #e0a4cc 16%, #12161e);
+      --selected-shadow: 0 0 0 1px var(--accent) inset, 0 0 24px -4px rgba(157, 180, 255, 0.32), 0 14px 30px -14px rgba(224, 56, 143, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      --rail-active: color-mix(in srgb, #9db4ff 16%, #12161e);
       --well: #090c12;
       --well-shadow: inset 1px 1px 3px rgba(0, 0, 0, 0.55), inset -1px -1px 0 rgba(255, 255, 255, 0.04);
       --bevel-border: #4a5870 #2f3848 #222a37 #435069;
@@ -97,10 +97,10 @@
       --control-bg: linear-gradient(150deg, #29334a 0%, #1a2130 52%, #131925 100%);
       --control-bg-hover: linear-gradient(150deg, #313c55 0%, #1e2637 52%, #151c29 100%);
       --control-shadow: 1px 2px 3px rgba(0, 0, 0, 0.6), 3px 6px 12px -4px rgba(0, 0, 0, 0.6), inset 1px 1px 0 rgba(255, 255, 255, 0.14), inset -1px -1px 0 rgba(0, 0, 0, 0.45);
-      --control-shadow-hover: 2px 4px 6px rgba(0, 0, 0, 0.55), 6px 12px 22px -8px rgba(0, 0, 0, 0.7), 0 0 18px -6px rgba(224, 164, 204, 0.35), inset 1px 1px 0 rgba(255, 255, 255, 0.18), inset -1px -1px 0 rgba(0, 0, 0, 0.45);
+      --control-shadow-hover: 2px 4px 6px rgba(0, 0, 0, 0.55), 6px 12px 22px -8px rgba(0, 0, 0, 0.7), 0 0 18px -6px rgba(157, 180, 255, 0.35), inset 1px 1px 0 rgba(255, 255, 255, 0.18), inset -1px -1px 0 rgba(0, 0, 0, 0.45);
       --control-shadow-active: inset 2px 2px 5px rgba(0, 0, 0, 0.6), inset -1px -1px 0 rgba(255, 255, 255, 0.06);
-      --btn-primary-bg: linear-gradient(150deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0) 55%, rgba(60, 10, 40, 0.12)), var(--accent);
-      --btn-primary-bg-hover: linear-gradient(150deg, rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0) 55%, rgba(60, 10, 40, 0.1)), var(--accent-hover);
+      --btn-primary-bg: linear-gradient(150deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0) 55%, rgba(20, 28, 90, 0.12)), var(--accent);
+      --btn-primary-bg-hover: linear-gradient(150deg, rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0) 55%, rgba(20, 28, 90, 0.1)), var(--accent-hover);
 
       --font-body: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -111,7 +111,7 @@
 
     :root[data-theme="light"] {
       color-scheme: light;
-      --bg: #f4f2f8;
+      --bg: #f3f3f9;
       --bg-deep: #e8e4f1;
       --panel: #fffcfe;
       --panel-2: #ffffff;
@@ -121,9 +121,9 @@
       --prose: #1e2838;
       --muted: #3c4b60;
       --faint: #4e5e74;
-      --accent: #882d5a;
+      --accent: #3a4fb0;
       --accent-ink: #f8f9fc;
-      --accent-hover: #9a3468;
+      --accent-hover: #4a60c6;
       --kw: #2f3f86;
       --str: #9a3412;
       --comment: #4a5868;
@@ -139,26 +139,24 @@
       --diff-add: rgba(10, 98, 52, 0.08);
       --diff-del: rgba(181, 60, 10, 0.08);
       --nex-grad-text: linear-gradient(105deg, #1e40af, #5b21b6 30%, #7e22ce 52%, #9d174d 72%, #9a3412 90%, #7a4e00);
-      --selection: rgba(136, 45, 90, 0.18);
-      --hover: rgba(136, 45, 90, 0.06);
-      --mark-glow: 0 8px 16px -6px rgba(224, 56, 143, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+      --selection: rgba(58, 79, 176, 0.18);
+      --hover: rgba(58, 79, 176, 0.06);
       --shadow-1: 0.5px 1px 1px rgba(72, 36, 88, 0.06), 1px 2px 3px rgba(48, 64, 140, 0.05), inset 1px 1px 0 rgba(255, 255, 255, 0.9), inset -1px -1px 0 rgba(72, 36, 88, 0.04);
       --shadow-2: 1px 2px 3px rgba(72, 36, 88, 0.06), 6px 12px 22px -10px rgba(120, 52, 110, 0.18), 2px 4px 8px -3px rgba(55, 78, 160, 0.1), inset 1px 1px 0 #fff, inset -1px -1px 0 rgba(72, 36, 88, 0.05);
       --shadow-3: 1px 3px 5px rgba(72, 36, 88, 0.06), 10px 22px 40px -16px rgba(128, 44, 100, 0.2), 4px 8px 16px -6px rgba(50, 72, 160, 0.12), inset 1px 1px 0 #fff, inset -1px -1px 0 rgba(72, 36, 88, 0.05);
-      --btn-primary-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.3), inset -1px -1px 0 rgba(40, 10, 30, 0.25), 1px 2px 3px rgba(80, 24, 48, 0.18), 6px 12px 20px -9px rgba(136, 45, 90, 0.55);
-      --btn-primary-shadow-hover: inset 1px 1px 0 rgba(255, 255, 255, 0.36), inset -1px -1px 0 rgba(40, 10, 30, 0.25), 2px 4px 6px rgba(80, 24, 48, 0.14), 9px 18px 30px -11px rgba(136, 45, 90, 0.5);
-      --btn-primary-shadow-active: inset 2px 2px 5px rgba(40, 0, 20, 0.35), inset -1px -1px 0 rgba(255, 255, 255, 0.2);
-      --btn-focus-shadow: 0 0 0 4px rgba(136, 45, 90, 0.18);
+      --btn-primary-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.3), inset -1px -1px 0 rgba(16, 22, 70, 0.25), 1px 2px 3px rgba(30, 40, 110, 0.18), 6px 12px 20px -9px rgba(58, 79, 176, 0.55);
+      --btn-primary-shadow-hover: inset 1px 1px 0 rgba(255, 255, 255, 0.36), inset -1px -1px 0 rgba(16, 22, 70, 0.25), 2px 4px 6px rgba(30, 40, 110, 0.14), 9px 18px 30px -11px rgba(58, 79, 176, 0.5);
+      --btn-primary-shadow-active: inset 2px 2px 5px rgba(16, 22, 70, 0.35), inset -1px -1px 0 rgba(255, 255, 255, 0.2);
+      --btn-focus-shadow: 0 0 0 4px rgba(58, 79, 176, 0.18);
       --page-bg:
-        radial-gradient(920px 520px at 6% -8%, rgba(224, 56, 143, 0.14), transparent 62%),
-        radial-gradient(840px 480px at 96% -6%, rgba(80, 112, 214, 0.16), transparent 60%),
-        radial-gradient(640px 420px at 78% 36%, rgba(162, 59, 201, 0.07), transparent 62%),
-        #f4f2f8;
+        radial-gradient(900px 520px at 50% -12%, rgba(108, 76, 214, 0.12), transparent 62%),
+        radial-gradient(700px 420px at 92% 30%, rgba(80, 112, 214, 0.1), transparent 60%),
+        #f3f3f9;
       --header-bg: linear-gradient(180deg, #ffffff, #f6f4fa);
       --code-bg: #ebe6f4;
       --pill-bg: color-mix(in srgb, #ffffff 82%, transparent);
-      --selected-shadow: 0 0 0 1px var(--accent) inset, 0 12px 26px -14px rgba(136, 45, 90, 0.38), 0 2px 6px rgba(72, 36, 88, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-      --rail-active: color-mix(in srgb, #882d5a 9%, #ffffff);
+      --selected-shadow: 0 0 0 1px var(--accent) inset, 0 12px 26px -14px rgba(58, 79, 176, 0.38), 0 2px 6px rgba(72, 36, 88, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+      --rail-active: color-mix(in srgb, #3a4fb0 9%, #ffffff);
       --well: #ebe6f2;
       --well-shadow: inset 1px 1px 3px rgba(72, 36, 88, 0.14), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
       --bevel-border: #efe9f2 #e0d7e5 #d3c8da #ebe4ef;
@@ -169,14 +167,14 @@
       --control-shadow: 1px 2px 3px rgba(72, 36, 88, 0.1), 3px 6px 12px -5px rgba(120, 52, 110, 0.18), inset 1px 1px 0 #fff, inset -1px -1px 0 rgba(72, 36, 88, 0.08);
       --control-shadow-hover: 2px 4px 6px rgba(72, 36, 88, 0.1), 6px 12px 20px -8px rgba(120, 52, 110, 0.24), inset 1px 1px 0 #fff, inset -1px -1px 0 rgba(72, 36, 88, 0.08);
       --control-shadow-active: inset 2px 2px 4px rgba(72, 36, 88, 0.16), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
-      --btn-primary-bg: linear-gradient(150deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 55%, rgba(40, 0, 20, 0.12)), var(--accent);
-      --btn-primary-bg-hover: linear-gradient(150deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 55%, rgba(40, 0, 20, 0.1)), var(--accent-hover);
+      --btn-primary-bg: linear-gradient(150deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 55%, rgba(16, 22, 70, 0.12)), var(--accent);
+      --btn-primary-bg-hover: linear-gradient(150deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 55%, rgba(16, 22, 70, 0.1)), var(--accent-hover);
     }
 
     @media (prefers-color-scheme: light) {
       :root:not([data-theme="dark"]) {
         color-scheme: light;
-        --bg: #f4f2f8;
+        --bg: #f3f3f9;
         --bg-deep: #e8e4f1;
         --panel: #fffcfe;
         --panel-2: #ffffff;
@@ -186,9 +184,9 @@
         --prose: #1e2838;
         --muted: #3c4b60;
         --faint: #4e5e74;
-        --accent: #882d5a;
+        --accent: #3a4fb0;
         --accent-ink: #f8f9fc;
-        --accent-hover: #9a3468;
+        --accent-hover: #4a60c6;
         --kw: #2f3f86;
         --str: #9a3412;
         --comment: #4a5868;
@@ -204,26 +202,24 @@
         --diff-add: rgba(10, 98, 52, 0.08);
         --diff-del: rgba(181, 60, 10, 0.08);
         --nex-grad-text: linear-gradient(105deg, #1e40af, #5b21b6 30%, #7e22ce 52%, #9d174d 72%, #9a3412 90%, #7a4e00);
-        --selection: rgba(136, 45, 90, 0.18);
-        --hover: rgba(136, 45, 90, 0.06);
-        --mark-glow: 0 8px 16px -6px rgba(224, 56, 143, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+        --selection: rgba(58, 79, 176, 0.18);
+        --hover: rgba(58, 79, 176, 0.06);
         --shadow-1: 0.5px 1px 1px rgba(72, 36, 88, 0.06), 1px 2px 3px rgba(48, 64, 140, 0.05), inset 1px 1px 0 rgba(255, 255, 255, 0.9), inset -1px -1px 0 rgba(72, 36, 88, 0.04);
         --shadow-2: 1px 2px 3px rgba(72, 36, 88, 0.06), 6px 12px 22px -10px rgba(120, 52, 110, 0.18), 2px 4px 8px -3px rgba(55, 78, 160, 0.1), inset 1px 1px 0 #fff, inset -1px -1px 0 rgba(72, 36, 88, 0.05);
         --shadow-3: 1px 3px 5px rgba(72, 36, 88, 0.06), 10px 22px 40px -16px rgba(128, 44, 100, 0.2), 4px 8px 16px -6px rgba(50, 72, 160, 0.12), inset 1px 1px 0 #fff, inset -1px -1px 0 rgba(72, 36, 88, 0.05);
-        --btn-primary-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.3), inset -1px -1px 0 rgba(40, 10, 30, 0.25), 1px 2px 3px rgba(80, 24, 48, 0.18), 6px 12px 20px -9px rgba(136, 45, 90, 0.55);
-        --btn-primary-shadow-hover: inset 1px 1px 0 rgba(255, 255, 255, 0.36), inset -1px -1px 0 rgba(40, 10, 30, 0.25), 2px 4px 6px rgba(80, 24, 48, 0.14), 9px 18px 30px -11px rgba(136, 45, 90, 0.5);
-        --btn-primary-shadow-active: inset 2px 2px 5px rgba(40, 0, 20, 0.35), inset -1px -1px 0 rgba(255, 255, 255, 0.2);
-        --btn-focus-shadow: 0 0 0 4px rgba(136, 45, 90, 0.18);
+        --btn-primary-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.3), inset -1px -1px 0 rgba(16, 22, 70, 0.25), 1px 2px 3px rgba(30, 40, 110, 0.18), 6px 12px 20px -9px rgba(58, 79, 176, 0.55);
+        --btn-primary-shadow-hover: inset 1px 1px 0 rgba(255, 255, 255, 0.36), inset -1px -1px 0 rgba(16, 22, 70, 0.25), 2px 4px 6px rgba(30, 40, 110, 0.14), 9px 18px 30px -11px rgba(58, 79, 176, 0.5);
+        --btn-primary-shadow-active: inset 2px 2px 5px rgba(16, 22, 70, 0.35), inset -1px -1px 0 rgba(255, 255, 255, 0.2);
+        --btn-focus-shadow: 0 0 0 4px rgba(58, 79, 176, 0.18);
         --page-bg:
-          radial-gradient(920px 520px at 6% -8%, rgba(224, 56, 143, 0.14), transparent 62%),
-          radial-gradient(840px 480px at 96% -6%, rgba(80, 112, 214, 0.16), transparent 60%),
-          radial-gradient(640px 420px at 78% 36%, rgba(162, 59, 201, 0.07), transparent 62%),
-          #f4f2f8;
+          radial-gradient(900px 520px at 50% -12%, rgba(108, 76, 214, 0.12), transparent 62%),
+          radial-gradient(700px 420px at 92% 30%, rgba(80, 112, 214, 0.1), transparent 60%),
+          #f3f3f9;
         --header-bg: linear-gradient(180deg, #ffffff, #f6f4fa);
         --code-bg: #ebe6f4;
         --pill-bg: color-mix(in srgb, #ffffff 82%, transparent);
-        --selected-shadow: 0 0 0 1px var(--accent) inset, 0 12px 26px -14px rgba(136, 45, 90, 0.38), 0 2px 6px rgba(72, 36, 88, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-        --rail-active: color-mix(in srgb, #882d5a 9%, #ffffff);
+        --selected-shadow: 0 0 0 1px var(--accent) inset, 0 12px 26px -14px rgba(58, 79, 176, 0.38), 0 2px 6px rgba(72, 36, 88, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+        --rail-active: color-mix(in srgb, #3a4fb0 9%, #ffffff);
         --well: #ebe6f2;
         --well-shadow: inset 1px 1px 3px rgba(72, 36, 88, 0.14), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
         --bevel-border: #efe9f2 #e0d7e5 #d3c8da #ebe4ef;
@@ -234,8 +230,8 @@
         --control-shadow: 1px 2px 3px rgba(72, 36, 88, 0.1), 3px 6px 12px -5px rgba(120, 52, 110, 0.18), inset 1px 1px 0 #fff, inset -1px -1px 0 rgba(72, 36, 88, 0.08);
         --control-shadow-hover: 2px 4px 6px rgba(72, 36, 88, 0.1), 6px 12px 20px -8px rgba(120, 52, 110, 0.24), inset 1px 1px 0 #fff, inset -1px -1px 0 rgba(72, 36, 88, 0.08);
         --control-shadow-active: inset 2px 2px 4px rgba(72, 36, 88, 0.16), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
-        --btn-primary-bg: linear-gradient(150deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 55%, rgba(40, 0, 20, 0.12)), var(--accent);
-        --btn-primary-bg-hover: linear-gradient(150deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 55%, rgba(40, 0, 20, 0.1)), var(--accent-hover);
+        --btn-primary-bg: linear-gradient(150deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 55%, rgba(16, 22, 70, 0.12)), var(--accent);
+        --btn-primary-bg-hover: linear-gradient(150deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 55%, rgba(16, 22, 70, 0.1)), var(--accent-hover);
       }
     }
 
@@ -298,7 +294,7 @@
     .site-header .ribbon { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--nex-grad); opacity: 0.85; }
     .bar { display: flex; align-items: center; gap: 12px; min-height: var(--header-h); flex-wrap: wrap; }
     .brand { display: inline-flex; align-items: center; gap: 9px; color: var(--fg); font-weight: 700; font-size: 17px; flex: none; }
-    .mark { width: 22px; height: 22px; border-radius: 6px; background: var(--nex-grad); box-shadow: var(--mark-glow); }
+    .mark { width: 24px; height: 24px; display: block; }
     .chip {
       font: 600 11px/1 var(--font-mono); letter-spacing: 0.08em; color: var(--accent);
       border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 6px; padding: 4px 6px;
@@ -330,7 +326,7 @@
     /* Buttons */
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      min-height: 44px; padding: 10px 18px; border-radius: 10px;
+      min-height: 44px; padding: 10px 18px; border-radius: 12px;
       border: 1px solid; border-color: var(--bevel-border);
       background: var(--control-bg); color: var(--fg);
       font: 600 15px/1.2 var(--font-body); cursor: pointer; text-decoration: none;
@@ -352,36 +348,31 @@
     .btn-ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
     .btn-ghost:hover { background: var(--hover); box-shadow: none; color: var(--fg); }
 
-    /* Intro */
-    .intro { padding-top: clamp(28px, 5vw, 56px); padding-bottom: 20px; }
-    .eyebrow {
-      display: inline-flex; align-items: center; gap: 10px;
-      font: 500 12px/1 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase;
-      color: var(--muted); border: 1px solid var(--line-2); border-radius: 99px; padding: 8px 14px;
-    }
-    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
-    .intro h1 { margin-top: 18px; font-size: clamp(30px, 5vw, 50px); font-weight: 700; max-width: 820px; }
-    .intro .lede { margin-top: 14px; font-size: clamp(16px, 1.5vw, 18.5px); color: var(--muted); max-width: 70ch; }
-    .facts { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-    .facts li {
-      font-size: 13.5px; color: var(--muted); padding: 6px 11px; border-radius: 8px;
-      background: var(--surface); border: 1px solid; border-color: var(--bevel-border); box-shadow: var(--shadow-1);
-      max-width: 100%; overflow-wrap: anywhere;
-    }
-    .facts li strong { color: var(--fg); font-weight: 600; }
+    /* Intro: centered, one idea per screen, like the site's /mcp/start */
+    .intro { padding-top: clamp(36px, 6vw, 72px); padding-bottom: 8px; text-align: center; }
+    .lbl, .k, .mono-label { font: 500 12px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+    .k { color: var(--accent); }
+    .live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 8px; vertical-align: 1px; }
+    .intro h1 { margin: 14px auto 0; font-size: clamp(36px, 5.4vw, 58px); font-weight: 400; letter-spacing: -0.03em; line-height: 1.05; max-width: 15em; }
+    .em { font-family: var(--font-serif); font-style: italic; font-weight: 400; letter-spacing: 0; color: var(--accent); }
+    .intro .lede { margin: 18px auto 0; font-size: clamp(16px, 1.5vw, 18px); color: var(--muted); max-width: 46ch; }
+    .facts { margin: 16px auto 0; font: 400 12.5px/1.7 var(--font-mono); color: var(--faint); max-width: 70ch; overflow-wrap: anywhere; }
+    .facts b { color: var(--muted); font-weight: 500; }
 
-    /* View tabs */
+    /* View switch: the site's pill toggle */
     .views {
-      display: flex; gap: 4px; margin: 8px 0 20px; padding: 4px; width: max-content; max-width: 100%;
-      overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--well); box-shadow: var(--well-shadow);
+      display: flex; gap: 4px; margin: 28px auto 28px; padding: 4px; width: max-content; max-width: 100%;
+      overflow-x: auto; border: 1px solid var(--line); border-radius: 999px;
+      background: color-mix(in srgb, var(--fg) 4%, transparent); box-shadow: var(--well-shadow);
     }
     .views button {
-      appearance: none; border: 1px solid transparent; background: transparent; color: var(--muted);
-      font: 500 14.5px/1.2 var(--font-body); padding: 9px 14px; border-radius: 9px; cursor: pointer; white-space: nowrap;
+      appearance: none; border: 0; background: transparent; color: var(--muted);
+      font: 500 14px/1.2 var(--font-body); padding: 9px 16px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+      transition: background 0.2s, color 0.2s, box-shadow 0.2s;
     }
-    .views button:hover { color: var(--fg); background: var(--hover); }
-    .views button[aria-selected="true"] { color: var(--fg); background: var(--control-bg); border-color: var(--bevel-border); box-shadow: var(--control-shadow); }
-    .views .count { font: 500 11.5px/1 var(--font-mono); color: var(--faint); margin-left: 6px; }
+    .views button:hover { color: var(--fg); }
+    .views button[aria-selected="true"] { color: var(--accent-ink); background: var(--accent); box-shadow: 0 2px 0 var(--line); }
+    .views .count { font: 500 11.5px/1 var(--font-mono); opacity: 0.75; margin-left: 6px; }
 
     /* Notices */
     .notice {
@@ -401,57 +392,43 @@
     .notice li + li { margin-top: 3px; }
     .notice .close { flex: none; margin: -4px -6px 0 0; }
     #flash:empty { display: none; }
-    #flash { margin-bottom: 16px; }
+    #flash { margin: 0 auto 16px; max-width: 760px; }
+    #view-saved, #view-transfer { max-width: 900px; margin: 0 auto; }
 
     /* Cards */
     .card {
-      border: 1px solid; border-color: var(--bevel-border); border-radius: var(--radius);
+      border: 1px solid; border-color: var(--bevel-border); border-radius: 20px;
       background: var(--surface); box-shadow: var(--shadow-2); padding: clamp(18px, 2.4vw, 28px);
     }
     .card + .card { margin-top: 16px; }
     .card-head { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; }
-    .card-head h2 { font-size: 24px; }
+    .card-head h2 { font-size: 24px; font-weight: 500; letter-spacing: -0.02em; }
     .card-head p { color: var(--muted); margin-top: 6px; max-width: 68ch; }
-    .k { font: 500 11px/1 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
-    .mono-label { font: 500 12px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
 
-    /* Wizard layout */
-    .wizard { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
-    @media (min-width: 900px) { .wizard { grid-template-columns: 250px minmax(0, 1fr); align-items: start; } }
-    .rail { position: relative; }
-    @media (min-width: 900px) { .rail { position: sticky; top: calc(var(--header-h) + 20px); } }
-    .rail-progress { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; }
-    .rail-progress .mono-label { color: var(--muted); }
-    .meter { height: 3px; border-radius: 99px; background: var(--line); overflow: hidden; margin-bottom: 14px; }
-    .meter > span { display: block; height: 100%; background: var(--nex-grad); border-radius: 99px; transition: width 0.3s ease; }
-    .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-    @media (max-width: 899px) {
-      .steps { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; scrollbar-width: thin; }
-    }
+    /* Wizard: one centered column, a four-part progress bar instead of a rail */
+    .wizard { max-width: 760px; margin: 0 auto; }
+    .progress { margin-bottom: 18px; scroll-margin-top: calc(var(--header-h) + 16px); }
+    .progress .mono-label { display: block; text-align: center; margin-bottom: 12px; }
+    .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
     .steps button {
-      position: relative; appearance: none; width: 100%; display: flex; align-items: center; gap: 12px; text-align: left;
-      padding: 10px 12px; border-radius: 10px; border: 1px solid transparent; background: transparent;
-      color: var(--muted); font: 500 15px/1.25 var(--font-body); cursor: pointer;
+      appearance: none; width: 100%; display: block; text-align: left; padding: 0; border: 0; background: transparent;
+      color: var(--faint); font: 500 13px/1.3 var(--font-body); cursor: pointer;
     }
-    @media (max-width: 899px) { .steps button { width: auto; white-space: nowrap; padding: 8px 10px; font-size: 14px; } }
-    .steps button:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
-    .steps button:disabled { cursor: default; opacity: 0.6; }
-    .steps .num {
-      display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%;
-      border: 1px solid var(--line-2); font: 600 12px/1 var(--font-mono); color: var(--muted);
-    }
-    .steps .sub { display: block; font-size: 12.5px; color: var(--faint); font-weight: 400; margin-top: 2px; }
-    @media (max-width: 899px) { .steps .sub { display: none; } }
-    .steps button[aria-current="step"] { color: var(--fg); background: var(--rail-active); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-    .steps button[aria-current="step"] .num { border-color: var(--accent); color: var(--accent); }
-    .steps button.done .num { border-color: var(--ok-line); background: var(--ok-wash); color: var(--ok); }
-    .rail-note { margin-top: 16px; font-size: 13.5px; color: var(--faint); }
-    @media (max-width: 899px) { .rail-note { display: none; } }
+    .steps button:disabled { cursor: default; }
+    .steps .seg { display: block; height: 4px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); margin-bottom: 8px; transition: background 0.3s; }
+    .steps .lab { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .steps .lab b { font: 500 11px/1 var(--font-mono); margin-right: 6px; letter-spacing: 0.04em; }
+    .steps button:hover:not(:disabled) { color: var(--fg); }
+    .steps button.done .seg { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+    .steps button[aria-current="step"] { color: var(--fg); }
+    .steps button[aria-current="step"] .seg { background: var(--accent); }
+    .steps button[aria-current="step"] .lab b { color: var(--accent); }
+    .steps button:focus-visible { outline-offset: 4px; }
 
     .step > header { margin-bottom: 20px; }
-    .step > header h2 { font-size: clamp(22px, 2.6vw, 28px); margin-top: 8px; }
+    .step > header h2 { font-size: clamp(26px, 3.4vw, 34px); font-weight: 500; letter-spacing: -0.025em; margin-top: 10px; }
     .step > header h2:focus { outline: none; }
-    .step > header p { color: var(--muted); margin-top: 8px; max-width: 68ch; }
+    .step > header p:not(.k) { color: var(--muted); margin-top: 10px; max-width: 60ch; }
     .step-nav {
       display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center;
       margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line);
@@ -462,7 +439,7 @@
     /* Sections & fields */
     .section { margin-top: 22px; }
     .section:first-child { margin-top: 0; }
-    .section > h3 { font-size: 17px; }
+    .section > h3 { font-size: 16px; font-weight: 600; }
     .section > h3 + p, .section > .section-desc { color: var(--muted); font-size: 14.5px; margin-top: 4px; max-width: 70ch; }
     .grid { display: grid; gap: 16px; margin-top: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid .wide { grid-column: 1 / -1; }
@@ -475,7 +452,7 @@
     .help code { font-size: 0.86em; }
     .field-error { margin-top: 6px; font-size: 13.5px; color: var(--hot); font-weight: 500; }
     input[type="text"], input[type="number"], input[type="password"], input:not([type]), select, textarea {
-      width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 9px;
+      width: 100%; min-height: 44px; padding: 10px 14px; border-radius: 12px;
       border: 1px solid var(--line); background: var(--well); box-shadow: var(--well-shadow);
       color: var(--fg); font: 400 15px/1.4 var(--font-body);
       transition: border-color 0.15s, box-shadow 0.15s;
@@ -662,7 +639,7 @@
     dialog .d-body > * + * { margin-top: 8px; }
     dialog .d-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 
-    footer.page-foot { margin: 40px 0 28px; color: var(--faint); font-size: 13.5px; }
+    footer.page-foot { margin: 40px auto 28px; max-width: 760px; text-align: center; color: var(--faint); font: 400 12.5px/1.7 var(--font-mono); }
     footer.page-foot p + p { margin-top: 4px; }
 
     .closed { text-align: center; padding: 48px 20px; }
@@ -674,7 +651,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="wrap bar">
-      <span class="brand"><span class="mark" aria-hidden="true"></span><span>NexQL</span><span class="chip">SETUP</span></span>
+      <span class="brand"><img class="mark" src="data:image/png;base64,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" alt="" width="24" height="24" /><span>NexQL</span><span class="chip">SETUP</span></span>
       <div class="bar-end">
         <span class="ver" id="ver"></span>
         <div class="theme-switch" role="radiogroup" aria-label="Color theme">
@@ -696,12 +673,10 @@
 
   <main id="main" tabindex="-1">
     <section class="intro wrap">
-      <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span>Local setup · only on this computer</p>
-      <h1>Connect Postgres, then <span class="serif-em grad-text">wire your app</span>.</h1>
-      <p class="lede">Save a database connection, check it works, choose what the assistant may do, and add nexql-mcp to your MCP apps. You review every file change before it's written, and a backup is kept.</p>
-      <ul class="facts" id="facts">
-        <li>Loading…</li>
-      </ul>
+      <p class="lbl"><span class="live-dot" aria-hidden="true"></span>Local setup · about three minutes</p>
+      <h1>Let’s connect <span class="em">your Postgres.</span></h1>
+      <p class="lede">Save a connection, choose what the assistant may do, and add it to your AI app. This page runs only on this computer.</p>
+      <p class="facts" id="facts">Loading…</p>
     </section>
 
     <div class="wrap">
@@ -716,20 +691,18 @@
       <!-- ============ Wizard ============ -->
       <section id="view-wizard" role="tabpanel" aria-labelledby="tab-wizard">
         <div class="wizard">
-          <nav class="rail" aria-label="Setup steps">
-            <div class="rail-progress"><span class="mono-label" id="rail-count">Step 1 of 6</span></div>
-            <div class="meter" aria-hidden="true"><span id="meter" style="width:16.6%"></span></div>
+          <nav class="progress" aria-label="Setup steps">
+            <span class="mono-label" id="rail-count">Step 1 of 4 · Connect</span>
             <ol class="steps" id="steps"></ol>
-            <p class="rail-note">Your answers stay on this page while you move between steps. Nothing is written to a client's config until you press Apply on the review step.</p>
           </nav>
 
           <div class="card" id="wizard-card">
             <!-- Step 1: connection -->
             <section class="step" data-step="1" aria-labelledby="s1-title">
               <header>
-                <p class="k">Step 1 · Connection</p>
+                <p class="k">Connect</p>
                 <h2 id="s1-title" tabindex="-1">Which database should the assistant use?</h2>
-                <p>A <strong>profile</strong> is a saved connection: where the database is, who to log in as, and the rules for it. Pick one you saved before, or add a new one.</p>
+                <p>Fill in the connection once. It’s saved as a <strong>profile</strong> you can reuse.</p>
               </header>
 
               <div class="section" id="pick-section">
@@ -739,50 +712,46 @@
 
               <div class="section" id="detected-section" hidden>
                 <h3>Found in this project</h3>
-                <p>These look like Postgres connections from files in your workspace. Pick one to fill in the fields below. Its password isn't copied: you type it yourself.</p>
+                <p class="section-desc">Pick one to fill in the fields. Its password isn’t copied: you type it yourself.</p>
                 <div class="tags" id="detected-list" style="margin-top:10px"></div>
               </div>
 
               <div class="section">
-                <h3>Name it</h3>
                 <div class="grid">
                   <div class="field wide">
-                    <label for="f-name">Profile name</label>
+                    <label for="f-name">Name</label>
                     <input id="f-name" type="text" autocomplete="off" spellcheck="false" placeholder="local" aria-describedby="f-name-help" />
-                    <p class="help" id="f-name-help">A short label you'll use in commands and see in your app, like <code>local</code> or <code>billing-prod</code>.</p>
+                    <p class="help" id="f-name-help">A short label, like <code>local</code> or <code>billing-prod</code>.</p>
                     <p class="field-error" id="f-name-err" hidden></p>
                   </div>
-                </div>
-              </div>
-
-              <div class="section">
-                <h3>Where is the database?</h3>
-                <div class="grid grid-3">
                   <div class="field">
                     <label for="f-host">Host</label>
-                    <input id="f-host" type="text" autocomplete="off" spellcheck="false" placeholder="localhost" aria-describedby="f-host-help" />
-                    <p class="help" id="f-host-help"><code>localhost</code> for a database on this computer or in Docker, or a name like <code>db.example.com</code>.</p>
+                    <input id="f-host" type="text" autocomplete="off" spellcheck="false" placeholder="localhost" />
                     <p class="field-error" id="f-host-err" hidden></p>
                   </div>
                   <div class="field">
                     <label for="f-port">Port</label>
-                    <input id="f-port" type="number" inputmode="numeric" min="1" max="65535" placeholder="5432" aria-describedby="f-port-help" />
-                    <p class="help" id="f-port-help">5432 unless it was changed. Docker uses the host side of <code>-p</code>.</p>
+                    <input id="f-port" type="number" inputmode="numeric" min="1" max="65535" placeholder="5432" />
                   </div>
                   <div class="field">
                     <label for="f-dbname">Database</label>
-                    <input id="f-dbname" type="text" autocomplete="off" spellcheck="false" placeholder="postgres" aria-describedby="f-dbname-help" />
-                    <p class="help" id="f-dbname-help">The database inside the server. <code>psql -l</code> lists them.</p>
+                    <input id="f-dbname" type="text" autocomplete="off" spellcheck="false" placeholder="postgres" />
                   </div>
-                </div>
-                <div class="grid">
                   <div class="field">
                     <label for="f-user">User</label>
                     <input id="f-user" type="text" autocomplete="off" spellcheck="false" placeholder="postgres" aria-describedby="f-user-help" />
-                    <p class="help" id="f-user-help">The Postgres role to log in as. For real data, use a role that can only read what the assistant needs, not a superuser.</p>
+                    <p class="help" id="f-user-help">For real data, use a role that can only read.</p>
                   </div>
                   <div class="field">
-                    <label for="f-sslmode">SSL mode</label>
+                    <label for="f-password">Password <span class="opt" id="pw-opt"></span></label>
+                    <div class="input-row">
+                      <input id="f-password" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="pw-help" />
+                      <button type="button" class="btn btn-sm" id="btn-pw-show" aria-pressed="false" aria-controls="f-password">Show</button>
+                    </div>
+                    <p class="help" id="pw-help"><span id="pw-storage-desc">Checking where passwords can be stored…</span> Never written to a config file, never seen by the assistant.</p>
+                  </div>
+                  <div class="field">
+                    <label for="f-sslmode">SSL</label>
                     <select id="f-sslmode" aria-describedby="f-sslmode-help">
                       <option value="">prefer (default)</option>
                       <option value="disable">disable</option>
@@ -793,59 +762,45 @@
                     <p class="help" id="f-sslmode-help"></p>
                   </div>
                 </div>
+
                 <details class="more" id="url-details">
-                  <summary>Paste a connection URL instead <span class="sum-sub">for hosted databases that hand you one</span></summary>
+                  <summary>Paste a connection URL instead <span class="sum-sub">hosted databases</span></summary>
                   <div class="more-body">
                     <div class="field">
                       <label for="f-url">Connection URL</label>
                       <input id="f-url" type="text" autocomplete="off" spellcheck="false" placeholder="postgres://user@host:5432/dbname?sslmode=require" aria-describedby="f-url-help" />
-                      <p class="help" id="f-url-help">When a URL is set it wins over the fields above. If it contains a password, the password is moved to safe storage and removed from the saved URL.</p>
+                      <p class="help" id="f-url-help">Wins over the fields above. A password in it moves to safe storage and is removed from the saved URL.</p>
                     </div>
                   </div>
                 </details>
-              </div>
-
-              <div class="section">
-                <h3>Password</h3>
-                <p id="pw-storage-desc">Checking where passwords can be stored…</p>
-                <div class="grid">
-                  <div class="field wide">
-                    <label for="f-password">Password <span class="opt" id="pw-opt"></span></label>
-                    <div class="input-row">
-                      <input id="f-password" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="pw-help" />
-                      <button type="button" class="btn btn-sm" id="btn-pw-show" aria-pressed="false" aria-controls="f-password">Show</button>
-                    </div>
-                    <p class="help" id="pw-help">It goes straight to safe storage when you press Continue. It is never written to <code>config.toml</code> or to any app's config, and the assistant never sees it.</p>
-                  </div>
-                </div>
                 <details class="more" id="pwcmd-details">
                   <summary>Use a password manager instead <span class="sum-sub">1Password, pass, Vault…</span></summary>
                   <div class="more-body">
                     <div class="field">
                       <label for="f-password-command">Password command</label>
                       <input id="f-password-command" type="text" autocomplete="off" spellcheck="false" placeholder="op read op://vault/postgres/password" aria-describedby="f-pwcmd-help" />
-                      <p class="help" id="f-pwcmd-help">A command that prints the password. nexql-mcp runs it each time it connects, so nothing is stored here. It takes priority over a stored password.</p>
+                      <p class="help" id="f-pwcmd-help">Prints the password each time nexql-mcp connects, so nothing is stored. Takes priority over a stored password.</p>
                     </div>
                   </div>
                 </details>
               </div>
 
               <div class="step-nav">
-                <span class="hint">Continue saves the profile and tests it.</span>
-                <div class="grow"><button type="button" class="btn btn-primary" id="s1-next">Save and test</button></div>
+                <span class="hint">Saves the profile, then tests it.</span>
+                <div class="grow"><button type="button" class="btn btn-primary" id="s1-next">Connect</button></div>
               </div>
             </section>
 
             <!-- Step 2: test -->
             <section class="step" data-step="2" aria-labelledby="s2-title" hidden>
               <header>
-                <p class="k">Step 2 · Test</p>
+                <p class="k">Connect</p>
                 <h2 id="s2-title" tabindex="-1">Checking the connection</h2>
-                <p>nexql-mcp logs in the way your app will, runs <code>SELECT version()</code>, and checks whether the user is a superuser.</p>
+                <p>Logging in the way your app will, and checking the user isn’t a superuser.</p>
               </header>
               <div class="test-box" id="s2-result" aria-live="polite"></div>
               <div class="step-nav">
-                <button type="button" class="btn" data-back>Back to connection</button>
+                <button type="button" class="btn" data-back>Back</button>
                 <div class="grow">
                   <button type="button" class="btn" id="s2-retry">Test again</button>
                   <button type="button" class="btn btn-primary" id="s2-next">Continue</button>
@@ -856,17 +811,17 @@
             <!-- Step 3: access & safety -->
             <section class="step" data-step="3" aria-labelledby="s3-title" hidden>
               <header>
-                <p class="k">Step 3 · Access &amp; safety</p>
+                <p class="k">Safety</p>
                 <h2 id="s3-title" tabindex="-1">What may the assistant do?</h2>
-                <p>These rules are checked on every call. Start with read: you can raise it later for a single profile.</p>
+                <p>Read is the safe start. You can raise it later, per profile.</p>
               </header>
 
               <div class="section">
-                <h3>Access mode</h3>
+                <h3>Access</h3>
                 <div class="choices stack" role="radiogroup" aria-label="Access mode">
-                  <label class="choice"><input type="radio" name="access" value="read" checked /><span class="face"><span class="tick"></span><span class="body"><span class="title">Read <span class="badge ok">recommended</span></span><span class="desc">Queries, schema browsing and diagnostics. Every connection is also set read-only in Postgres itself, so nothing can change even if a query is cleverly written.</span></span></span></label>
-                  <label class="choice"><input type="radio" name="access" value="write" /><span class="face"><span class="tick"></span><span class="body"><span class="title">Write</span><span class="desc">Also <code>INSERT</code>, <code>UPDATE</code> and <code>DELETE</code> through <code>execute_sql</code>, <code>edit_row</code> and <code>import_data</code>. Changes run in a transaction and can be previewed first.</span></span></span></label>
-                  <label class="choice"><input type="radio" name="access" value="admin" /><span class="face"><span class="tick"></span><span class="body"><span class="title">Admin</span><span class="desc">Also schema changes and server operations: <code>apply_ddl</code>, <code>create_index_concurrently</code>, <code>run_maintenance</code>, <code>terminate_query</code>.</span></span></span></label>
+                  <label class="choice"><input type="radio" name="access" value="read" checked /><span class="face"><span class="tick"></span><span class="body"><span class="title">Read <span class="badge ok">recommended</span></span><span class="desc">Queries, schema browsing and diagnostics. Postgres itself is also told to refuse writes.</span></span></span></label>
+                  <label class="choice"><input type="radio" name="access" value="write" /><span class="face"><span class="tick"></span><span class="body"><span class="title">Write</span><span class="desc">Also <code>INSERT</code>, <code>UPDATE</code> and <code>DELETE</code>, in a transaction you can preview first.</span></span></span></label>
+                  <label class="choice"><input type="radio" name="access" value="admin" /><span class="face"><span class="tick"></span><span class="body"><span class="title">Admin</span><span class="desc">Also schema changes and server operations such as maintenance and ending queries.</span></span></span></label>
                 </div>
                 <div class="notice warn" id="elevate-box" style="margin-top:12px" hidden>
                   <div class="n-body">
@@ -883,13 +838,13 @@
                   <input type="checkbox" id="f-mask-personal" checked />
                   <span class="track" aria-hidden="true"></span>
                   <span><span class="t-title">Mask personal data</span>
-                    <span class="t-desc">Query results become part of your conversation, and your AI provider sees them. With this on, columns holding emails, phone numbers, addresses, people's names and dates of birth come back as <code>&lt;redacted&gt;</code>. You can still count, group and filter on them. Secrets such as password hashes and tokens stay masked either way.</span></span>
+                    <span class="t-desc">Your AI provider sees query results. With this on, emails, phone numbers, addresses, names and birth dates come back as <code>&lt;redacted&gt;</code>, though you can still count, group and filter on them. Password hashes and tokens stay masked either way.</span></span>
                 </label>
                 <div class="notice warn" id="mask-off-box" style="margin-top:12px" hidden><div class="n-body"><p>Turn this off only for a database full of fake or test data. Real people's details would be sent to your AI provider.</p></div></div>
               </div>
 
               <details class="more" id="limits-details">
-                <summary>Schemas, tables and limits <span class="sum-sub">optional</span></summary>
+                <summary>More options <span class="sum-sub">schemas, tables, limits, default profile</span></summary>
                 <div class="more-body">
                   <div class="grid">
                     <div class="field">
@@ -928,49 +883,50 @@
                       <p class="help" id="h-timeout">Postgres cancels a query that runs longer. Empty means 30 seconds.</p>
                     </div>
                   </div>
+                  <div class="field" style="margin-top:16px">
+                    <label class="check-inline"><input type="checkbox" id="f-default" /> Make this my default profile</label>
+                    <p class="help">Used when an app starts nexql-mcp without <code>--profile</code>.</p>
+                  </div>
                 </div>
               </details>
 
-              <div class="section">
-                <label class="check-inline"><input type="checkbox" id="f-default" /> Make this my default profile</label>
-                <p class="help">The default is used when an app starts nexql-mcp without <code>--profile</code>.</p>
-              </div>
-
               <div class="step-nav">
                 <button type="button" class="btn" data-back>Back</button>
-                <div class="grow"><button type="button" class="btn btn-primary" id="s3-next">Save and continue</button></div>
+                <div class="grow"><button type="button" class="btn btn-primary" id="s3-next">Continue</button></div>
               </div>
             </section>
 
             <!-- Step 4: clients -->
             <section class="step" data-step="4" aria-labelledby="s4-title" hidden>
               <header>
-                <p class="k">Step 4 · Apps</p>
+                <p class="k">Apps</p>
                 <h2 id="s4-title" tabindex="-1">Which apps should use it?</h2>
-                <p>nexql-mcp is added to each app's MCP config as a server called <code>nexql-mcp</code>. Other servers in those files are left alone. The config holds the command and the profile name, never a password.</p>
+                <p>nexql-mcp is added to each app’s MCP config. Other servers in those files are left alone, and no password is written.</p>
               </header>
 
               <div class="section">
-                <h3>How apps start nexql-mcp</h3>
-                <div class="choices" role="radiogroup" aria-label="Launch mode" id="launch-list"></div>
-                <div class="field" id="pin-field" style="margin-top:12px" hidden>
-                  <label for="w-npx-version">Version to pin</label>
-                  <input id="w-npx-version" type="text" autocomplete="off" spellcheck="false" />
-                </div>
-              </div>
-
-              <div class="section">
                 <h3>Apps with a config file</h3>
-                <p>You'll see the exact change to each file on the next step.</p>
+                <p class="section-desc">You’ll see the exact change to each file before it’s written.</p>
                 <div class="choices" id="client-list"></div>
                 <p class="field-error" id="client-err" hidden>Pick at least one app, or a snippet below.</p>
               </div>
 
               <div class="section" id="copy-section">
                 <h3>Copy a snippet instead</h3>
-                <p>These apps keep their MCP settings somewhere nexql-mcp can't safely edit. You'll get text to paste.</p>
+                <p class="section-desc">These keep their settings where nexql-mcp can’t safely edit. You’ll get text to paste.</p>
                 <div class="choices" id="copy-list"></div>
               </div>
+
+              <details class="more" id="launch-details">
+                <summary>How apps start nexql-mcp <span class="sum-sub">optional, npx latest by default</span></summary>
+                <div class="more-body">
+                <div class="choices" role="radiogroup" aria-label="Launch mode" id="launch-list"></div>
+                <div class="field" id="pin-field" style="margin-top:12px" hidden>
+                  <label for="w-npx-version">Version to pin</label>
+                  <input id="w-npx-version" type="text" autocomplete="off" spellcheck="false" />
+                </div>
+                </div>
+              </details>
 
               <details class="more" id="more-profiles">
                 <summary>Give the apps more than one profile <span class="sum-sub">optional</span></summary>
@@ -989,9 +945,9 @@
             <!-- Step 5: review -->
             <section class="step" data-step="5" aria-labelledby="s5-title" hidden>
               <header>
-                <p class="k">Step 5 · Review</p>
+                <p class="k">Apps · review</p>
                 <h2 id="s5-title" tabindex="-1">Check the changes</h2>
-                <p>Green lines are added, red lines removed. Untick a file to leave it as it is. Each file you apply is backed up first.</p>
+                <p>Green is added, red is removed. Untick a file to leave it alone. Each file is backed up first.</p>
               </header>
               <div id="review-list"></div>
               <div class="step-nav">
@@ -1003,7 +959,7 @@
             <!-- Step 6: done -->
             <section class="step" data-step="6" aria-labelledby="s6-title" hidden>
               <header>
-                <p class="k">Step 6 · Done</p>
+                <p class="k">Done</p>
                 <h2 id="s6-title" tabindex="-1">nexql-mcp is wired in</h2>
                 <p id="s6-lede">Two more things and you can ask your first question.</p>
               </header>
@@ -1122,6 +1078,15 @@
       { n: 5, title: 'Review', sub: 'See each file change' },
       { n: 6, title: 'Done', sub: 'Restart and check' },
     ];
+    // The six screens above roll up into four stages on the progress bar:
+    // testing is part of connecting, and reviewing is part of adding apps.
+    const STAGES = [
+      { title: 'Connect', steps: [1, 2] },
+      { title: 'Safety', steps: [3] },
+      { title: 'Apps', steps: [4, 5] },
+      { title: 'Done', steps: [6] },
+    ];
+    const stageOf = (n) => STAGES.findIndex((st) => st.steps.includes(n));
     let meta = null;
     let detected = [];
     let profiles = [];
@@ -1321,30 +1286,27 @@
       $('cfg-path').textContent = meta.config_path;
       $('foot-config').innerHTML = `Config file: <code>${esc(meta.config_path)}</code>${meta.workspace_root ? ` · Project folder: <code>${esc(meta.workspace_root)}</code>` : ''}`;
       const keyring = meta.password_storage === 'keyring';
-      $('facts').innerHTML = [
-        `<li><strong>Passwords</strong> → ${keyring ? 'your OS keyring' : 'an encrypted file (no OS keyring found)'}</li>`,
-        `<li><strong>Read-only</strong> unless you choose otherwise</li>`,
-        `<li><strong>Personal data</strong> masked by default</li>`,
-        `<li><strong>Config</strong> ${esc(meta.config_path)}</li>`,
-      ].join('');
+      $('facts').innerHTML = `<b>Read-only</b> unless you choose otherwise · <b>personal data</b> masked · <b>passwords</b> in ${keyring ? 'your OS keyring' : 'an encrypted file'}`;
       $('pw-storage-desc').innerHTML = keyring
-        ? 'Saved in your <strong>OS keyring</strong> (macOS Keychain, Windows Credential Manager or Secret Service on Linux), under this profile\'s name.'
-        : `This computer has no OS keyring running, so the password is saved in an <strong>encrypted file</strong>${meta.secrets_dir ? ` in <code>${esc(meta.secrets_dir)}</code>` : ''}. That's much better than plain text, but weaker than a keyring. For production databases, a password manager command (below) is stronger. On Linux you can start a keyring with <code>gnome-keyring-daemon --start --components=secrets</code>.`;
+        ? 'Saved in your OS keyring.'
+        : `No OS keyring found, so it’s saved in an encrypted file${meta.secrets_dir ? ` in <code>${esc(meta.secrets_dir)}</code>` : ''}. A password manager command (below) is stronger for production.`;
     }
 
     // ---------- Step rail ----------
     function renderRail() {
-      $('steps').innerHTML = STEPS.map((s) => {
-        const current = s.n === draft.step;
-        const done = s.n < draft.step || (s.n < draft.maxStep && !current);
+      const here = stageOf(draft.step);
+      const furthest = stageOf(draft.maxStep);
+      $('steps').innerHTML = STAGES.map((st, i) => {
+        const current = i === here;
+        const done = i < here || (i < furthest && !current);
+        const target = st.steps[0];
         // Unsaved edits must go through Save before the app steps use them.
-        const reachable = s.n <= draft.maxStep && !(s.n === 6 && !draft.results) && !(draft.dirty && s.n > 3);
-        return `<li><button type="button" data-goto="${s.n}" ${current ? 'aria-current="step"' : ''} ${reachable ? '' : 'disabled'} class="${done ? 'done' : ''}">
-          <span class="num" aria-hidden="true">${done ? '✓' : s.n}</span>
-          <span><span class="sr-only">Step ${s.n}: </span>${esc(s.title)}${done ? '<span class="sr-only"> (done)</span>' : ''}<span class="sub">${esc(s.sub)}</span></span></button></li>`;
+        const reachable = target <= draft.maxStep && !(target === 6 && !draft.results) && !(draft.dirty && target > 3);
+        return `<li><button type="button" data-goto="${target}" ${current ? 'aria-current="step"' : ''} ${reachable ? '' : 'disabled'} class="${done ? 'done' : ''}">
+          <span class="seg" aria-hidden="true"></span>
+          <span class="lab"><b aria-hidden="true">${i + 1}</b><span class="sr-only">Step ${i + 1}: </span>${esc(st.title)}${done ? '<span class="sr-only"> (done)</span>' : ''}</span></button></li>`;
       }).join('');
-      $('rail-count').textContent = `Step ${draft.step} of ${STEPS.length} · ${STEPS[draft.step - 1].title}`;
-      $('meter').style.width = `${(draft.step / STEPS.length) * 100}%`;
+      $('rail-count').textContent = `Step ${here + 1} of ${STAGES.length} · ${STAGES[here].title}`;
     }
     $('steps').addEventListener('click', (e) => {
       const b = e.target.closest('[data-goto]');
@@ -1362,7 +1324,7 @@
       if (focus) {
         const h = document.querySelector(`#wizard-card .step[data-step="${draft.step}"] h2`);
         h?.focus({ preventScroll: true });
-        $('wizard-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.querySelector('.progress').scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     }
 
@@ -1462,7 +1424,7 @@
       $('f-name').readOnly = draft.mode === 'edit';
       $('f-name-help').innerHTML = draft.mode === 'edit'
         ? 'Saved profiles keep their name. To rename one, duplicate it from <em>Saved profiles</em> and delete the old one.'
-        : 'A short label you\'ll use in commands and see in your app, like <code>local</code> or <code>billing-prod</code>.';
+        : 'A short label, like <code>local</code> or <code>billing-prod</code>.';
       $('f-host').value = p.host || '';
       $('f-port').value = p.port || '';
       $('f-dbname').value = p.dbname || '';
@@ -1491,7 +1453,7 @@
       updateSslHelp();
       updateAccessUi();
       updatePasswordHint();
-      $('s1-next').textContent = 'Save and test';
+      $('s1-next').textContent = 'Connect';
       $('s1-title').textContent = draft.mode === 'edit' ? `Editing ${name}` : 'Which database should the assistant use?';
     }
 
@@ -1636,7 +1598,7 @@
       const where = p ? `${p.host || 'the host'}${p.port ? `:${p.port}` : ':5432'}` : 'that address';
       if (/password authentication failed/i.test(m)) return {
         title: 'The password was rejected',
-        fixes: ['Go back, type the password again and press Save and test. A stored password is only replaced when you type a new one.',
+        fixes: ['Go back, type the password again and press Connect. A stored password is only replaced when you type a new one.',
           `Check the user name. Postgres reports a wrong user the same way as a wrong password.`,
           'If you use a password command, run it in a terminal and check it prints only the password.'],
       };
@@ -1687,7 +1649,7 @@
       };
       if (/password|keyring|secret|credential/i.test(m)) return {
         title: 'No password could be found for this profile',
-        fixes: ['Go back, type the password and press Save and test.', 'Or run <code>nexql-mcp profile set-password ' + esc(draft.name || '<name>') + '</code> in a terminal.'],
+        fixes: ['Go back, type the password and press Connect.', 'Or run <code>nexql-mcp profile set-password ' + esc(draft.name || '<name>') + '</code> in a terminal.'],
       };
       return { title: 'The connection failed', fixes: ['Check the host, port, database, user and SSL mode, then test again. The full error is below.'] };
     }
@@ -1718,6 +1680,13 @@
         draft.test = { status: 'error', error: err.message };
       } finally { $('s2-retry').disabled = false; }
       box.innerHTML = testResultHtml(draft.test, draft.loaded, draft.name);
+      // A clean pass needs no decision: say so and move on. Failures and the
+      // superuser warning stay on this screen because they need a choice.
+      if (draft.test.status === 'ok' && !draft.test.is_superuser && draft.step === 2) {
+        flash(`<p><strong>Connected</strong> · ${esc(draft.test.server_version)} · ${Math.round(draft.test.latency_ms)} ms</p>`, 'ok');
+        goStep(3);
+        return;
+      }
       $('s2-next').textContent = draft.test.status === 'ok' ? 'Continue' : 'Continue anyway';
       $('s2-title').textContent = draft.test.status !== 'ok' ? 'It didn\'t connect' : draft.test.is_superuser ? 'It connects, as a superuser' : 'It connects';
       $('s2-title').focus({ preventScroll: true });
