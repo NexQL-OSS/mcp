@@ -1144,9 +1144,31 @@ fn connect_failure_message(
 }
 type BuiltHandler = (McpHandler, Arc<HandlerTemplate>, Arc<ToolSession>);
 
+/// No connection source was named on the command line.
+fn launched_bare(cli: &Cli) -> bool {
+    cli.connection_string.is_none()
+        && cli.connection.profiles.is_empty()
+        && cli.connection.host.is_none()
+        && cli.connection.dbname.is_none()
+        && cli.connection.user.is_none()
+}
+
 async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error::Error>> {
     migrate_legacy_secrets(cli);
-    let resolved_list = nexql_conn::resolve_all(&resolve_inputs(cli))?;
+    // A first launch has no profile and no DATABASE_URL. Start anyway, with no
+    // connection, so the assistant can call `add_database` instead of the user
+    // finding a server that failed to start. Anything the user asked for by
+    // name (a URL, `--profile`, host flags) still fails loudly.
+    let resolved_list = match nexql_conn::resolve_all(&resolve_inputs(cli)) {
+        Ok(list) => list,
+        Err(nexql_conn::ConnError::NoSource) if launched_bare(cli) => {
+            eprintln!(
+                "no saved profile yet: starting with no database. Call add_database, or run `nexql-mcp setup`."
+            );
+            Vec::new()
+        }
+        Err(e) => return Err(e.into()),
+    };
     let active_resolved = resolved_list.first();
 
     let cli_mode = cli_access_mode(&cli.access)?;
@@ -1188,7 +1210,11 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
     }
 
     let access_ceiling = access_ceiling(cli_mode, &connections);
-    let session = ToolSession::from_connections(connections, active_id).await?;
+    let session = if connections.is_empty() {
+        ToolSession::empty()
+    } else {
+        ToolSession::from_connections(connections, active_id).await?
+    };
 
     if let Some(store) = session.index_store.clone()
         && let Some(resolved) = active_resolved

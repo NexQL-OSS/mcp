@@ -100,6 +100,25 @@ pub enum ToolName {
 }
 
 impl ToolName {
+    /// Tools that run before any database is connected (a first launch with no
+    /// saved profile): they list, add or save connections, or touch no database.
+    pub fn works_without_connection(self) -> bool {
+        matches!(
+            self,
+            Self::ListConnections
+                | Self::GetCurrentContext
+                | Self::SwitchConnection
+                | Self::DiscoverTools
+                | Self::SetApprovalMode
+                | Self::AddDatabase
+                | Self::SetupConnection
+                | Self::SaveProfile
+                | Self::TestProfile
+                | Self::ExportProfile
+                | Self::ImportProfile
+        )
+    }
+
     pub const PHASE2: &'static [ToolName] = &[
         Self::ListConnections,
         Self::ListDatabases,
@@ -500,6 +519,30 @@ pub struct ToolHints {
 #[cfg(test)]
 mod tests {
     use super::ToolName;
+
+    #[test]
+    fn only_connection_setup_tools_run_without_a_connection() {
+        let names: Vec<&str> = ToolName::ACTIVE
+            .iter()
+            .filter(|t| t.works_without_connection())
+            .map(|t| t.as_str())
+            .collect();
+        for needed in ["add_database", "list_connections", "save_profile"] {
+            assert!(
+                names.contains(&needed),
+                "{needed} must work with no database"
+            );
+        }
+        for blocked in [
+            "run_select",
+            "execute_sql",
+            "orient",
+            "apply_ddl",
+            "run_doctor",
+        ] {
+            assert!(!names.contains(&blocked), "{blocked} needs a database");
+        }
+    }
 
     #[test]
     fn every_phase9_tool_needs_more_than_read() {
