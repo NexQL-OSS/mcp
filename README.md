@@ -397,6 +397,12 @@ cargo clippy --workspace --all-targets
 
 Read [CLAUDE.md](CLAUDE.md) and [docs/REFERENCE.md](docs/REFERENCE.md) before implementing.
 
+## Privacy and telemetry
+
+`nexql-mcp` itself collects and sends no telemetry. The NexQL apps that can host it (VS Code
+extension, Desktop) have optional, anonymous usage telemetry; what it sends, and what it never
+sends, is documented at [nexql.astrx.dev/telemetry](https://nexql.astrx.dev/telemetry).
+
 ## License
 
 GPL-3.0-only for all crates in this repo, from v0.2.0 onward. If you distribute this
