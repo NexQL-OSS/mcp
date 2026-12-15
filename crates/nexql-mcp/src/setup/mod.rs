@@ -879,6 +879,26 @@ mod tests {
         );
     }
 
+    /// The Apps step says where query results end up before anything is wired
+    /// (public-readiness P2, data-flow consent).
+    #[test]
+    fn apps_step_says_query_results_go_to_the_connected_app() {
+        let page = SETUP_HTML.as_str();
+        let start = page
+            .find("<section class=\"step\" data-step=\"4\"")
+            .expect("apps step");
+        let end = page[start..]
+            .find("</header>")
+            .map(|n| start + n)
+            .expect("apps step header");
+        let header = &page[start..end];
+        assert!(
+            header.contains("Query results go to the AI app you connect"),
+            "{header}"
+        );
+        assert!(header.contains("model provider"), "{header}");
+    }
+
     #[test]
     fn keyring_probe_removes_its_entry() {
         use std::cell::RefCell;
