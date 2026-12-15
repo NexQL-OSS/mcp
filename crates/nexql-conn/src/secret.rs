@@ -24,8 +24,19 @@ pub struct ProcessCommandRunner;
 
 impl CommandRunner for ProcessCommandRunner {
     fn run_stdout(&self, cmdline: &str) -> Result<String, ConnError> {
-        let output = Command::new("sh")
-            .arg("-c")
+        #[cfg(windows)]
+        let mut command = {
+            let mut c = Command::new("cmd");
+            c.arg("/C");
+            c
+        };
+        #[cfg(not(windows))]
+        let mut command = {
+            let mut c = Command::new("sh");
+            c.arg("-c");
+            c
+        };
+        let output = command
             .arg(cmdline)
             .output()
             .map_err(|e| ConnError::PasswordCommand(e.to_string()))?;
@@ -146,7 +157,12 @@ pub fn store_keyring_password(profile_name: &str, password: &str) -> Result<(), 
     entry
         .set_password(password)
         .map_err(|e| ConnError::PasswordCommand(format!("keyring store failed: {e}")))?;
-    let round_trip = entry.get_password().map_err(|e| {
+    // Verify through a fresh entry: a backend that only keeps state inside the
+    // `Entry` object (e.g. keyring's in-memory mock) would read back fine on
+    // the same handle yet lose the secret as soon as the process exits.
+    let verify = keyring::Entry::new("nexql-mcp", profile_name)
+        .map_err(|e| ConnError::PasswordCommand(format!("keyring init error: {e}")))?;
+    let round_trip = verify.get_password().map_err(|e| {
         ConnError::PasswordCommand(format!("keyring verify after store failed: {e}"))
     })?;
     if round_trip != password {
@@ -160,6 +176,11 @@ pub fn store_keyring_password(profile_name: &str, password: &str) -> Result<(), 
 
 pub const ENCRYPTED_FILE_PROVIDER: &str = "encrypted_file";
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+const KEYRING_UNAVAILABLE_HINT: &str = "Re-run `nexql-mcp profile set-password` to store it again, \
+or configure `password_command` / an explicit `password_file` path you manage in config.toml.";
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const KEYRING_UNAVAILABLE_HINT: &str = "Install and start a Secret Service (e.g. gnome-keyring on Linux/WSL), \
 or configure `password_command` / an explicit `password_file` path you manage in config.toml.";
 
