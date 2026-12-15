@@ -102,9 +102,9 @@ Things that worked well and should be kept:
 
 ## P2: launch hygiene
 
-- [ ] **README diet.** It lists 9 install methods. Two are unavailable (PyPI wheels "not published yet", no Homebrew tap). For the public, show 2 paths (Claude Desktop .mcpb; ChatGPT/Claude web via remote URL) and move the rest to docs.
+- [x] **README diet.** It lists 9 install methods. Two are unavailable (PyPI wheels "not published yet", no Homebrew tap). For the public, show 2 paths (Claude Desktop .mcpb; ChatGPT/Claude web via remote URL) and move the rest to docs. (Done 2026-12-16 with the remote-URL path swapped for `npx`/CLI, since remote mode does not exist yet: README shows the Claude Desktop bundle and `npx`; the rest is in `docs/install.md`, with PyPI and Homebrew labelled not published.)
 - [ ] **Directory listings** (Anthropic connector directory, ChatGPT apps). These need a hosted remote URL, a privacy policy, a support contact, accurate tool annotations (#14), a logo and a test account.
-- [ ] **Data-flow consent.** In remote mode, query results go to OpenAI or Anthropic. Say so in setup.
+- [x] **Data-flow consent.** In remote mode, query results go to OpenAI or Anthropic. Say so in setup. (Done 2026-12-16 for the local setup page: the Apps step says query results go to the connected AI app and its model provider; test `apps_step_says_query_results_go_to_the_connected_app`. The `/install` page on the website is a separate repo.)
 - [x] **Prompt-injection threat model** in SECURITY.md: DB rows are untrusted input to the model (overnight 2026-12-10).
 - [ ] **Per-user query audit log** that users can review.
 - [ ] **`nexql-mcp demo`** with a bundled sample DB, so people can try it without connecting production.
