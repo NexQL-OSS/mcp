@@ -49,6 +49,8 @@ jobs:
             triple: aarch64-unknown-linux-gnu
             bin: nexql-mcp
             npm_pkg: mcp-linux-arm64
+          # macos-14 is not a supported runner label for this org. Cross-compile
+          # the Intel target on the arm64 macos-latest runner instead.
           - vendor: darwin-x64
             runner: macos-latest
             container: ""
