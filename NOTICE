@@ -24,3 +24,8 @@ compatible; see `cargo deny check licenses`):
 - pg_query (BSD-3-Clause)
 - ratatui (MIT)
 - deadpool-postgres (MIT/Apache-2.0)
+
+Bundled in the setup page (crates/nexql-mcp/assets/setup/fonts.css), SIL Open Font License 1.1:
+- Space Grotesk (Florian Karsten)
+- JetBrains Mono (JetBrains)
+- Instrument Serif (Rodrigo Fuenzalida, Jordan Egstad)

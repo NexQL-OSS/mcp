@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -35,7 +35,14 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use wire::{apply_wire, list_clients, preview_wire};
 
-const SETUP_HTML: &str = include_str!("../../assets/setup/index.html");
+const SETUP_TEMPLATE: &str = include_str!("../../assets/setup/index.html");
+const SETUP_FONTS: &str = include_str!("../../assets/setup/fonts.css");
+const FONTS_MARKER: &str = "/*@fonts*/";
+
+/// The page with its bundled fonts spliced in. They live in their own file so
+/// `index.html` stays readable; the page still makes no network request.
+static SETUP_HTML: LazyLock<String> =
+    LazyLock::new(|| SETUP_TEMPLATE.replace(FONTS_MARKER, SETUP_FONTS));
 
 #[derive(Debug, Clone)]
 pub struct SetupOptions {
@@ -289,7 +296,7 @@ fn unauthorized() -> Response {
 }
 
 async fn serve_index() -> Html<&'static str> {
-    Html(SETUP_HTML)
+    Html(SETUP_HTML.as_str())
 }
 
 async fn meta_handler(State(state): State<Arc<SetupState>>, headers: HeaderMap) -> Response {
@@ -829,6 +836,21 @@ fn api_error(status: StatusCode, message: String) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_bundles_its_fonts_and_fetches_nothing() {
+        let page = SETUP_HTML.as_str();
+        assert!(!page.contains(FONTS_MARKER), "fonts marker was not spliced");
+        assert!(page.contains("@font-face"));
+        // A local page that handles database credentials must not phone home
+        // for fonts, scripts or images.
+        for needle in ["src=\"http", "href=\"http", "url(http", "@import"] {
+            assert!(
+                !page.contains(needle),
+                "page fetches a remote resource: {needle}"
+            );
+        }
+    }
 
     #[test]
     fn keyring_probe_removes_its_entry() {

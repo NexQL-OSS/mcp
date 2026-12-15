@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The local setup page (`nexql-mcp setup`) now matches the unified NexQL site: periwinkle accent, the N mark, and Space Grotesk, JetBrains Mono and Instrument Serif bundled into the binary (no network request). The flow is four stages (Connect, Safety, Apps, Done) instead of six: a passing connection test moves on by itself, and the Apps step lists apps first with launch mode under "optional".
+- The page that `add_database` opens for typing a password uses the same colours and layout.
+
 ## [0.7.2] - 2026-12-15
 
 ### Fixed
