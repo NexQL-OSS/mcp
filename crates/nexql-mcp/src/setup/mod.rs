@@ -779,6 +779,13 @@ async fn clients_preview(
         Ok(c) => c,
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
+    // An empty list means "don't pin", which needs something saved to start on.
+    if body.profile_names.is_empty() && config.profiles.is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Save a profile first: there is nothing for the app to start on.".into(),
+        );
+    }
     let preview = preview_wire(
         &config,
         &body.profile_names,

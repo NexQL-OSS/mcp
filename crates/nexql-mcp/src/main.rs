@@ -1759,29 +1759,46 @@ fn run_init_apply(cli: &Cli, client_name: &str) -> Result<(), String> {
     };
 
     let config_path = profile_config_path(cli).map_err(|e| e.to_string())?;
-    let config = ConfigFile::load_path_migrated(&config_path)
+    let mut config = ConfigFile::load_path_migrated(&config_path)
         .map(|(c, _)| c)
         .unwrap_or_default();
 
-    let profile_names: Vec<String> = if !cli.connection.profiles.is_empty() {
-        cli.connection.profiles.clone()
-    } else if let Some(name) = created_from_url {
-        vec![name]
-    } else if let Some(ref default) = config.default_profile {
-        vec![default.clone()]
-    } else {
-        return Err(
-            "no saved profile to wire — pass a postgres URL (a profile is created \
-             automatically) or --profile <name>."
-                .into(),
-        );
-    };
+    // Pinning an app to specific profiles is the advanced choice, so it only
+    // happens when `--profile` is passed. Otherwise the app starts bare, which
+    // loads every saved profile (the default first) and lets the assistant
+    // switch between them.
+    let profile_names: Vec<String> = cli.connection.profiles.clone();
     for name in &profile_names {
         if !config.profiles.contains_key(name) {
             return Err(format!(
                 "profile \"{name}\" not found in {}",
                 config_path.display()
             ));
+        }
+    }
+    if profile_names.is_empty() && config.profiles.is_empty() {
+        return Err(
+            "no saved profile to wire — pass a postgres URL (a profile is created \
+             automatically), or save one first with `nexql-mcp setup` or \
+             `nexql-mcp profile add`."
+                .into(),
+        );
+    }
+    if let Some(name) = created_from_url.as_deref()
+        && profile_names.is_empty()
+    {
+        // The URL names the database this launch is for. With no default yet
+        // the new profile becomes it, so the app starts on it.
+        match config.default_profile.as_deref() {
+            None => {
+                config.default_profile = Some(name.to_string());
+                config.save(&config_path).map_err(|e| e.to_string())?;
+            }
+            Some(default) if default != name => eprintln!(
+                "note: apps start on your default profile '{default}'; '{name}' is saved and the \
+                 assistant can switch to it."
+            ),
+            Some(_) => {}
         }
     }
 
@@ -1828,6 +1845,12 @@ fn run_init_apply(cli: &Cli, client_name: &str) -> Result<(), String> {
     }
     if had_error {
         return Err(format!("failed to apply config for \"{client_name}\""));
+    }
+    if profile_names.is_empty() {
+        println!(
+            "Not pinned to a profile: the assistant starts on your default profile and can switch \
+             between all saved ones. Pass --profile <name> to pin the app to specific profiles."
+        );
     }
     Ok(())
 }
@@ -2922,8 +2945,69 @@ mod main_cli_tests {
         );
         let content = std::fs::read_to_string(&written).unwrap();
         assert!(content.contains("nexql-mcp"), "{content}");
+        // Not pinned: the assistant can switch between every saved profile.
+        assert!(!content.contains("--profile"), "{content}");
+    }
+
+    /// `--profile` is the explicit, advanced way to pin an app to a profile.
+    #[test]
+    fn init_client_apply_pins_only_when_asked() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cfg_path = temp_dir.path().join("config.toml");
+        let workspace_dir = tempfile::tempdir().unwrap();
+
+        let mut cfg = ConfigFile::default();
+        for name in ["local", "other"] {
+            cfg.upsert_profile(
+                name,
+                nexql_conn::ProfileConfig {
+                    url: Some("postgres://dev@localhost:5432/appdb".into()),
+                    ..Default::default()
+                },
+            );
+        }
+        cfg.save(&cfg_path).unwrap();
+
+        let cli = Cli::try_parse_from([
+            "nexql-mcp",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--workspace-root",
+            workspace_dir.path().to_str().unwrap(),
+            "--profile",
+            "local",
+            "init",
+            "claude-code",
+            "--apply",
+        ])
+        .unwrap();
+        run_init_apply(&cli, "claude-code").expect("apply should succeed");
+
+        let content = std::fs::read_to_string(workspace_dir.path().join(".mcp.json")).unwrap();
         assert!(content.contains("--profile"), "{content}");
         assert!(content.contains("local"), "{content}");
+        assert!(!content.contains("other"), "{content}");
+    }
+
+    #[test]
+    fn init_client_apply_needs_a_saved_profile_to_start_on() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cfg_path = temp_dir.path().join("config.toml");
+        let workspace_dir = tempfile::tempdir().unwrap();
+        let cli = Cli::try_parse_from([
+            "nexql-mcp",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--workspace-root",
+            workspace_dir.path().to_str().unwrap(),
+            "init",
+            "claude-code",
+            "--apply",
+        ])
+        .unwrap();
+        let err = run_init_apply(&cli, "claude-code").unwrap_err();
+        assert!(err.contains("no saved profile"), "{err}");
+        assert!(!workspace_dir.path().join(".mcp.json").exists());
     }
 
     /// Run from npx with nothing installed, `init claude-code --apply` must
@@ -3191,13 +3275,16 @@ pii_columns = ["public.users.email"]
 
         let written = std::fs::read_to_string(workspace_dir.path().join(".mcp.json")).unwrap();
         let config = std::fs::read_to_string(&cfg_path).unwrap();
-        assert!(written.contains("--profile"), "{written}");
+        assert!(!written.contains("--profile"), "{written}");
         assert!(!written.contains("s3cret-batch1"), "{written}");
         assert!(!config.contains("s3cret-batch1"), "{config}");
         assert!(
             config.contains("appuser_appdb") || config.contains("appuser"),
             "{config}"
         );
+        // The new profile became the default, so the unpinned app starts on it.
+        let saved = ConfigFile::load_path(&cfg_path).unwrap();
+        assert_eq!(saved.default_profile.as_deref(), Some("appuser_appdb"));
     }
 
     /// A copy-only client (no real mergeable config file) must refuse
@@ -3324,7 +3411,6 @@ pii_columns = ["public.users.email"]
         assert!(written.exists(), "expected {} to exist", written.display());
         let content = std::fs::read_to_string(&written).unwrap();
         assert!(content.contains("nexql-mcp"), "{content}");
-        assert!(content.contains("--profile"), "{content}");
-        assert!(content.contains("local"), "{content}");
+        assert!(!content.contains("--profile"), "{content}");
     }
 }

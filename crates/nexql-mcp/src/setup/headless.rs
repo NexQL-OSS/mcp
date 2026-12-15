@@ -130,7 +130,9 @@ fn apply_clients(
         ));
     }
 
-    let profile_names = vec![profile_name.to_string()];
+    // Not pinned: the profile saved just above is the default, so the app
+    // starts on it and the assistant can still switch to any other saved one.
+    let profile_names: Vec<String> = Vec::new();
     let launch = LaunchConfig::default();
     let preview = preview_wire(config, &profile_names, &keys, &[], &launch, workspace_root);
     let results = apply_wire(&preview, &keys);

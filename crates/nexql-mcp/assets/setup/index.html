@@ -901,7 +901,7 @@
               <header>
                 <p class="k">Apps</p>
                 <h2 id="s4-title" tabindex="-1">Which apps should use it?</h2>
-                <p>nexql-mcp is added to each app’s MCP config. Other servers in those files are left alone, and no password is written.</p>
+                <p>nexql-mcp is added to each app’s MCP config. It isn’t tied to one database: the assistant can switch between all your saved profiles. Other servers in those files are left alone, and no password is written.</p>
               </header>
 
               <div class="section">
@@ -929,9 +929,9 @@
               </details>
 
               <details class="more" id="more-profiles">
-                <summary>Give the apps more than one profile <span class="sum-sub">optional</span></summary>
+                <summary>Pin apps to specific profiles <span class="sum-sub">advanced, optional</span></summary>
                 <div class="more-body">
-                  <p class="help" style="margin-top:0">Each profile becomes a database the assistant can switch to. The first one is used at start-up.</p>
+                  <p class="help" style="margin-top:0">Leave this empty and nothing is pinned: apps start on your default profile and the assistant can switch to any saved one. Tick profiles only to limit the apps to exactly those. The first one ticked is used at start-up.</p>
                   <div class="choices" id="wire-profiles"></div>
                 </div>
               </details>
@@ -1545,7 +1545,8 @@
       return {
         profile: p,
         password: $('f-password').value || null,
-        set_default: $('f-default').checked,
+        // Apps start on the default profile, so the first one saved becomes it.
+        set_default: $('f-default').checked || !profiles.some((p) => p.is_default),
         confirm_elevated_access: $('f-confirm-elevate').checked,
       };
     }
@@ -1760,10 +1761,10 @@
         const e = entryFor(c.key);
         let status = c.exists ? '<span class="badge">config found</span>' : '<span class="badge">new file</span>';
         if (e?.entry) {
-          const ps = e.profiles.length ? e.profiles.join(', ') : 'default profile';
-          status = e.profiles.includes(draft.name)
-            ? `<span class="badge ok">already uses ${esc(draft.name)}</span>`
-            : `<span class="badge warn">uses ${esc(ps)}</span>`;
+          // No --profile in the entry means it isn't pinned: every saved profile is available.
+          status = !e.profiles.length
+            ? '<span class="badge ok">already set up</span>'
+            : `<span class="badge warn">pinned to ${esc(e.profiles.join(', '))}</span>`;
         }
         if (e?.error) status = '<span class="badge hot">can\'t read config</span>';
         return `<label class="choice"><input type="checkbox" name="client" value="${esc(c.key)}" ${checked.has(c.key) ? 'checked' : ''} /><span class="face"><span class="tick"></span><span class="body">
@@ -1771,13 +1772,15 @@
       }).join('') || '<p class="help">No apps with a config file are known to this version.</p>';
       $('copy-list').innerHTML = clients.copy_only.map((c) => `<label class="choice"><input type="checkbox" name="copy" value="${esc(c.key)}" ${checked.has(`copy:${c.key}`) ? 'checked' : ''} /><span class="face"><span class="tick"></span><span class="body"><span class="title">${esc(c.display_name.replace(/\s*\((copy[^)]*)\)\s*$/i, ''))}</span><span class="desc">${esc((c.display_name.match(/\((copy[^)]*)\)\s*$/i) || [])[1] || 'copy a snippet')}</span></span></span></label>`).join('');
       $('copy-section').hidden = clients.copy_only.length === 0;
-      $('wire-profiles').innerHTML = profiles.map((p) => `<label class="choice"><input type="checkbox" name="wire-profile" value="${esc(p.name)}" ${p.name === draft.name ? 'checked disabled' : ''} /><span class="face"><span class="tick"></span><span class="body"><span class="title">${esc(p.name)} ${p.name === draft.name ? '<span class="badge accent">this profile</span>' : ''}</span><span class="path">${esc(targetOf(p))}</span></span></span></label>`).join('');
+      const keepPins = new Set([...document.querySelectorAll('input[name="wire-profile"]:checked')].map((i) => i.value));
+      $('wire-profiles').innerHTML = profiles.map((p) => `<label class="choice"><input type="checkbox" name="wire-profile" value="${esc(p.name)}" ${keepPins.has(p.name) ? 'checked' : ''} /><span class="face"><span class="tick"></span><span class="body"><span class="title">${esc(p.name)} ${p.is_default ? '<span class="badge accent">default</span>' : ''}</span><span class="path">${esc(targetOf(p))}</span></span></span></label>`).join('');
     }
     function selectedClients() {
       return {
         mergeable: [...document.querySelectorAll('input[name="client"]:checked')].map((i) => i.value),
         copy: [...document.querySelectorAll('input[name="copy"]:checked')].map((i) => i.value),
-        profiles: [draft.name, ...[...document.querySelectorAll('input[name="wire-profile"]:checked:not(:disabled)')].map((i) => i.value)],
+        // Empty means not pinned: the app can switch between every saved profile.
+        profiles: [...document.querySelectorAll('input[name="wire-profile"]:checked')].map((i) => i.value),
       };
     }
     async function prepareClients() {
@@ -1902,7 +1905,7 @@
       $('next-steps').innerHTML = `
         <li><div><strong>Restart your app</strong><p class="help">Apps read their MCP config when they start.</p>${restartFor ? `<ul class="help" style="padding-left:18px;margin-top:6px">${restartFor}</ul>` : ''}</div></li>
         <li><div><strong>Run doctor</strong><p class="help">It resolves the profile, connects, and checks the read-only and masking guards, so problems show up here rather than in the chat.</p>${codeBlock(doctor)}</div></li>
-        <li><div><strong>Ask your first question</strong><p class="help">For example: “What tables do we have, and how do orders relate to customers?” The assistant starts with <code>orient</code> to learn the schema.</p></div></li>`;
+        <li><div><strong>Ask your first question</strong><p class="help">For example: “What tables do we have, and how do orders relate to customers?” The assistant starts with <code>orient</code> to learn the schema. With several saved databases, name the one you mean and it switches.</p></div></li>`;
     }
     $('s6-again').addEventListener('click', () => { resetDraft(); $('s1-title').focus(); });
     $('s6-saved').addEventListener('click', () => showView('saved', { focus: true }));

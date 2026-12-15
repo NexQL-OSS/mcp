@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Wiring an app no longer pins a database profile. `init <client> --apply`, `setup --dsn --apply` and the setup page write the server entry without `--profile`, so the app loads every saved profile (default first) and the assistant can switch between them with `list_connections` / `switch_connection`. Pinning is an explicit, advanced choice: `init --profile <name>`, or "Pin apps to specific profiles" in the setup page. `init <url> --apply` makes the new profile the default when there is none. The setup API's `profile_names` may now be empty (it used to return an empty preview).
 - The local setup page (`nexql-mcp setup`) now matches the unified NexQL site: periwinkle accent, the N mark, and Space Grotesk, JetBrains Mono and Instrument Serif bundled into the binary (no network request). The flow is four stages (Connect, Safety, Apps, Done) instead of six: a passing connection test moves on by itself, and the Apps step lists apps first with launch mode under "optional".
 - The page that `add_database` opens for typing a password uses the same colours and layout.
 
