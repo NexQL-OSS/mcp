@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-16
+
 ### Added
 - Claude Code plugin. `/plugin marketplace add NexQL-OSS/mcp` then `/plugin install nexql-mcp@nexql` adds the server as `npx -y nexql-mcp@latest` with no `--profile`, so every saved profile is available and the assistant can switch between them. The plugin lives in `plugins/nexql-mcp`, the marketplace in `.claude-plugin/marketplace.json`.
 - `nexql-mcp agent-guide` prints a guide for AI agents (embedded in the binary, so it matches the installed version): add a database without pinning, switch connections, and a symptom-to-fix table for startup failures such as `no connection source resolved` and an unreachable default profile. The plugin ships a `nexql-setup` skill that points agents at it.
