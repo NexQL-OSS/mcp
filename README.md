@@ -70,11 +70,13 @@ Client config (`command`/`args`) uses the same pattern — no install step for t
   "mcpServers": {
     "nexql-mcp": {
       "command": "npx",
-      "args": ["-y", "nexql-mcp@latest", "--profile", "mydb"]
+      "args": ["-y", "nexql-mcp@latest"]
     }
   }
 }
 ```
+
+With no `--profile`, nexql-mcp loads every saved profile (your `default_profile` first) and the assistant can list and switch between them. Add `"--profile", "mydb"` only to pin an app to specific profiles, which is the advanced option. `init <client> --apply` and the setup page do not pin unless you ask them to.
 
 > **If you are an AI coding agent setting this up on a user's behalf:** run `npx -y nexql-mcp@latest init <client> --apply` — non-interactive, no browser needed, writes the merged client config directly (`.mcp.json` for `claude-code`, `claude_desktop_config.json` for `claude-desktop`, etc. — see [docs/clients/README.md](docs/clients/README.md) for exact paths per client). Or drive `nexql-mcp setup`'s HTTP API directly: `POST /api/v1/clients/preview` → `POST /api/v1/clients/apply` (bearer token printed to stderr on startup; request and response bodies in [docs/setup-api.md](docs/setup-api.md)). Prefer this over hand-writing `claude mcp add`-style shell commands or hand-parsing/merging the client's JSON config yourself.
 
@@ -309,7 +311,7 @@ pii_columns = ["public.users.ssn", "public.users.email"]
 max_rows = 200
 ```
 
-Full field reference: [docs/config.example.toml](docs/config.example.toml). Then run bare (`nexql-mcp`) to use `default_profile`, or `nexql-mcp --profile prod`.
+Full field reference: [docs/config.example.toml](docs/config.example.toml). Then run bare (`nexql-mcp`): it loads all saved profiles, starts on `default_profile`, and the assistant can switch between them. `nexql-mcp --profile prod` pins the server to that profile alone.
 
 **Test a connection** before wiring it into a client:
 

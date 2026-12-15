@@ -154,8 +154,11 @@ pub fn preview_wire(
     launch: &LaunchConfig,
     workspace_root: Option<&Path>,
 ) -> WirePreview {
-    let _ = config;
-    if profile_names.is_empty() {
+    // No names means "don't pin": the app starts `nexql-mcp` bare, which loads
+    // every saved profile (the default first) and lets the assistant switch
+    // between them. Naming profiles pins the app to exactly those, which is an
+    // advanced choice. With nothing saved there is nothing to start on.
+    if profile_names.is_empty() && config.profiles.is_empty() {
         return WirePreview {
             diffs: Vec::new(),
             snippets: Vec::new(),
@@ -163,7 +166,7 @@ pub fn preview_wire(
     }
 
     let (command, args) = launch.command_and_args(profile_names);
-    let first_name = &profile_names[0];
+    let first_name = profile_names.first();
 
     let mut diffs = Vec::new();
     let targets = client_targets::mergeable_targets();
@@ -233,7 +236,11 @@ pub fn preview_wire(
             .find(|(k, _)| *k == key.as_str())
             .map(|(_, d)| *d)
             .unwrap_or(key.as_str());
-        match init_clients::init_snippet_with_profile(key, first_name) {
+        let snippet = match first_name {
+            Some(name) => init_clients::init_snippet_with_profile(key, name),
+            None => init_clients::init_snippet(key, None),
+        };
+        match snippet {
             Ok(content) => snippets.push(WireSnippet {
                 client_key: key.clone(),
                 display_name: display_name.to_string(),
@@ -655,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_empty_profiles_returns_empty() {
+    fn preview_without_any_saved_profile_returns_empty() {
         let cfg = ConfigFile::default();
         let preview = preview_wire(
             &cfg,
@@ -667,5 +674,46 @@ mod tests {
         );
         assert!(preview.diffs.is_empty());
         assert!(preview.snippets.is_empty());
+    }
+
+    #[test]
+    fn launch_without_profiles_is_not_pinned() {
+        let (cmd, args) = LaunchConfig::default().command_and_args(&[]);
+        assert_eq!(cmd, "nexql-mcp");
+        assert!(args.is_empty(), "{args:?}");
+        let (cmd, args) = LaunchConfig {
+            mode: LaunchMode::NpxLatest,
+            npx_version: None,
+        }
+        .command_and_args(&[]);
+        assert_eq!(cmd, "npx");
+        assert_eq!(args, vec!["-y", "nexql-mcp@latest"]);
+    }
+
+    #[test]
+    fn preview_with_saved_profiles_but_no_names_does_not_pin() {
+        let mut cfg = ConfigFile::default();
+        cfg.profiles
+            .insert("shop".into(), nexql_conn::ProfileConfig::default());
+        let dir = tempfile::tempdir().unwrap();
+        let preview = preview_wire(
+            &cfg,
+            &[],
+            &["cursor".into()],
+            &["vscode".into()],
+            &LaunchConfig::default(),
+            Some(dir.path()),
+        );
+        let diff = &preview.diffs[0];
+        assert!(diff.valid, "{:?}", diff.error);
+        assert!(
+            !diff.new_content.contains("--profile"),
+            "{}",
+            diff.new_content
+        );
+        assert!(!preview.snippets.is_empty());
+        for s in &preview.snippets {
+            assert!(!s.content.contains("--profile"), "{}", s.content);
+        }
     }
 }

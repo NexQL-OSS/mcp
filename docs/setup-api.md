@@ -66,7 +66,7 @@ Request body (all four fields are required; use `[]` for an empty list):
 |---|---|---|
 | `client_keys` | string[] | Mergeable clients to compute a file diff for (keys from `entries` / `GET /api/v1/clients` `mergeable`). |
 | `copy_only_keys` | string[] | Clients that only get a snippet (`continue`, `goose`, `opencode`, `jetbrains`, `openai-agents`). |
-| `profile_names` | string[] | Saved profiles the entry should load (`--profile` each). Empty → an empty preview. |
+| `profile_names` | string[] | Saved profiles to pin the entry to (`--profile` each). Empty is the default and means not pinned: the app loads every saved profile, `default_profile` first, and the assistant can switch between them. Pin only when an app should see exactly those profiles. With nothing saved, an empty list is a `400`. |
 | `launch` | object | How the client starts nexql-mcp: `{"mode": "path" \| "npx" \| "npx_latest", "npx_version": string or null}`. `path` runs `nexql-mcp` (Claude Desktop, Codex and LM Studio get an absolute path); `npx` pins `npx_version`; `npx_latest` runs `npx -y nexql-mcp@latest`. |
 
 <!-- example: preview-request -->
