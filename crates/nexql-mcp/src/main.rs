@@ -684,9 +684,8 @@ async fn main() -> ExitCode {
         .map(PathBuf::from)
         .ok()
         .or_else(|| {
-            std::env::var_os("HOME").map(|h| {
-                PathBuf::from(h)
-                    .join(".config")
+            std::env::home_dir().map(|h| {
+                h.join(".config")
                     .join("nexql-mcp")
                     .join("logs")
                     .join("nexql-mcp.log")

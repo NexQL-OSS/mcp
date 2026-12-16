@@ -4377,9 +4377,8 @@ fn read_recent_log_errors() -> Vec<String> {
         .map(std::path::PathBuf::from)
         .ok()
         .or_else(|| {
-            std::env::var_os("HOME").map(|h| {
-                std::path::PathBuf::from(h)
-                    .join(".config")
+            std::env::home_dir().map(|h| {
+                h.join(".config")
                     .join("nexql-mcp")
                     .join("logs")
                     .join("nexql-mcp.log")
