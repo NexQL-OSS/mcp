@@ -488,12 +488,14 @@ mod tests {
 
     #[tokio::test]
     async fn refused_connection_names_target_and_reason() {
-        // A port nothing listens on.
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // A port nothing listens on. Deliberately a fixed port below the
+        // ephemeral range rather than a bind-0-then-drop port: the pool retries
+        // connects, and with a port from the ephemeral range the kernel can pick
+        // the same number as the client's source port, producing a TCP
+        // self-connection that surfaces as "Connection reset by peer" instead of
+        // "refused" (flaky on CI). Port 1 (tcpmux) is never ephemeral and nothing
+        // unprivileged can bind it.
+        let port: u16 = 1;
         let params = params_from_url(&format!(
             "postgres://app:{TEST_PASSWORD}@127.0.0.1:{port}/shop?sslmode=disable"
         ))
