@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-16
+
+### Fixed
+- The Docker image starts again. It was missing `libdbus`, so the v0.7.2 image exited at once with `libdbus-1.so.3: cannot open shared object file`. No image was published for v0.7.3, because its build could not find the embedded agent guide. CI now builds and starts the image.
+
 ## [0.7.3] - 2026-12-16
 
 ### Added
