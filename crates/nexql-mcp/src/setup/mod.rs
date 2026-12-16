@@ -859,6 +859,46 @@ mod tests {
         }
     }
 
+    /// A superuser connection is a warning with a copyable least-privilege
+    /// role, not a neutral `superuser=true` (public-readiness #2, #7).
+    #[test]
+    fn page_flags_a_superuser_as_a_warning_with_the_readonly_role() {
+        let page = SETUP_HTML.as_str();
+        let branch = page
+            .split("r.is_superuser")
+            .nth(1)
+            .expect("page handles a superuser test result");
+        let branch = &branch[..branch.len().min(900)];
+        assert!(branch.contains("notice('warn'"), "{branch}");
+        assert!(branch.contains("Connected, but as a superuser"), "{branch}");
+        assert!(branch.contains("readonly_role_sql"), "{branch}");
+        // The role SQL the page shows is the policy crate's, grant included.
+        assert!(
+            nexql_policy::readonly_role_sql().contains("GRANT pg_read_all_data"),
+            "readonly role must grant pg_read_all_data"
+        );
+    }
+
+    /// The Apps step says where query results end up before anything is wired
+    /// (public-readiness P2, data-flow consent).
+    #[test]
+    fn apps_step_says_query_results_go_to_the_connected_app() {
+        let page = SETUP_HTML.as_str();
+        let start = page
+            .find("<section class=\"step\" data-step=\"4\"")
+            .expect("apps step");
+        let end = page[start..]
+            .find("</header>")
+            .map(|n| start + n)
+            .expect("apps step header");
+        let header = &page[start..end];
+        assert!(
+            header.contains("Query results go to the AI app you connect"),
+            "{header}"
+        );
+        assert!(header.contains("model provider"), "{header}");
+    }
+
     #[test]
     fn keyring_probe_removes_its_entry() {
         use std::cell::RefCell;

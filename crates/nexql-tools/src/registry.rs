@@ -641,6 +641,44 @@ mod tests {
         }
     }
 
+    /// The default `--tools query` surface must not advertise a tool that needs
+    /// write or admin access, so a read-only chat user never sees `execute_sql`
+    /// (public-readiness #13).
+    #[test]
+    fn default_query_profile_advertises_no_write_or_admin_tool() {
+        use nexql_policy::AccessMode;
+        for tool in ToolName::QUERY_PROFILE {
+            assert_eq!(
+                tool.required_mode(),
+                AccessMode::Read,
+                "{} needs more than read access",
+                tool.as_str()
+            );
+            assert!(
+                !ToolName::PHASE9.contains(tool),
+                "{} is a write/admin tool",
+                tool.as_str()
+            );
+            assert!(tool.runnable_in(AccessMode::Read), "{}", tool.as_str());
+        }
+        for hidden in [
+            "execute_sql",
+            "apply_ddl",
+            "edit_row",
+            "import_data",
+            "terminate_query",
+            "run_maintenance",
+            "create_index_concurrently",
+        ] {
+            assert!(
+                !ToolName::QUERY_PROFILE
+                    .iter()
+                    .any(|tool| tool.as_str() == hidden),
+                "{hidden} must stay out of the query profile"
+            );
+        }
+    }
+
     #[test]
     fn phase9_has_seven_tools() {
         assert_eq!(ToolName::PHASE9.len(), 7);

@@ -27,8 +27,8 @@ Target user: a non-developer who wants to add their database to **Claude** (Desk
 - `run_select` → `SELECT pg_read_file('/etc/passwd')` **returned the file**. `check_superuser_guard` (`crates/nexql-policy/src/access.rs:45`) only blocks superusers in write/admin mode.
 - Most non-technical users will paste their `postgres` or admin URL. Combined with prompt injection from data in rows, this lets anyone who can get text into the DB read server files.
 - To do:
-  - [ ] Add a function denylist enforced on the pg_query AST: `pg_read_file`, `pg_read_binary_file`, `pg_ls_*`, `pg_stat_file`, `lo_*`, `dblink*`, `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, `set_config`, `pg_sleep`.
-  - [ ] Treat superuser as a **red warning** in doctor, the wizard and the TUI. Today it shows as a neutral `superuser=true`. Better still, offer one click to create `nexql_readonly` (`GRANT pg_read_all_data`) and use that role instead.
+  - [x] Add a function denylist enforced on the pg_query AST: `pg_read_file`, `pg_read_binary_file`, `pg_ls_*`, `pg_stat_file`, `lo_*`, `dblink*`, `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, `set_config`, `pg_sleep`. (Done, 2026-12-16 check: `denied_function` in `crates/nexql-policy/src/sql.rs`, test `read_mode_blocks_file_and_session_functions`; user-function wrappers and `SECURITY DEFINER` are caught by `crates/nexql-tools/src/catalog_guard.rs`.)
+  - [x] Treat superuser as a **red warning** in doctor, the wizard and the TUI. Today it shows as a neutral `superuser=true`. Better still, offer one click to create `nexql_readonly` (`GRANT pg_read_all_data`) and use that role instead. (Done as a warning, 2026-12-16 check: doctor `superuser=WARNING` in `crates/nexql-mcp/src/main.rs`, TUI in `tui/ui.rs`, wizard test `page_flags_a_superuser_as_a_warning_with_the_readonly_role`, policy test `readonly_role_sql_is_copyable`. The role is copy-paste SQL from `nexql-mcp profile readonly-role`, not created in one click.)
 - What holds up: DML, multi-statement queries and writable CTEs are rejected. `set_config('default_transaction_read_only','off')` runs, but `nextval()` is still blocked afterwards, so read-only transactions stay intact.
 
 ### 3. PII redaction is cosmetic
@@ -38,14 +38,14 @@ With `pii_columns = ["customers.users.email", "customers.users.phone"]`:
 - `SELECT row_to_json(u) FROM customers.users u` → raw email, phone **and `password_hash`** ❌
 
 To do:
-- [ ] Track column lineage in the AST. Reject or redact any expression that uses a PII column, plus whole-row functions (`row_to_json`, `to_jsonb(t)`, `t.*` inside a function).
-- [ ] Add default heuristics (`password*`, `*_hash`, `*token*`, `*secret*`, `ssn`) that are masked even when the user configures nothing.
+- [x] Track column lineage in the AST. Reject or redact any expression that uses a PII column, plus whole-row functions (`row_to_json`, `to_jsonb(t)`, `t.*` inside a function). (Done, 2026-12-16 check: `crates/nexql-policy/src/lineage.rs` tests `alias_of_pii_column_is_redacted`, `function_wrapping_pii_is_redacted`, `row_to_json_of_a_sensitive_relation_is_rejected`, `function_in_from_cannot_launder_a_whole_row`; end to end in `crates/nexql-tools/tests/safety_regressions.rs`.)
+- [x] Add default heuristics (`password*`, `*_hash`, `*token*`, `*secret*`, `ssn`) that are masked even when the user configures nothing. (Done, 2026-12-16 check: `is_sensitive_column_name` in `crates/nexql-policy/src/filter.rs`, tests `sensitive_name_heuristics_match_the_documented_shapes`, `heuristics_apply_without_configured_pii_and_can_be_disabled`; lineage test `heuristics_redact_password_hash_without_configured_pii`.)
 
 ### 4. The Claude Desktop config it writes doesn't start for npx users
 - `init claude-desktop --apply`, the wizard, `docs/clients/README.md` and every snippet write `"command": "nexql-mcp"`. The README's **recommended** install is `npx`, which puts nothing on `PATH`, so Claude Desktop fails with spawn ENOENT.
 - GUI apps on macOS also don't inherit the shell `PATH` (nvm, Homebrew), so even `npx` often isn't found.
 - To do:
-  - [ ] Write the absolute path of the resolved binary, or the absolute path to `npx` plus `-y nexql-mcp@latest`.
+  - [x] Write the absolute path of the resolved binary, or the absolute path to `npx` plus `-y nexql-mcp@latest`. (Done, 2026-12-16 check: `crates/nexql-mcp/src/launch.rs` (`absolute_launch`, tests `nexql_mcp_on_path_is_used_by_absolute_path`, `npx_cache_copy_falls_back_to_absolute_npx_with_node_on_path`), used by `init` and the wizard in `setup/wire.rs`.)
   - [ ] Make the **.mcpb bundle the primary Claude Desktop path**. It's already built for 5 platforms, but users have to pick the right architecture file from GitHub Releases. Ship one landing page with an OS-detecting "Add to Claude Desktop" button.
 
 ### 5. Credentials and the `--apply` flow
@@ -102,9 +102,9 @@ Things that worked well and should be kept:
 
 ## P2: launch hygiene
 
-- [ ] **README diet.** It lists 9 install methods. Two are unavailable (PyPI wheels "not published yet", no Homebrew tap). For the public, show 2 paths (Claude Desktop .mcpb; ChatGPT/Claude web via remote URL) and move the rest to docs.
+- [x] **README diet.** It lists 9 install methods. Two are unavailable (PyPI wheels "not published yet", no Homebrew tap). For the public, show 2 paths (Claude Desktop .mcpb; ChatGPT/Claude web via remote URL) and move the rest to docs. (Done 2026-12-16 with the remote-URL path swapped for `npx`/CLI, since remote mode does not exist yet: README shows the Claude Desktop bundle and `npx`; the rest is in `docs/install.md`, with PyPI and Homebrew labelled not published.)
 - [ ] **Directory listings** (Anthropic connector directory, ChatGPT apps). These need a hosted remote URL, a privacy policy, a support contact, accurate tool annotations (#14), a logo and a test account.
-- [ ] **Data-flow consent.** In remote mode, query results go to OpenAI or Anthropic. Say so in setup.
+- [x] **Data-flow consent.** In remote mode, query results go to OpenAI or Anthropic. Say so in setup. (Done 2026-12-16 for the local setup page: the Apps step says query results go to the connected AI app and its model provider; test `apps_step_says_query_results_go_to_the_connected_app`. The `/install` page on the website is a separate repo.)
 - [x] **Prompt-injection threat model** in SECURITY.md: DB rows are untrusted input to the model (overnight 2026-12-10).
 - [ ] **Per-user query audit log** that users can review.
 - [ ] **`nexql-mcp demo`** with a bundled sample DB, so people can try it without connecting production.
@@ -227,3 +227,17 @@ Still open:
 - A release so the live `.mcpb` carries the new form fields; deploy the site for `/install`.
 - Remote + OAuth (#1), README diet and directory listings (P2).
 
+
+---
+
+## Reconciliation, 2026-12-16
+
+Every `- [ ]` box above was checked against the code. Ticked boxes name the test next to them. Numbered items without a box:
+
+| Item | State | Evidence |
+|---|---|---|
+| #5 `init <client> <url> --apply` saves a keyring profile | done | `init_client_apply_url_creates_profile_without_password` in `crates/nexql-mcp/src/main.rs` (profile saved, default set, password in neither client JSON nor `config.toml`) |
+| #13 write tools hidden by default | done for the `query` profile | `default_query_profile_advertises_no_write_or_admin_tool` in `crates/nexql-tools/src/registry.rs`. Since 2026-12-13 the `full` profile lists write tools and asks for approval instead of refusing (`write_tools_ask_instead_of_refusing_on_read_mode`), so hiding by access mode is no longer the design |
+| #14 tool annotations | done | `every_tool_annotation_matches_behaviour` in `registry.rs` lists all 56 tools (`save_profile`, `import_profile`, `setup_connection` not read-only; `discover_tools`, `check_ddl_safety` read-only) |
+
+Still open: everything under P0 item 1 (OAuth, public URL, client docs), the `.mcpb` landing page, directory listings, the audit log, `demo` and telemetry.
