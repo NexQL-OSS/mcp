@@ -562,7 +562,11 @@ fn dirs_config() -> Option<PathBuf> {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         return Some(PathBuf::from(xdg));
     }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))
+    // `HOME` is not set for ordinary Windows programs; `home_dir` also reads
+    // `%USERPROFILE%`, so the config folder resolves there too.
+    std::env::home_dir()
+        .filter(|h| !h.as_os_str().is_empty())
+        .map(|h| h.join(".config"))
 }
 
 #[cfg(test)]
