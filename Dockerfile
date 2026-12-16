@@ -21,10 +21,20 @@ RUN LIBCLANG_PATH="$(dirname "$(find /usr -name 'libclang.so*' 2>/dev/null | hea
     && cargo build --release -p nexql-mcp \
     && strip target/release/nexql-mcp
 
+# The OS keyring support links libdbus, which the distroless base lacks. Collect
+# it and its own dependencies; glibc comes from the base.
+RUN mkdir -p /runtime-libs \
+    && dbus="$(ldd target/release/nexql-mcp | awk '/libdbus-1/ {print $3}')" \
+    && test -n "$dbus" \
+    && { echo "$dbus"; ldd "$dbus" | awk '$3 ~ /^\// {print $3}'; } \
+       | grep -vE '/lib(c|m|dl|rt|pthread)\.so' \
+       | xargs -I{} cp -L {} /runtime-libs/
+
 FROM gcr.io/distroless/cc-debian12
 
 LABEL io.modelcontextprotocol.server.name="io.github.NexQL-OSS/nexql-mcp"
 
+COPY --from=builder /runtime-libs/ /usr/lib/
 COPY --from=builder /src/target/release/nexql-mcp /usr/local/bin/nexql-mcp
 
 # Connection string / flags via argv or env (NEXQL_MCP_*).

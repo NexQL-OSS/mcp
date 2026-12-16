@@ -6,6 +6,8 @@ graphify-out/
 **/*_test.rs
 **/*.md
 !README.md
+# Embedded in the binary with include_str!
+!crates/nexql-mcp/assets/*.md
 npm/
 mcpb/
 docs/
