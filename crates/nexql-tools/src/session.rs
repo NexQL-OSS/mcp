@@ -23,8 +23,18 @@ pub fn default_index_root() -> PathBuf {
     if let Ok(p) = std::env::var("NEXQL_MCP_INDEX_DIR") {
         return PathBuf::from(p);
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".local/share/nexql-mcp")
+    index_root_in(std::env::home_dir())
+}
+
+/// `HOME` is not set for ordinary Windows programs; `home_dir` also reads
+/// `%USERPROFILE%`. Without it the index landed in the working directory, which
+/// is read-only for an installed app ("Access is denied").
+fn index_root_in(home: Option<PathBuf>) -> PathBuf {
+    home.filter(|h| !h.as_os_str().is_empty())
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".local")
+        .join("share")
+        .join("nexql-mcp")
 }
 
 /// Determine index root with workspace override support.
@@ -769,6 +779,17 @@ impl ToolSession {
 mod tests {
     use super::*;
     use nexql_conn::ConnectionParams;
+
+    #[test]
+    fn the_index_goes_under_the_home_folder() {
+        assert_eq!(
+            index_root_in(Some(PathBuf::from("/home/me"))),
+            Path::new("/home/me/.local/share/nexql-mcp")
+        );
+        // Windows sets no `HOME`, so the folder must come from `home_dir`.
+        let home = std::env::home_dir().expect("a home folder");
+        assert!(index_root_in(std::env::home_dir()).starts_with(home));
+    }
 
     #[test]
     fn filter_maps_profile_fields() {

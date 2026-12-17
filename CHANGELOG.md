@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Windows: the schema index goes under the user folder (`%USERPROFILE%\.local\share\nexql-mcp`) when `HOME` is not set. It was written to the working directory, which failed with `Access is denied. (os error 5)` for an installed app.
+- Index I/O errors name the file or folder that could not be written.
+
 ## [0.7.4] - 2026-12-16
 
 ### Fixed

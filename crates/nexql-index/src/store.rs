@@ -146,13 +146,14 @@ impl IndexStore {
     /// Acquire an OS-level advisory lock on `.lock`. Returns `Ok(File)` on success,
     /// or `Err(IndexError::Building)` if another process holds the lock.
     pub fn acquire_lock(&self, base_dir: &Path) -> Result<fs::File, IndexError> {
-        fs::create_dir_all(base_dir)?;
+        fs::create_dir_all(base_dir).map_err(|e| at_path(base_dir, e))?;
         let lock_path = base_dir.join(LOCK_FILE);
         let file = fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
-            .open(&lock_path)?;
+            .open(&lock_path)
+            .map_err(|e| at_path(&lock_path, e))?;
         match file.try_lock_exclusive() {
             Ok(()) => {
                 let mut f = &file;
@@ -362,6 +363,11 @@ impl IndexStore {
 
     /// Atomic write: write `{path}.tmp` then rename over `path` (matches TS).
     pub fn write_atomic(&self, path: &Path, content: &[u8]) -> Result<(), IndexError> {
+        self.replace_file(path, content)
+            .map_err(|e| at_path(path, e))
+    }
+
+    fn replace_file(&self, path: &Path, content: &[u8]) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -452,6 +458,11 @@ impl IndexStore {
         };
         Ok(Some(serde_json::from_slice(&data)?))
     }
+}
+
+/// Names the file in an I/O error, which says only "Access is denied" itself.
+fn at_path(path: &Path, err: std::io::Error) -> IndexError {
+    std::io::Error::new(err.kind(), format!("{}: {err}", path.display())).into()
 }
 
 /// Apply `overrides.json` overlay onto a cloned [`ObjectEntry`] (TS `getObjectEntry`).
@@ -715,6 +726,18 @@ mod tests {
 
         drop(lock1);
         let _lock2 = store.acquire_lock(&base).unwrap();
+    }
+
+    #[test]
+    fn a_failed_build_names_the_path_it_could_not_write() {
+        let tmp = TempDir::new().unwrap();
+        // A file where the index folder should go.
+        let root = tmp.path().join("taken");
+        fs::write(&root, "").unwrap();
+        let store = IndexStore::new(&root);
+        let base = store.base_dir("c", "d");
+        let err = store.acquire_lock(&base).unwrap_err().to_string();
+        assert!(err.contains(&base.display().to_string()), "{err}");
     }
 
     #[test]
