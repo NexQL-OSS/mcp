@@ -360,11 +360,13 @@ pub async fn build_index<D: CatalogDb + ?Sized>(
     queries_run += 1;
 
     // When schemas were auto-discovered but none contain user relations (e.g.
-    // only extension schemas like `cron` are present), fall back to `public`
-    // with a warning rather than aborting — this handles freshly provisioned
-    // databases where migrations haven't run yet.
-    let (schemas, relations) =
-        if relations.is_empty() && auto_discovered && schemas != vec!["public".to_owned()] {
+    // an empty default `postgres` database, a freshly provisioned database
+    // before migrations, or only extension schemas), fall back to `public` if
+    // it wasn't already checked, and otherwise proceed with an empty relation
+    // set so a valid (empty) manifest is written instead of failing on every
+    // turn.
+    let (schemas, relations) = if relations.is_empty() && auto_discovered {
+        if !schemas.iter().any(|s| s == "public") {
             warnings.push(format!(
                 "Discovered schemas {:?} contain no user objects — retrying with 'public'",
                 schemas
@@ -372,18 +374,18 @@ pub async fn build_index<D: CatalogDb + ?Sized>(
             let public_relations = db.relations(&["public".to_owned()]).await?;
             queries_run += 1;
             if public_relations.is_empty() {
-                return Err(IndexError::Build(
-                    "No objects found in any schema (tried discovered schemas and 'public')".into(),
-                ));
+                warnings.push("No tables or views found in discovered schemas or 'public'".into());
+                (schemas, Vec::new())
+            } else {
+                (vec!["public".to_owned()], public_relations)
             }
-            (vec!["public".to_owned()], public_relations)
-        } else if relations.is_empty() {
-            return Err(IndexError::Build(
-                "No objects found in specified schemas".into(),
-            ));
         } else {
-            (schemas, relations)
-        };
+            warnings.push(format!("No tables or views found in schemas {:?}", schemas));
+            (schemas, Vec::new())
+        }
+    } else {
+        (schemas, relations)
+    };
 
     let excluded: HashSet<&str> = req
         .scope
@@ -399,17 +401,22 @@ pub async fn build_index<D: CatalogDb + ?Sized>(
     let oids: Vec<i32> = filtered.iter().map(|r| r.oid).collect();
 
     check_cancel(cancel)?;
-    let columns = db.columns(&oids).await?;
-    queries_run += 1;
-    check_cancel(cancel)?;
-    let constraints = db.constraints(&oids).await?;
-    queries_run += 1;
-    check_cancel(cancel)?;
-    let indexes = db.indexes(&oids).await?;
-    queries_run += 1;
-    check_cancel(cancel)?;
-    let views = db.view_definitions(&oids).await?;
-    queries_run += 1;
+    let (columns, constraints, indexes, views) = if oids.is_empty() {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    } else {
+        let columns = db.columns(&oids).await?;
+        queries_run += 1;
+        check_cancel(cancel)?;
+        let constraints = db.constraints(&oids).await?;
+        queries_run += 1;
+        check_cancel(cancel)?;
+        let indexes = db.indexes(&oids).await?;
+        queries_run += 1;
+        check_cancel(cancel)?;
+        let views = db.view_definitions(&oids).await?;
+        queries_run += 1;
+        (columns, constraints, indexes, views)
+    };
     check_cancel(cancel)?;
     let functions = db.functions(&schemas).await?;
     queries_run += 1;
@@ -419,6 +426,17 @@ pub async fn build_index<D: CatalogDb + ?Sized>(
     check_cancel(cancel)?;
     let domains = db.domains(&schemas).await?;
     queries_run += 1;
+
+    if !auto_discovered
+        && filtered.is_empty()
+        && functions.is_empty()
+        && enums.is_empty()
+        && domains.is_empty()
+    {
+        return Err(IndexError::Build(
+            "No objects found in specified schemas".into(),
+        ));
+    }
 
     report(
         &mut progress,
@@ -1718,6 +1736,84 @@ mod tests {
         assert!(is_naming_match("org", "orgs"));
         assert!(is_naming_match("category", "categories"));
         assert!(!is_naming_match("foo", "bar"));
+    }
+
+    #[tokio::test]
+    async fn build_index_empty_auto_discovered_database_succeeds() {
+        let tmp = TempDir::new().unwrap();
+        let store = IndexStore::new(tmp.path());
+        let db = FixtureDb {
+            fingerprint: "0|0|0|1|2200".into(),
+            version: "PostgreSQL 16.2".into(),
+            relations: vec![],
+            columns: vec![],
+            constraints: vec![],
+            indexes: vec![],
+            views: vec![],
+            functions: vec![],
+            enums: vec![],
+            domains: vec![],
+        };
+        let req = BuildRequest {
+            connection_id: "Local".into(),
+            database: "postgres".into(),
+            scope: IndexScope {
+                included_schemas: vec![],
+                excluded_objects: vec![],
+                pii_excluded_columns: vec![],
+            },
+            depth: BuildDepth::Structure,
+            build_mode: BuildMode::Guided,
+            environment: "development".into(),
+            embeddings: false,
+        };
+
+        let manifest = build_index(&store, &db, &req, None, None, None)
+            .await
+            .expect("empty auto-discovered database should index cleanly");
+        assert_eq!(manifest.counts.tables, 0);
+        assert_eq!(manifest.counts.views, 0);
+        assert!(manifest.shards.is_empty());
+        assert!(!manifest.stats.warnings.is_empty());
+
+        let base = store.base_dir("Local", "postgres");
+        assert!(store.read_manifest(&base).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn build_index_empty_explicit_schema_errors() {
+        let tmp = TempDir::new().unwrap();
+        let store = IndexStore::new(tmp.path());
+        let db = FixtureDb {
+            fingerprint: "0|0|0|1|2200".into(),
+            version: "PostgreSQL 16.2".into(),
+            relations: vec![],
+            columns: vec![],
+            constraints: vec![],
+            indexes: vec![],
+            views: vec![],
+            functions: vec![],
+            enums: vec![],
+            domains: vec![],
+        };
+        let req = BuildRequest {
+            connection_id: "Local".into(),
+            database: "postgres".into(),
+            scope: IndexScope {
+                included_schemas: vec!["nonexistent".into()],
+                excluded_objects: vec![],
+                pii_excluded_columns: vec![],
+            },
+            depth: BuildDepth::Structure,
+            build_mode: BuildMode::Guided,
+            environment: "development".into(),
+            embeddings: false,
+        };
+
+        let err = build_index(&store, &db, &req, None, None, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, IndexError::Build(msg) if msg.contains("No objects found")));
     }
 
     #[test]

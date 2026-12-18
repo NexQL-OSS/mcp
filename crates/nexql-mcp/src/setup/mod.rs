@@ -444,6 +444,16 @@ async fn upsert_profile_inner(
     if let Some(password) = body.password.filter(|p| !p.is_empty()) {
         profile.password = Some(password);
     }
+    // The page does not edit `folder` or `tags`; a page that does not send
+    // them back must not clear them.
+    if let Some(existing) = config.profiles.get(&name) {
+        if profile.folder.is_none() {
+            profile.folder = existing.folder.clone();
+        }
+        if profile.tags.is_empty() {
+            profile.tags = existing.tags.clone();
+        }
+    }
 
     if let Err(e) = config.upsert_profile_prepared(name.clone(), profile) {
         return api_error(StatusCode::BAD_REQUEST, e.to_string());

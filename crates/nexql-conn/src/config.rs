@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 NexQL-OSS Team
 
-//! TOML config — `~/.config/nexql-mcp/config.toml` or `$NEXQL_MCP_CONFIG`.
+//! TOML config — `~/.config/nexql/config.toml` (falling back to `~/.config/nexql-mcp/config.toml`) or `$NEXQL_MCP_CONFIG`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -61,6 +61,16 @@ pub struct ProfileConfig {
     /// user's own config may set it; a project config cannot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmask_columns: Vec<String>,
+    /// Where the profile is filed in a connection list: a slash-separated path
+    /// such as `prod/eu`. Only for display (NexQL Desktop groups connections
+    /// by it); it never affects how or where the server connects. Not written
+    /// when unset, so files that never use it stay byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Free-form labels such as `prod` or `billing`, for filtering a
+    /// connection list (`tag:prod`). Only for display. Not written when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 impl ProfileConfig {
@@ -70,7 +80,7 @@ impl ProfileConfig {
     /// the fields it names instead of wiping the rest.
     ///
     /// `Vec` fields (`schemas`, `deny_schemas`, `deny_tables`, `pii_columns`,
-    /// `unmask_columns`)
+    /// `unmask_columns`, `tags`)
     /// are inherited wholesale from `other` when `self`'s is empty, not
     /// merged element-by-element: a call that omits `deny_schemas` keeps the
     /// existing list, and a call that supplies `deny_schemas: []` explicitly
@@ -145,6 +155,12 @@ impl ProfileConfig {
         }
         if self.personal_data_heuristics.is_none() {
             self.personal_data_heuristics = other.personal_data_heuristics;
+        }
+        if self.folder.is_none() {
+            self.folder = other.folder.clone();
+        }
+        if self.tags.is_empty() {
+            self.tags = other.tags.clone();
         }
     }
 
@@ -297,12 +313,15 @@ impl ConfigFile {
         crate::config::load_path_migrated(path)
     }
 
-    /// Resolve config path: `$NEXQL_MCP_CONFIG` → `~/.config/nexql-mcp/config.toml`.
+    /// Resolve config path: `$NEXQL_MCP_CONFIG` → `~/.config/nexql/config.toml`
+    /// (falling back to legacy `~/.config/nexql-mcp/config.toml` when only that exists).
     pub fn default_path() -> Option<PathBuf> {
-        if let Ok(p) = std::env::var("NEXQL_MCP_CONFIG") {
+        if let Ok(p) = std::env::var("NEXQL_MCP_CONFIG")
+            && !p.is_empty()
+        {
             return Some(PathBuf::from(p));
         }
-        dirs_config().map(|d| d.join("nexql-mcp").join("config.toml"))
+        dirs_config().map(|d| config_path_in(&d))
     }
 
     /// Insert or replace a profile, setting it as `default_profile` if none is set yet.
@@ -558,6 +577,18 @@ pub fn prepare_profile_for_persist(
     Ok(profile)
 }
 
+fn config_path_in(config_dir: &Path) -> PathBuf {
+    let primary = config_dir.join("nexql").join("config.toml");
+    if primary.exists() {
+        return primary;
+    }
+    let legacy = config_dir.join("nexql-mcp").join("config.toml");
+    if legacy.exists() {
+        return legacy;
+    }
+    primary
+}
+
 fn dirs_config() -> Option<PathBuf> {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         return Some(PathBuf::from(xdg));
@@ -572,6 +603,61 @@ fn dirs_config() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_path_prefers_nexql_with_legacy_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let primary = dir.path().join("nexql").join("config.toml");
+        let legacy = dir.path().join("nexql-mcp").join("config.toml");
+
+        assert_eq!(config_path_in(dir.path()), primary);
+
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, "").unwrap();
+        assert_eq!(config_path_in(dir.path()), legacy);
+
+        std::fs::create_dir_all(primary.parent().unwrap()).unwrap();
+        std::fs::write(&primary, "").unwrap();
+        assert_eq!(config_path_in(dir.path()), primary);
+    }
+
+    #[test]
+    fn parses_adr006_three_way_config_with_vscode_and_desktop_namespaces() {
+        let raw = r#"
+default_profile = "prod"
+
+[profiles.prod]
+host = "db.prod.internal"
+port = 5432
+dbname = "nexql_prod"
+user = "readonly_analyst"
+sslmode = "verify-full"
+access_mode = "read"
+statement_timeout_ms = 15000
+schemas = ["public", "claims"]
+deny_schemas = ["pg_catalog"]
+pii_columns = ["public.patients.ssn", "public.patients.dob"]
+
+[profiles.prod.vscode]
+read_only = true
+environment = "production"
+group = "Healthcare"
+hide_platform_schemas = true
+
+[profiles.prod.desktop]
+pooler_mode = "auto"
+privacy_profile = "hipaa_strict"
+sentinel_banner = true
+"#;
+        let cfg = ConfigFile::parse_str(raw).expect("ADR-006 config must parse cleanly");
+        assert_eq!(cfg.default_profile.as_deref(), Some("prod"));
+        let prod = cfg.profiles.get("prod").expect("prod profile");
+        assert_eq!(prod.host.as_deref(), Some("db.prod.internal"));
+        assert_eq!(prod.port, Some(5432));
+        assert_eq!(prod.dbname.as_deref(), Some("nexql_prod"));
+        assert_eq!(prod.access_mode.as_deref(), Some("read"));
+        assert_eq!(prod.schemas, vec!["public", "claims"]);
+    }
 
     #[test]
     fn merge_from_fills_empty_self_from_populated_other() {
@@ -703,6 +789,69 @@ max_rows = 200
         let loaded = ConfigFile::load_path(&path).unwrap();
         assert_eq!(loaded.default_profile.as_deref(), Some("local"));
         assert_eq!(loaded.profiles["local"].max_rows, Some(500));
+    }
+
+    /// A profile without `folder`/`tags` serializes exactly as before those
+    /// fields existed, so a file that never used them is not rewritten.
+    #[test]
+    fn profile_without_folder_or_tags_serializes_as_before() {
+        let old = "[profiles.local]\nhost = \"localhost\"\nport = 5432\nschemas = []\ndeny_schemas = []\ndeny_tables = []\npii_columns = []\n";
+        let cfg = ConfigFile::parse_str(old).unwrap();
+        let profile = &cfg.profiles["local"];
+        assert_eq!(profile.folder, None);
+        assert!(profile.tags.is_empty());
+        let saved = cfg.to_toml_string().unwrap();
+        assert_eq!(saved, old, "a pre-folder file must save byte-identical");
+        assert!(!saved.contains("folder") && !saved.contains("tags"));
+    }
+
+    #[test]
+    fn folder_and_tags_survive_load_and_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[profiles.eu]\nhost = \"db.eu\"\nfolder = \"prod/eu\"\ntags = [\"prod\", \"billing\"]\n",
+        )
+        .unwrap();
+        let cfg = ConfigFile::load_path(&path).unwrap();
+        assert_eq!(cfg.profiles["eu"].folder.as_deref(), Some("prod/eu"));
+        assert_eq!(cfg.profiles["eu"].tags, vec!["prod", "billing"]);
+
+        cfg.save(&path).unwrap();
+        let again = ConfigFile::load_path(&path).unwrap();
+        assert_eq!(again.profiles["eu"].folder.as_deref(), Some("prod/eu"));
+        assert_eq!(again.profiles["eu"].tags, vec!["prod", "billing"]);
+    }
+
+    #[test]
+    fn merge_from_inherits_folder_and_tags() {
+        let existing = ProfileConfig {
+            folder: Some("prod/eu".into()),
+            tags: vec!["prod".into()],
+            ..Default::default()
+        };
+        let mut call = ProfileConfig {
+            host: Some("db.eu".into()),
+            ..Default::default()
+        };
+        call.merge_from(&existing);
+        assert_eq!(call.folder.as_deref(), Some("prod/eu"));
+        assert_eq!(call.tags, vec!["prod"]);
+    }
+
+    /// Keys this version does not know (a newer release's, or another app's
+    /// namespace such as `[profiles.x.desktop]`) parse without error, but this
+    /// typed save does not keep them. Apps that must keep them edit the file
+    /// with `toml_edit` instead (ADR-006).
+    #[test]
+    fn unknown_profile_keys_parse_but_typed_save_drops_them() {
+        let raw =
+            "[profiles.p]\nhost = \"h\"\nfuture_key = 1\n\n[profiles.p.desktop]\ngroup = \"g\"\n";
+        let cfg = ConfigFile::parse_str(raw).expect("unknown keys must not fail parsing");
+        assert_eq!(cfg.profiles["p"].host.as_deref(), Some("h"));
+        let saved = cfg.to_toml_string().unwrap();
+        assert!(!saved.contains("future_key") && !saved.contains("desktop"));
     }
 
     #[test]

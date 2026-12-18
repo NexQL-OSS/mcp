@@ -124,6 +124,13 @@ pub struct SanitizedProfile {
     /// wizard save does not drop entries set in `config.toml`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmask_columns: Vec<String>,
+    /// Display-only folder path (`prod/eu`), kept so a wizard save does not
+    /// drop it. The setup page does not edit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Display-only labels, kept for the same reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub password_stored: bool,
     pub has_inline_password: bool,
 }
@@ -153,6 +160,8 @@ impl From<&ProfileConfig> for SanitizedProfile {
             sensitive_name_heuristics: p.sensitive_name_heuristics,
             personal_data_heuristics: p.personal_data_heuristics,
             unmask_columns: p.unmask_columns.clone(),
+            folder: p.folder.clone(),
+            tags: p.tags.clone(),
             password_stored: matches!(
                 p.credential_provider.as_deref(),
                 Some("keyring") | Some("os_keyring") | Some("encrypted_file")
@@ -188,6 +197,8 @@ impl From<SanitizedProfile> for ProfileConfig {
             sensitive_name_heuristics: s.sensitive_name_heuristics,
             personal_data_heuristics: s.personal_data_heuristics,
             unmask_columns: s.unmask_columns,
+            folder: s.folder,
+            tags: s.tags,
         }
     }
 }
@@ -314,6 +325,23 @@ mod tests {
             ProfileConfig::from(parsed).sensitive_name_heuristics,
             Some(false)
         );
+    }
+
+    #[test]
+    fn sanitized_profile_round_trips_folder_and_tags() {
+        let profile = ProfileConfig {
+            folder: Some("prod/eu".into()),
+            tags: vec!["prod".into()],
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&SanitizedProfile::from(&profile)).unwrap();
+        let parsed: SanitizedProfile = serde_json::from_str(&json).unwrap();
+        let restored = ProfileConfig::from(parsed);
+        assert_eq!(restored.folder.as_deref(), Some("prod/eu"));
+        assert_eq!(restored.tags, vec!["prod"]);
+        let bare =
+            serde_json::to_string(&SanitizedProfile::from(&ProfileConfig::default())).unwrap();
+        assert!(!bare.contains("folder") && !bare.contains("tags"));
     }
 
     #[test]

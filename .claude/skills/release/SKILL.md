@@ -47,7 +47,17 @@ When onboarding new LLM tools or AI clients (e.g. `gemini-cli`, `codex`, `kiro`)
 
 ## 3. Version Bump & Release Tag Workflow
 
-Releases are loosely tracked — no enforced cadence. `$ARGUMENTS` may carry a target version (e.g. `0.2.1`); if not, ask the user for the target version rather than guessing it from the latest tag or CHANGELOG heading (those have drifted from `Cargo.toml` before).
+Releases are loosely tracked — no enforced cadence. `$ARGUMENTS` may carry a target version (e.g. `0.2.1`) or `patch`/`minor`/`major`. If not, run the suggester (read-only) and have the user confirm. Never take the version from a CHANGELOG heading (those have drifted from `Cargo.toml` before).
+
+```bash
+.claude/skills/release/suggest-bump.sh
+```
+
+It buckets commits since the last `v*` tag: breaking → major, 1+ features → minor, fixes only → patch, docs/chore only → no release. While the major is 0 each level drops one (breaking → minor, features → patch, 3+ features → minor). Read its `other` bucket and adjust by hand.
+
+Never add a Claude credit (`Co-Authored-By`, "generated with") to release commits, tags, or notes. The user is the sole author.
+
+**Release assets** (built by the tag's `release.yml`): platform binaries, npm platform packages, crates.io crates, GHCR image, `.mcpb`, SBOM, and the Homebrew formula, all on the GitHub Release. After §4.4, confirm with `gh release view vX.Y.Z --json assets --jq '.assets[].name'`.
 
 ### Step 1: Confirm working tree
 `git status` clean, and check the current branch — this repo uses feature branches (`feat/…` → PR to `main`), not commits straight to `main`.

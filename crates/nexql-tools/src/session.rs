@@ -18,9 +18,12 @@ use tokio::sync::RwLock as AsyncRwLock;
 
 use crate::error::ToolError;
 
-/// Index root: `NEXQL_MCP_INDEX_DIR`, else `~/.local/share/nexql-mcp` (same as CLI).
+/// Index root: `NEXQL_MCP_INDEX_DIR`, else `~/.local/share/nexql` (falling back
+/// to legacy `~/.local/share/nexql-mcp` when only that exists).
 pub fn default_index_root() -> PathBuf {
-    if let Ok(p) = std::env::var("NEXQL_MCP_INDEX_DIR") {
+    if let Ok(p) = std::env::var("NEXQL_MCP_INDEX_DIR")
+        && !p.is_empty()
+    {
         return PathBuf::from(p);
     }
     index_root_in(std::env::home_dir())
@@ -30,11 +33,20 @@ pub fn default_index_root() -> PathBuf {
 /// `%USERPROFILE%`. Without it the index landed in the working directory, which
 /// is read-only for an installed app ("Access is denied").
 fn index_root_in(home: Option<PathBuf>) -> PathBuf {
-    home.filter(|h| !h.as_os_str().is_empty())
+    let base = home
+        .filter(|h| !h.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".local")
-        .join("share")
-        .join("nexql-mcp")
+        .join("share");
+    let primary = base.join("nexql");
+    if primary.exists() {
+        return primary;
+    }
+    let legacy = base.join("nexql-mcp");
+    if legacy.exists() {
+        return legacy;
+    }
+    primary
 }
 
 /// Determine index root with workspace override support.
@@ -783,12 +795,27 @@ mod tests {
     #[test]
     fn the_index_goes_under_the_home_folder() {
         assert_eq!(
-            index_root_in(Some(PathBuf::from("/home/me"))),
-            Path::new("/home/me/.local/share/nexql-mcp")
+            index_root_in(Some(PathBuf::from("/nonexistent/nexql-test-home"))),
+            Path::new("/nonexistent/nexql-test-home/.local/share/nexql")
         );
         // Windows sets no `HOME`, so the folder must come from `home_dir`.
         let home = std::env::home_dir().expect("a home folder");
         assert!(index_root_in(std::env::home_dir()).starts_with(home));
+    }
+
+    #[test]
+    fn index_root_falls_back_to_legacy_nexql_mcp_when_only_legacy_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let primary = dir.path().join(".local/share/nexql");
+        let legacy = dir.path().join(".local/share/nexql-mcp");
+
+        assert_eq!(index_root_in(Some(dir.path().to_path_buf())), primary);
+
+        std::fs::create_dir_all(&legacy).unwrap();
+        assert_eq!(index_root_in(Some(dir.path().to_path_buf())), legacy);
+
+        std::fs::create_dir_all(&primary).unwrap();
+        assert_eq!(index_root_in(Some(dir.path().to_path_buf())), primary);
     }
 
     #[test]

@@ -39,6 +39,8 @@ pub struct McpHandler {
     /// Appended to [`MCP_SERVER_INSTRUCTIONS`] at `initialize` (e.g. an
     /// update notice). `None` sends the instructions verbatim.
     instructions_note: Option<String>,
+    tools_list_changed: bool,
+    resources_list_changed: bool,
     client_capabilities: Arc<RwLock<ClientCapabilities>>,
     outbound_tx: Arc<RwLock<Option<mpsc::Sender<String>>>>,
     pending_responses: Arc<Mutex<HashMap<Value, oneshot::Sender<JsonRpcResponse>>>>,
@@ -56,6 +58,8 @@ impl McpHandler {
             server_version: env!("CARGO_PKG_VERSION").into(),
             server_title: None,
             instructions_note: None,
+            tools_list_changed: false,
+            resources_list_changed: false,
             client_capabilities: Arc::new(RwLock::new(ClientCapabilities::default())),
             outbound_tx: Arc::new(RwLock::new(None)),
             pending_responses: Arc::new(Mutex::new(HashMap::new())),
@@ -89,6 +93,48 @@ impl McpHandler {
     pub fn with_completions(mut self, backend: Arc<dyn CompletionBackend>) -> Self {
         self.completions = Some(backend);
         self
+    }
+
+    /// Advertise `capabilities.tools.listChanged = true` and allow emitting
+    /// `notifications/tools/list_changed`.
+    pub fn with_tools_list_changed(mut self, enabled: bool) -> Self {
+        self.tools_list_changed = enabled;
+        self
+    }
+
+    /// Advertise `capabilities.resources.listChanged = true` and allow emitting
+    /// `notifications/resources/list_changed`.
+    pub fn with_resources_list_changed(mut self, enabled: bool) -> Self {
+        self.resources_list_changed = enabled;
+        self
+    }
+
+    /// Send a JSON-RPC server notification (no `id`) to the connected client,
+    /// if an outbound transport channel is attached.
+    pub async fn notify(&self, method: &str, params: Option<Value>) -> bool {
+        let tx = self.outbound_tx.read().ok().and_then(|g| g.clone());
+        let Some(tx) = tx else {
+            return false;
+        };
+        let payload = match params {
+            Some(p) => json!({ "jsonrpc": "2.0", "method": method, "params": p }),
+            None => json!({ "jsonrpc": "2.0", "method": method }),
+        };
+        match serde_json::to_string(&payload) {
+            Ok(line) => tx.send(line).await.is_ok(),
+            Err(_) => false,
+        }
+    }
+
+    /// Emit `notifications/tools/list_changed` so connected clients re-query `tools/list`.
+    pub async fn notify_tools_list_changed(&self) -> bool {
+        self.notify("notifications/tools/list_changed", None).await
+    }
+
+    /// Emit `notifications/resources/list_changed` so connected clients re-query `resources/list`.
+    pub async fn notify_resources_list_changed(&self) -> bool {
+        self.notify("notifications/resources/list_changed", None)
+            .await
     }
 
     pub fn with_outbound_tx(self, tx: mpsc::Sender<String>) -> Self {
@@ -201,10 +247,10 @@ impl McpHandler {
         }
 
         let mut capabilities = json!({
-            "tools": { "listChanged": false }
+            "tools": { "listChanged": self.tools_list_changed }
         });
         if self.resources.is_some() {
-            capabilities["resources"] = json!({ "listChanged": false });
+            capabilities["resources"] = json!({ "listChanged": self.resources_list_changed });
         }
         if self.prompts.is_some() {
             capabilities["prompts"] = json!({ "listChanged": false });

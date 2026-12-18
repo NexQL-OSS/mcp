@@ -7,9 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-18
+
+### Added
+- Profiles take two optional display keys, `folder = "prod/eu"` and `tags = ["prod"]`, used by NexQL Desktop to group and filter connections. They never change how a profile connects. A profile without them is written exactly as before, and saving a profile from `save_profile` or the setup page keeps them. An older nexql-mcp reads a file that has them, but drops them if it saves the file.
+- `nexql-mcp attach` (and `--attach`, `NEXQL_MCP_ATTACH`) bridges stdio to a running NexQL Desktop's MCP hub, so an agent shares Desktop's open connections, SSH tunnels, cloud sign-ins, warm schema indexes and approval prompts. `--fallback` starts the normal standalone server when Desktop is not running. `--hub-socket` / `NEXQL_HUB_SOCKET` sets the socket or pipe path, and `--hub-token` / `NEXQL_HUB_TOKEN` the paired client token. Desktop's hub is not available on Windows yet, so attach has nothing to connect to there.
+- `nexql-proto` can advertise `tools.listChanged` and `resources.listChanged` and send `notifications/tools/list_changed` and `notifications/resources/list_changed`. Both are off by default.
+
+### Changed
+- The config file is `~/.config/nexql/config.toml`, shared with NexQL Desktop. If only the old `~/.config/nexql-mcp/config.toml` exists, that file is still used. `NEXQL_MCP_CONFIG` still overrides both, and an empty value is ignored.
+- The schema index is kept in `~/.local/share/nexql`, with the same fallback to the old `~/.local/share/nexql-mcp`. An empty `NEXQL_MCP_INDEX_DIR` is ignored.
+- The stdio server answers requests as they finish, so a slow tool call no longer holds up the ones behind it. Responses can arrive in a different order from the requests, as JSON-RPC allows.
+
 ### Fixed
 - Windows: the schema index goes under the user folder (`%USERPROFILE%\.local\share\nexql-mcp`) when `HOME` is not set. It was written to the working directory, which failed with `Access is denied. (os error 5)` for an installed app.
 - Index I/O errors name the file or folder that could not be written.
+- A database with no tables or views (a new `postgres` database, or one whose migrations have not run) no longer makes the index fail on every turn. It writes an empty index with a warning. An explicit schema list that matches nothing is still an error.
 
 ## [0.7.4] - 2026-12-16
 

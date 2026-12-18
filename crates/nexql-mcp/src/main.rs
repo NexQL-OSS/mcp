@@ -5,6 +5,7 @@
 
 mod agent_note;
 mod client_targets;
+mod hub_attach;
 mod init_clients;
 mod init_diff;
 mod launch;
@@ -214,6 +215,20 @@ struct TransportArgs {
         default_value_t = 3600
     )]
     http_session_ttl_secs: u64,
+
+    /// Attach to a running NexQL Desktop MCP Hub over UDS/Named Pipe when
+    /// available, falling back to standalone stdio when Desktop is closed.
+    /// Env: `NEXQL_MCP_ATTACH`.
+    #[arg(long, env = "NEXQL_MCP_ATTACH")]
+    attach: bool,
+
+    /// Explicit Desktop MCP Hub socket/pipe path. Env: `NEXQL_HUB_SOCKET`.
+    #[arg(long = "hub-socket", env = "NEXQL_HUB_SOCKET")]
+    hub_socket: Option<PathBuf>,
+
+    /// Paired client token for Desktop MCP Hub authentication. Env: `NEXQL_HUB_TOKEN`.
+    #[arg(long = "hub-token", env = "NEXQL_HUB_TOKEN")]
+    hub_token: Option<String>,
 }
 
 #[derive(clap::Args, Default)]
@@ -260,6 +275,19 @@ enum Commands {
     Profile {
         #[command(subcommand)]
         action: ProfileAction,
+    },
+    /// Bridge stdio to a running NexQL Desktop MCP Hub (ADR-005).
+    /// Pass `--fallback` to start standalone headless `nexql-mcp` if Desktop is closed.
+    Attach {
+        /// Explicit hub socket/pipe path (defaults to `$XDG_RUNTIME_DIR/nexql/mcp.sock`).
+        #[arg(long, env = "NEXQL_HUB_SOCKET")]
+        socket: Option<PathBuf>,
+        /// Fall back to standalone headless stdio server when Desktop is not running.
+        #[arg(long)]
+        fallback: bool,
+        /// Paired client token for hub authentication. Env: `NEXQL_HUB_TOKEN`.
+        #[arg(long, env = "NEXQL_HUB_TOKEN")]
+        token: Option<String>,
     },
     Doctor,
     /// Print the guide for AI agents: add, switch and debug connections without pinning a profile.
@@ -740,6 +768,43 @@ async fn main() -> ExitCode {
 
     if let Some(ref cmd) = cli.command {
         match cmd {
+            Commands::Attach {
+                socket,
+                fallback,
+                token,
+            } => {
+                let path = socket
+                    .clone()
+                    .unwrap_or_else(hub_attach::default_hub_socket);
+                let tok = token.as_deref().or(cli.transport.hub_token.as_deref());
+                match hub_attach::try_attach_stdio(&path, tok).await {
+                    Ok(hub_attach::AttachOutcome::Attached) => return ExitCode::SUCCESS,
+                    Ok(hub_attach::AttachOutcome::NotRunning) if *fallback => {
+                        tracing::info!(
+                            socket = %path.display(),
+                            "Desktop MCP Hub not running; falling back to standalone stdio"
+                        );
+                        return match run_standalone_stdio_server(&cli).await {
+                            Ok(()) => ExitCode::SUCCESS,
+                            Err(e) => {
+                                eprintln!("nexql-mcp stdio error: {e}");
+                                ExitCode::FAILURE
+                            }
+                        };
+                    }
+                    Ok(hub_attach::AttachOutcome::NotRunning) => {
+                        eprintln!(
+                            "NexQL Desktop MCP Hub is not running at {} (pass --fallback to run standalone)",
+                            path.display()
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             Commands::Doctor => match run_doctor(&cli).await {
                 Ok(()) => return ExitCode::SUCCESS,
                 Err(e) => {
@@ -1372,6 +1437,32 @@ fn http_session_factory(
 }
 
 async fn run_stdio_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
+    if cli.transport.attach {
+        let path = cli
+            .transport
+            .hub_socket
+            .clone()
+            .unwrap_or_else(hub_attach::default_hub_socket);
+        match hub_attach::try_attach_stdio(&path, cli.transport.hub_token.as_deref()).await {
+            Ok(hub_attach::AttachOutcome::Attached) => return Ok(()),
+            Ok(hub_attach::AttachOutcome::NotRunning) => {
+                tracing::info!(
+                    socket = %path.display(),
+                    "Desktop MCP Hub not running; falling back to standalone stdio"
+                );
+            }
+            Err(err) => {
+                tracing::warn!(
+                    socket = %path.display(),
+                    "Desktop MCP Hub attach failed ({err}); falling back to standalone stdio"
+                );
+            }
+        }
+    }
+    run_standalone_stdio_server(cli).await
+}
+
+async fn run_standalone_stdio_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     let (handler, _template, _session) = build_mcp_handler(cli).await?;
     let server = StdioServer::from_handler(handler);
     let stdin = tokio::io::stdin();

@@ -32,6 +32,12 @@ pii_columns = ["public.users.ssn", "public.users.email"]
 # .nexql/config.toml cannot.
 # unmask_columns = ["public.users.email"]
 max_rows = 200
+# Display only, never used to connect: where connection lists (NexQL Desktop)
+# file this profile, as a slash-separated path, and labels to filter by
+# (`tag:prod`). Left out of the file when unset. Releases before these keys
+# existed read the file fine but drop both keys when they save it.
+folder = "prod/eu"
+tags = ["prod", "billing"]
 
 [profiles.rds]
 host = "x.rds.amazonaws.com"
