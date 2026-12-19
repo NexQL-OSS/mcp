@@ -251,7 +251,10 @@ async fn search_all_databases_indexes_other_databases_on_first_use() {
     let body = serde_json::to_string(&out.structured).unwrap();
     assert!(body.contains("dw.fact_web_traffic"), "{body}");
     assert!(body.contains("indexed_now"), "{body}");
-    assert!(body.contains("no tables or views"), "{body}");
+    // A database with no tables or views gets an empty index (since 0.7.5)
+    // instead of being skipped: it is searched, found empty, and not an error.
+    assert!(body.contains("nexql_empty"), "{body}");
+    assert!(!body.contains("\"skipped\""), "{body}");
 
     // `database` alone targets the active connection.
     let out = router

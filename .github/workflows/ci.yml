@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify manifest versions match
         run: ./scripts/bump-version.sh --check
+      - name: Verify the MCP Registry description fits (100 characters)
+        run: jq -e '(.description | length) <= 100' server.json
 
   check:
     strategy:
