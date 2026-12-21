@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-21
+
 ### Fixed
 - `server.json` description is 83 characters. The MCP Registry rejects more than 100, which failed the publish step for v0.7.5. CI now checks the length.
+- The `search_all_databases` live test expects what the tool has done since 0.7.5: an empty database gets an empty index instead of being skipped.
 
 ## [0.7.5] - 2026-12-18
 
