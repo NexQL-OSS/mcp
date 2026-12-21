@@ -35,6 +35,7 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$STAGE/server"
+cp "$MCP_ROOT/assets/nexql-mcp-icon.png" "$STAGE/icon.png"
 cp "$SRC" "$STAGE/server/$BIN_NAME"
 chmod +x "$STAGE/server/$BIN_NAME" 2>/dev/null || true
 
@@ -46,7 +47,7 @@ jq --arg entry "server/$BIN_NAME" --arg cmd "\${__dirname}/server/$BIN_NAME" \
 
 mkdir -p "$OUT_DIR"
 OUT_FILE="$(cd "$OUT_DIR" && pwd)/nexql-mcp-${VENDOR}.mcpb"
-( cd "$STAGE" && zip -qr "$OUT_FILE" manifest.json server )
+( cd "$STAGE" && zip -qr "$OUT_FILE" manifest.json icon.png server )
 
 sha256sum "$OUT_FILE" > "$OUT_FILE.sha256" 2>/dev/null \
   || shasum -a 256 "$OUT_FILE" > "$OUT_FILE.sha256"
