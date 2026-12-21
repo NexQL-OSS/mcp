@@ -30,3 +30,4 @@ config.local.toml
 graphify-out/
 mcp-publisher
 docs/.md
+site/dist/
