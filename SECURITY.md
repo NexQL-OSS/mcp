@@ -2,18 +2,21 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.2.x   | :white_check_mark: |
-| < 0.2.0 | :x:                |
+| Version | Supported |
+| ------- | --------- |
+| 0.7.7 and later 0.7.x | :white_check_mark: |
+| < 0.7.7 | :x:                |
+
+Fixes go into the newest release only. Update to it before you report a problem.
 
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability within `nexql-mcp`, please report it privately:
 
-1. **Email**: Send vulnerability reports to `security@nexql.dev`.
-2. **Details**: Include steps to reproduce, affected versions, and potential impact.
-3. **Response**: We acknowledge receipt within 48 hours and provide updates until resolution.
+1. **Where**: Open a [private report on GitHub](https://github.com/NexQL-OSS/mcp/security/advisories/new) if the page offers it, or use email.
+2. **Email**: Send vulnerability reports to `security@nexql.dev`.
+3. **Details**: Include steps to reproduce, affected versions, and potential impact.
+4. **Response**: We acknowledge receipt within 48 hours and provide updates until resolution.
 
 Please do not open public GitHub issues for security vulnerabilities.
 
@@ -27,7 +30,7 @@ Everything nexql-mcp returns to the model can come from people other than the us
 
 What the server does to limit the damage when the model follows such text:
 
-- Read mode is the default. Every pool connection sets `default_transaction_read_only = on`, and user SQL runs inside `BEGIN READ ONLY` (see Query guards below).
+- Read mode is the default. Every pool connection sets `default_transaction_read_only = on`, and user SQL runs inside `BEGIN READ ONLY` (see Query guards below). `run_select` and the other read tools do this on write and admin profiles too.
 - SQL is validated on the `pg_query` parse tree, not by prefix. `run_select` and the other read tools take one read-only statement (no writable CTEs, no `EXPLAIN ANALYZE` of a write) and apply the function denylist below.
 - Everything else goes through `execute_sql` and the other write tools, which ask the user before anything that is not a read runs (MCP elicitation). Nothing is refused for its kind; the user decides. In auto/turbo mode the user is asked once per session, and after that statements within the connection's `access_mode` run without asking. Statements beyond the access mode, and statements that reach outside the database (the denylisted functions, `COPY` to a file or `PROGRAM`, `ALTER SYSTEM`, `LOAD`, wrappers around them), ask every time. A model cannot approve its own call: without a prompt, `approved_by_user` works only within the access mode and never for those statements. See [docs/tools/README.md](docs/tools/README.md#approval-instead-of-refusal).
 - Secret-looking and personal-data columns are masked in results by column lineage, and `pii_columns` adds more (see the end of this file).
@@ -42,6 +45,15 @@ What it does not do:
 - Masking is by name and lineage. Personal data in a column with an ordinary name (`notes`) is returned unless you list it in `pii_columns`.
 - Results go to the model provider as part of the conversation. Masked columns are replaced before that; everything else is sent.
 
+## HTTP server
+
+`--http` listens on 127.0.0.1 unless `--bind` says otherwise, and any other address needs `--http-token`. Before anything else, each request is checked:
+
+- `Host` must be a loopback name (`127.0.0.1`, `localhost`, `[::1]`, any port) or one from `--http-allowed-host`. On another `--bind` address the check applies once `--http-allowed-host` is set.
+- `Origin`, which browsers send and MCP clients do not, must be the server's own or one from `--http-allowed-origin`.
+
+Without a token, any program or user on the same machine can use the server. Set `--http-token` (or `NEXQL_MCP_HTTP_TOKEN`) on a shared machine; 0.8 will require one.
+
 ## HTTP sessions
 
 Over `--http`, each `Mcp-Session-Id` has its own active connection, policy, elicitation channel and approval mode. The connection registry is shared: a connection added mid-chat (`add_database`, `save_profile`) is visible to every session. That fits one user on loopback. Do not expose one HTTP server to several users until registries are per session.
@@ -50,12 +62,18 @@ Over `--http`, each `Mcp-Session-Id` has its own active connection, policy, elic
 
 Read-mode statements run inside `BEGIN READ ONLY`. A second `BEGIN` is only a warning; it still flips an open read-write transaction to read-only, so the server's later `COMMIT` would commit work it did not start. An open transaction is detected in the same round trip by comparing `transaction_timestamp()` with `statement_timestamp()` (they are equal only during a transaction's first command), rolled back, and the call is refused. The probe raises no server-side error, so it does not add an `ERROR` line to the Postgres log for every query. That rollback is intentional: a connection returned to the pool must not stay in a transaction the next caller did not open.
 
-Read tools reject these functions, including schema-qualified and nested calls; the write tools treat them as reaching outside the database and ask the user every time, even in auto mode: `pg_read_file`, `pg_read_binary_file`, `pg_ls_*`, `pg_stat_file`, `pg_file_*`, `pg_logdir_ls`, `lo_*`, `loread`, `lowrite`, `dblink*`, `set_config`, `pg_sleep*`, and the XML helpers that execute a query string (`query_to_xml`, `table_to_xml`, `schema_to_xml`, `database_to_xml`, `cursor_to_xml`, including `*_and_xmlschema`). `pg_terminate_backend`, `pg_cancel_backend` and `pg_reload_conf` need admin mode to run unasked in auto mode.
+Every check reads the whole parse tree. A statement that cannot be parsed, is nested too deeply, or holds something this version does not know is refused by the read tools, and asks every time in the write tools. If the user approves it, only the row count comes back, because masking cannot follow it.
+
+`deny_tables`, `deny_schemas` and the schema allowlist apply to every table a read statement names. A name without a schema is taken as `public`, and is refused if `deny_tables` names a table called the same in any schema. A `WITH` query may not share a denied table's name.
+
+Read tools reject these functions, including schema-qualified and nested calls; the write tools treat them as reaching outside the database and ask the user every time, even in auto mode: `pg_read_file`, `pg_read_binary_file`, `pg_ls_*`, `pg_stat_file`, `pg_file_*`, `pg_logdir_ls`, `lo_*`, `loread`, `lowrite`, `dblink*`, `set_config`, `pg_sleep*`, and functions that run SQL passed as a string: `ts_stat`, `crosstab*`, `connectby`, `xpath_table`, `ts_rewrite` with two arguments, and the XML helpers (`query_to_xml`, `table_to_xml`, `schema_to_xml`, `database_to_xml`, `cursor_to_xml`, including `*_and_xmlschema`). `pg_terminate_backend`, `pg_cancel_backend` and `pg_reload_conf` need admin mode to run unasked in auto mode.
 
 Before a statement runs, each call is resolved in `pg_proc`. A function outside `pg_catalog` is rejected by the read tools (and asks every time in the write tools) when it is `SECURITY DEFINER`, or when its body (followed a few calls deep) invokes a denied function. The body scan includes string literals and comments, so plpgsql `EXECUTE 'SELECT pg_read_file(…)'` is caught; a denied name that merely appears in a comment is also rejected, which is the intended trade-off. Unquoted names are folded to lowercase the way PostgreSQL resolves them. `LANGUAGE c` / `internal` bodies are rejected when the symbol itself is a denied name.
 
 Residual risks this does not close:
 
+- A name without a schema that `search_path` leads into a schema blocked as a whole (`deny_schemas`, or `auth.*` in `deny_tables`). Keep such schemas off the role's `search_path`.
+- Extension functions that run a query string and are not listed above.
 - Dynamic SQL that builds a denied name at runtime (`EXECUTE format('pg_read_%s', 'file')`). The body scan sees `format`, not `pg_read_file`.
 - A `LANGUAGE c` function whose symbol is not a denied name. Extensions such as PostGIS are not blanket-rejected; a hand-written C wrapper around file I/O would not be visible in `prosrc`.
 - Code invoked without a `FuncCall` node (some type input/output functions, operator classes).

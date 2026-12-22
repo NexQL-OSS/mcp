@@ -19,7 +19,7 @@ crates/
 ├── nexql-tools/    tool registry, schemas, executors
 ├── nexql-index/    dbindex port (builder, store, lexical, joins, embed)
 ├── nexql-conn/     connection resolution, pool, credentials
-└── nexql-policy/   access modes, allow/deny, PII, caps, audit
+└── nexql-policy/   access modes, allow/deny, PII, caps, SQL checks
 npm/                npx shim (per-platform optionalDependencies)
 mcpb/               one-click Claude Desktop bundle
 docs/               per-client setup, tool reference
@@ -144,6 +144,8 @@ max_rows = 200
 ```
 
 Full field reference: [docs/config.example.toml](docs/config.example.toml). Then run bare (`nexql-mcp`): it loads all saved profiles, starts on `default_profile`, and the assistant can switch between them. `nexql-mcp --profile prod` pins the server to that profile alone.
+
+Write table names with their schema when you use `deny_tables`: a name without one is refused if a denied table has the same name, because the connection's `search_path` could lead to it.
 
 **Test a connection** before wiring it into a client:
 

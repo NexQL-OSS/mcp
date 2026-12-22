@@ -20,6 +20,8 @@ password_command = "op read op://vault/pg/password"
 sslmode = "verify-full"
 access_mode = "read"
 schemas = ["public", "billing"]
+# `schema.table` or `schema.*`. A query that names a denied table without its
+# schema is refused too, so qualify table names that exist in two schemas.
 deny_tables = ["auth.*"]
 pii_columns = ["public.users.ssn", "public.users.email"]
 # Emails, phones, street addresses, people's names, dates of birth and IP

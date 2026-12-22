@@ -17,13 +17,13 @@
     "url": "https://github.com/NexQL-OSS/mcp",
     "source": "github"
   },
-  "version": "0.7.6",
+  "version": "0.7.7",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "nexql-mcp",
-      "version": "0.7.6",
+      "version": "0.7.7",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
@@ -54,7 +54,7 @@
       "registryType": "cargo",
       "registryBaseUrl": "https://crates.io",
       "identifier": "nexql-mcp",
-      "version": "0.7.6",
+      "version": "0.7.7",
       "transport": {
         "type": "stdio"
       },

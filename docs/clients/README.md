@@ -488,7 +488,7 @@ args = ["postgres://dev@localhost:5432/appdb"]
 
 ChatGPT's custom connectors (Developer mode) only talk to remote MCP servers over HTTPS, using SSE or streamable HTTP. ChatGPT can't start a local process, so there is no config file for `init` to write. Codex inside the ChatGPT desktop app is different: it reads `~/.codex/config.toml`, so use [`init codex`](#openai-codex-codex) for it.
 
-To reach nexql-mcp from ChatGPT chat, run it with `--http` (streamable HTTP at `/mcp`, port 8899 by default) and put it behind a public HTTPS URL, such as a TLS reverse proxy or a tunnel.
+To reach nexql-mcp from ChatGPT chat, run it with `--http` (streamable HTTP at `/mcp`, port 8899 by default) and put it behind a public HTTPS URL, such as a TLS reverse proxy or a tunnel. If the proxy or tunnel passes on the public host name, add it with `--http-allowed-host mcp.example.com`; otherwise requests get `403`.
 
 Authentication is the hard part. ChatGPT offers three options for a connector: OAuth, no authentication, or a mix of the two. It doesn't send a static bearer token or custom headers. nexql-mcp's `--http-token` checks `Authorization: Bearer <token>`, so ChatGPT gets `401` when a token is set. nexql-mcp also refuses to listen on a non-loopback address without a token. That leaves two options:
 

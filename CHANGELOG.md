@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.7] - Unreleased
+
+### Security
+- The SQL guard checks every part of a statement, and refuses one it cannot read completely.
+- `run_select` and the other read tools use a read-only transaction on every profile. Before, only profiles in read mode did.
+- SQL that cannot be parsed or is nested too deeply to check always asks for approval, also in auto mode, and returns a row count instead of rows.
+- An approval prompt sent back with "Proceed?" unticked is a no.
+- `--http` and the setup page check the `Host` and `Origin` headers. `--http-allowed-host` and `--http-allowed-origin` add names. Without them, a local server reached through another host name answers 403.
+
+### Changed
+- `crosstab`, `ts_stat`, `connectby`, `xpath_table` and two-argument `ts_rewrite`, which run a SQL string, are blocked in read tools. Use `execute_sql`, which asks first.
+- A table name without a schema is refused if a denied table has the same name. Add the schema. A `WITH` query with a denied table's name is refused too. Rename it.
+- `nextval()` and functions that write fail in `run_select` on write and admin profiles. Use `execute_sql`.
+- Without a token, the HTTP rate limit counts requests per client address.
+
+### Fixed
+- A statement with a very long operator chain no longer ends the server.
+- Sensitive columns inside a `VALUES` list are masked.
+- `--bind ::1` works.
+
+### Deprecated
+- `--http` without a token. 0.8 will require one.
+
+If a client's config names a fixed version (`nexql-mcp@0.7.6`), restarting it does not update it. Run `nexql-mcp setup` again or change the version.
+
 ## [0.7.6] - 2026-12-21
 
 ### Fixed

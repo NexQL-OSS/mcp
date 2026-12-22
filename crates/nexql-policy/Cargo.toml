@@ -9,7 +9,7 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 rust-version.workspace = true
-description = "Access modes, allow/deny, PII, caps, timeouts, audit"
+description = "Access modes, allow/deny, PII, caps, timeouts, SQL checks"
 
 [dependencies]
 pg_query = { workspace = true }
