@@ -42,7 +42,7 @@ pub const MCP_SERVER_INSTRUCTIONS: &str = "\
 NexQL exposes the REAL, live-indexed schema of the connected Postgres database.
 Never invent or assume table, view, or column names from prior knowledge or naming conventions.
 Before writing any SQL (run_select / explain_query), ground it in the actual schema:
-  1. search_schema with the user's words to find candidate tables and views.
+  1. inspect_or_search with the user's words to find candidate tables and views.
   2. describe_object on each table/view you will use, to confirm exact columns and types.
   3. get_join_path if the query spans tables and the join is not obvious from foreign keys.
   4. run_select.

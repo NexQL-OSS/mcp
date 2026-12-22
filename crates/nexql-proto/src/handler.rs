@@ -332,6 +332,12 @@ impl McpHandler {
                     "description": t.description,
                     "inputSchema": t.input_schema,
                 });
+                if !t.title.is_empty() {
+                    tool["title"] = json!(t.title);
+                }
+                if let Some(schema) = t.output_schema {
+                    tool["outputSchema"] = schema;
+                }
                 if let Some(annotations) = t.annotations {
                     tool["annotations"] = serde_json::to_value(annotations).unwrap_or(Value::Null);
                 }
@@ -667,6 +673,8 @@ mod tests {
         async fn list_tools(&self) -> Vec<ToolDescriptor> {
             vec![ToolDescriptor {
                 name: "ping_tool".into(),
+                title: "Ping the server".into(),
+                output_schema: Some(json!({"type": "object"})),
                 description: "test".into(),
                 input_schema: json!({"type":"object","properties":{}}),
                 annotations: None,
@@ -680,6 +688,18 @@ mod tests {
                 is_error: false,
             }
         }
+    }
+
+    #[tokio::test]
+    async fn tools_list_sends_title_and_output_schema() {
+        let handler = McpHandler::new(Arc::new(FakeTools));
+        let response = handler
+            .handle_json(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+            .await
+            .expect("a request gets a response");
+        let tool = response.result.expect("result")["tools"][0].clone();
+        assert_eq!(tool["title"], "Ping the server");
+        assert_eq!(tool["outputSchema"], json!({"type": "object"}));
     }
 
     struct EmptyResources;

@@ -131,7 +131,7 @@ RESP="$(
     printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
     printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_schemas","arguments":{}}}'
-    printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_schema","arguments":{"query":"user"}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inspect_or_search","arguments":{"query":"user"}}}'
     printf '%s\n' '{"jsonrpc":"2.0","id":5,"method":"prompts/list"}'
     printf '%s\n' '{"jsonrpc":"2.0","id":6,"method":"resources/list"}'
   } | "$BIN" "$URL" 2>/dev/null
@@ -164,7 +164,7 @@ need(1, lambda r: r.get("protocolVersion") and "tools" in (r.get("capabilities")
 need(2, lambda r: isinstance(r.get("tools"), list) and len(r["tools"]) >= 12, "tools/list")
 need(3, lambda r: True, "list_schemas")
 # search may be empty if index empty, but call must succeed
-need(4, lambda r: "content" in r or True, "search_schema")
+need(4, lambda r: "content" in r or True, "inspect_or_search")
 need(5, lambda r: isinstance(r.get("prompts"), list) and len(r["prompts"]) >= 4, "prompts/list")
 need(6, lambda r: "resources" in r, "resources/list")
 print(f"tools advertised: {len(by_id[2]['result']['tools'])}")

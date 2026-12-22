@@ -84,6 +84,7 @@ pub enum ToolsOption {
     Query,
     Dba,
     Meta,
+    Core,
 }
 
 impl ToolsOption {
@@ -96,6 +97,10 @@ impl ToolsOption {
             Self::Query => "Query (read-only query & catalog search)".to_string(),
             Self::Dba => "DBA (monitoring, admin & maintenance)".to_string(),
             Self::Meta => "Meta (schema introspection & indexing)".to_string(),
+            Self::Core => format!(
+                "Core ({} tools, for small contexts)",
+                nexql_tools::ToolName::CORE_PROFILE.len()
+            ),
         }
     }
 
@@ -105,6 +110,7 @@ impl ToolsOption {
             Self::Query => "query",
             Self::Dba => "dba",
             Self::Meta => "meta",
+            Self::Core => "core",
         }
     }
 }
@@ -281,7 +287,8 @@ impl OnboardingApp {
                 }
                 2 => {
                     self.tools_option = match self.tools_option {
-                        ToolsOption::Full => ToolsOption::Meta,
+                        ToolsOption::Full => ToolsOption::Core,
+                        ToolsOption::Core => ToolsOption::Meta,
                         ToolsOption::Query => ToolsOption::Full,
                         ToolsOption::Dba => ToolsOption::Query,
                         ToolsOption::Meta => ToolsOption::Dba,
@@ -309,7 +316,8 @@ impl OnboardingApp {
                         ToolsOption::Full => ToolsOption::Query,
                         ToolsOption::Query => ToolsOption::Dba,
                         ToolsOption::Dba => ToolsOption::Meta,
-                        ToolsOption::Meta => ToolsOption::Full,
+                        ToolsOption::Meta => ToolsOption::Core,
+                        ToolsOption::Core => ToolsOption::Full,
                     };
                 }
                 3 => {
@@ -868,7 +876,7 @@ fn draw_connection(frame: &mut Frame, app: &OnboardingApp, area: Rect) {
             ),
         ]),
         Line::from(Span::styled(
-            "Use ← / → arrows to cycle tool profiles (full/query/dba/meta)",
+            "Use ← / → arrows to cycle tool profiles (full/query/dba/meta/core)",
             Style::default().fg(Color::DarkGray),
         )),
     ])

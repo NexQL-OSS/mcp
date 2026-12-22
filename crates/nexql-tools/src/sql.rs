@@ -631,8 +631,12 @@ LIMIT {capped}
 
 /// Unused indexes: `idx_scan = 0`, excluding PK / UNIQUE / constraint-backed
 /// (matches Pro `DashboardData` unusedIndexes query).
-pub fn find_unused_indexes(limit: u32) -> String {
+/// `table` must come from `parse_ref`, which limits it to identifier characters.
+pub fn find_unused_indexes(limit: u32, table: Option<(&str, &str)>) -> String {
     let capped = clamp_report_limit(limit);
+    let only = table.map_or_else(String::new, |(schema, name)| {
+        format!("\n  AND s.schemaname = '{schema}' AND s.relname = '{name}'")
+    });
     format!(
         r#"
 SELECT s.schemaname || '.' || s.indexrelname AS index_name,
@@ -649,7 +653,7 @@ WHERE s.idx_scan = 0
   AND s.schemaname NOT IN ('pg_catalog', 'information_schema')
   AND c.oid IS NULL
   AND NOT i.indisprimary
-  AND NOT i.indisunique
+  AND NOT i.indisunique{only}
 ORDER BY raw_size DESC
 LIMIT {capped}
 "#

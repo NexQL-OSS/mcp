@@ -59,6 +59,7 @@ impl EmbeddingsMode {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 enum CliToolProfile {
+    Core,
     #[default]
     Query,
     Dba,
@@ -69,6 +70,7 @@ enum CliToolProfile {
 impl From<CliToolProfile> for nexql_tools::ToolProfile {
     fn from(p: CliToolProfile) -> Self {
         match p {
+            CliToolProfile::Core => nexql_tools::ToolProfile::Core,
             CliToolProfile::Query => nexql_tools::ToolProfile::Query,
             CliToolProfile::Dba => nexql_tools::ToolProfile::Dba,
             CliToolProfile::Meta => nexql_tools::ToolProfile::Meta,
@@ -97,20 +99,21 @@ struct Cli {
     #[command(flatten)]
     access: AccessArgs,
 
-    /// Local MiniLM embeddings for index build + semantic search_schema (RRF).
+    /// Local MiniLM embeddings for index build + semantic schema search (RRF).
     /// Env: `NEXQL_MCP_EMBEDDINGS=off|local` (default off).
     #[arg(long, value_enum, default_value_t = EmbeddingsMode::Off, env = "NEXQL_MCP_EMBEDDINGS")]
     embeddings: EmbeddingsMode,
 
-    /// Tool surface profile: query (core query/discovery), dba (monitoring/admin), full (all tools).
-    /// Env: `NEXQL_MCP_TOOLS=query|dba|meta|full` (default query).
+    /// Tool surface profile: core (smallest), query (query/discovery), dba (monitoring/admin), full.
+    /// Env: `NEXQL_MCP_TOOLS=core|query|dba|meta|full` (default query).
     #[arg(
         long,
         value_enum,
         default_value_t = CliToolProfile::Query,
         env = "NEXQL_MCP_TOOLS",
         long_help = format!(
-            "Tool surface profile: query (core query/discovery, {} tools), dba (monitoring/admin), meta (minimal + discover_tools), full (all {} tools).\nWrite and admin tools are listed in any access mode; a call beyond the connection's mode asks you first.\nEnv: `NEXQL_MCP_TOOLS=query|dba|meta|full` (default query).",
+            "Tool surface profile: core (small contexts, {} tools), query (query/discovery, {} tools), dba (monitoring/admin), meta (discovery + discover_tools), full (all {} tools).\nIt limits what is listed, not what a connection's access mode allows.\nEnv: `NEXQL_MCP_TOOLS=core|query|dba|meta|full` (default query).",
+            nexql_tools::ToolName::CORE_PROFILE.len(),
             nexql_tools::ToolName::QUERY_PROFILE.len(),
             nexql_tools::ToolName::ACTIVE.len(),
         )
@@ -581,6 +584,8 @@ impl ToolBackend for RouterBackend {
                 let h = s.name.hints();
                 ToolDescriptor {
                     name: s.name.as_str().to_string(),
+                    title: s.title.to_string(),
+                    output_schema: s.output_schema.clone(),
                     description: s.description.to_string(),
                     input_schema: s.input_schema.clone(),
                     annotations: Some(ToolAnnotations {
@@ -2958,10 +2963,11 @@ async fn run_diff_cmd(
     if migration {
         let outcome = router
             .call(
-                "generate_migration",
+                "schema_diff",
                 json!({
                     "sourceSchema": source_schema,
-                    "targetSchema": target_schema
+                    "targetSchema": target_schema,
+                    "output": "migration"
                 }),
             )
             .await;

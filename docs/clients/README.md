@@ -19,7 +19,7 @@ Supported clients: `claude` | `claude-desktop` | `claude-code` | `cursor` | `vsc
 
 ChatGPT (chat, not Codex) can't launch local servers, so it has no `init` target. See [ChatGPT](#chatgpt-no-init-target).
 
-**Context-window budget:** add `--tools query|dba|meta|full` (env `NEXQL_MCP_TOOLS`) to any of the commands above to restrict which tools are advertised to the client — advisory only, not a security boundary (that's `access_mode`). See [README.md § Tool surface / context budget](../README.md#tool-surface--context-budget).
+**Context-window budget:** add `--tools core|query|dba|meta|full` (env `NEXQL_MCP_TOOLS`) to any of the commands above to restrict which tools are advertised to the client — advisory only, not a security boundary (that's `access_mode`). See [README.md § Tool surface / context budget](../README.md#tool-surface--context-budget).
 
 ---
 

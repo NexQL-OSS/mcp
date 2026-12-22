@@ -97,7 +97,7 @@ const PROMPTS: &[PromptDef] = &[
             [
                 "Identify and improve the slowest queries in the connected database:",
                 "1. Run the slow_queries tool to get the top statements by mean execution time.",
-                "2. For each of the top 3 offenders, run deep_plan_analysis on the query text to get plan metrics and bottlenecks.",
+                "2. For each of the top 3 offenders, run explain_query with deep: true and analyze: true on the query text to get plan metrics and bottlenecks.",
                 "3. Before proposing any index, verify the referenced tables and columns exist using describe_object.",
                 "Deliver: for each slow query — the bottleneck (seq scan, spill, misestimate), a proposed fix (CREATE INDEX CONCURRENTLY statement or query rewrite), and the expected impact.",
             ]
@@ -116,7 +116,7 @@ const PROMPTS: &[PromptDef] = &[
             let topic = args.get("topic").map(String::as_str).unwrap_or("");
             [
                 format!("Explore the database schema related to: {topic}"),
-                "1. Run search_schema with the topic to find relevant tables, views, and functions.".into(),
+                "1. Run inspect_or_search with the topic to find relevant tables, views, and functions.".into(),
                 "2. Run describe_object on each of the top hits to get columns, keys, and indexes.".into(),
                 "3. Run get_join_path between related tables to understand how they connect.".into(),
                 "Deliver a schema summary: the core tables with their purpose, key columns, relationships (as a join diagram in text), and any views or functions that operate on them.".into(),
@@ -151,8 +151,8 @@ const PROMPTS: &[PromptDef] = &[
             let change = args.get("change").map(String::as_str).unwrap_or("");
             [
                 format!("Draft a PostgreSQL migration for: {change}"),
-                "1. Use search_schema and describe_object to ground every table/column you will touch in the live index.".into(),
-                "2. If comparing two schemas, run schema_diff then generate_migration (read-only — emits SQL only).".into(),
+                "1. Use inspect_or_search and describe_object to ground every table/column you will touch in the live index.".into(),
+                "2. If comparing two schemas, run schema_diff, then schema_diff with output: \"migration\" (read-only — emits SQL only).".into(),
                 "3. Prefer non-blocking patterns (CREATE INDEX CONCURRENTLY, ADD COLUMN nullable first, backfill, then constrain).".into(),
                 "4. Produce up and down SQL as separate scripts, with a short risk note (locks, rewrite, invalid indexes).".into(),
                 "Do not run write SQL unless the session is --access-mode write|admin and the user explicitly asked to apply.".into(),
@@ -182,7 +182,7 @@ const PROMPTS: &[PromptDef] = &[
                 format!("Compare schema \"{source}\" to \"{target}\":"),
                 "1. Run schema_diff with sourceSchema and targetSchema.".into(),
                 "2. Summarize added/removed/changed tables and the highest-risk column/constraint changes.".into(),
-                "3. Optionally run generate_migration for review-only SQL (do not execute).".into(),
+                "3. Optionally run schema_diff with output: \"migration\" for review-only SQL (do not execute).".into(),
             ]
             .join("\n")
         },
@@ -200,8 +200,8 @@ const PROMPTS: &[PromptDef] = &[
             [
                 "Deep-dive this query plan:".to_owned(),
                 format!("```sql\n{sql}\n```"),
-                "1. Ground referenced objects with search_schema / describe_object.".into(),
-                "2. Run deep_plan_analysis (analyze=true) for severity-graded skew / CTE / function / subquery findings and parsed plan metrics.".into(),
+                "1. Ground referenced objects with inspect_or_search / describe_object.".into(),
+                "2. Run explain_query (deep: true, analyze: true) for severity-graded skew / CTE / function / subquery findings and parsed plan metrics.".into(),
                 "3. Cross-check with suggest_indexes; propose indexes or rewrites with evidence.".into(),
             ]
             .join("\n")
@@ -221,7 +221,7 @@ const PROMPTS: &[PromptDef] = &[
                 format!("Optimize table {table}:"),
                 "1. Run describe_object on the table to get columns, keys, and indexes.".into(),
                 "2. Run table_stats and index_usage for the same table.".into(),
-                "3. Cross-check with slow_queries / deep_plan_analysis for statements that hit this table.".into(),
+                "3. Cross-check with slow_queries / explain_query (deep: true) for statements that hit this table.".into(),
                 "Deliver: unused or redundant indexes, missing indexes (with CREATE INDEX CONCURRENTLY), and VACUUM/ANALYZE advice with evidence.".into(),
             ]
             .join("\n")
@@ -240,8 +240,8 @@ const PROMPTS: &[PromptDef] = &[
             [
                 "Explain and improve this query:".to_owned(),
                 format!("```sql\n{sql}\n```"),
-                "1. Ground every referenced object with describe_object / search_schema before commenting on columns.".into(),
-                "2. Run explain_query (and deep_plan_analysis if available) on the SQL.".into(),
+                "1. Ground every referenced object with describe_object / inspect_or_search before commenting on columns.".into(),
+                "2. Run explain_query, then explain_query with deep: true, on the SQL.".into(),
                 "3. Call out seq scans, misestimates, spills, and missing indexes; propose a rewritten query or index when justified.".into(),
             ]
             .join("\n")

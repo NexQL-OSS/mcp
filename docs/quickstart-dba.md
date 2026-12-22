@@ -25,8 +25,8 @@ nexql-mcp profile add prod \
 
 ## 2. Key Tools for DBAs
 
-- `orient`: compact overview of the whole database (tables, FK joins, enum values) for broad questions. For specific questions the model uses `search_schema` → `describe_object` → `run_select`.
-- `auto_tune_query`: Analyzes execution plan metrics and recommends targeted index creations.
+- `orient`: compact overview of the whole database (tables, FK joins, enum values) for broad questions. For specific questions the model uses `inspect_or_search` → `describe_object` → `run_select`.
+- `suggest_indexes` with `sql`: analyzes the query's execution plan and recommends indexes.
 - `suggest_indexes`: Detects high sequential-scan tables and unindexed foreign keys.
 - `check_ddl_safety`: Uses PostgreSQL AST parsing (`pg_query`) to inspect proposed DDL for locking risks (`AccessExclusiveLock`, missing `CONCURRENTLY`, table rewrites).
 - `get_slow_queries`: Fetches slow queries from `pg_stat_statements`.

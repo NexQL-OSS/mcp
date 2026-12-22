@@ -122,6 +122,8 @@ mod tests {
         async fn list_tools(&self) -> Vec<ToolDescriptor> {
             vec![ToolDescriptor {
                 name: "ping_tool".into(),
+                title: String::new(),
+                output_schema: None,
                 description: "test".into(),
                 input_schema: json!({"type":"object","properties":{}}),
                 annotations: None,

@@ -13,6 +13,7 @@ use nexql_conn::params_from_url;
 use nexql_index::IndexStore;
 use nexql_policy::{AccessMode, PolicyCaps};
 use nexql_tools::{ConnectionInfo, ToolRouter, ToolSession};
+use serde_json::Value;
 use tempfile::TempDir;
 
 pub struct TempPg {
@@ -243,4 +244,81 @@ pub async fn smoke_env() -> Option<SmokeEnv> {
         router,
         url,
     })
+}
+
+/// Check `value` against the part of JSON Schema the tool output schemas use.
+/// Any other keyword is an error, so a schema cannot pass by being ignored.
+#[allow(dead_code)]
+pub fn check_schema(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
+    let Some(schema) = schema.as_object() else {
+        return Err(format!("{at}: a schema must be an object"));
+    };
+    for (keyword, rule) in schema {
+        match keyword.as_str() {
+            "type" => {
+                let names: Vec<&str> = match rule {
+                    Value::String(name) => vec![name],
+                    Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
+                    _ => Vec::new(),
+                };
+                let fits = |name: &str| match name {
+                    "object" => value.is_object(),
+                    "array" => value.is_array(),
+                    "string" => value.is_string(),
+                    "boolean" => value.is_boolean(),
+                    "integer" => value.is_i64() || value.is_u64(),
+                    "number" => value.is_number(),
+                    "null" => value.is_null(),
+                    _ => false,
+                };
+                if !names.iter().any(|n| fits(n)) {
+                    return Err(format!("{at}: expected {rule}, got {value}"));
+                }
+            }
+            "required" => {
+                let names = rule
+                    .as_array()
+                    .ok_or_else(|| format!("{at}: bad required"))?;
+                if let Some(object) = value.as_object() {
+                    for name in names.iter().filter_map(Value::as_str) {
+                        if !object.contains_key(name) {
+                            return Err(format!("{at}: missing {name}"));
+                        }
+                    }
+                }
+            }
+            "properties" => {
+                let props = rule
+                    .as_object()
+                    .ok_or_else(|| format!("{at}: bad properties"))?;
+                for (name, sub) in props {
+                    if let Some(found) = value.get(name) {
+                        check_schema(sub, found, &format!("{at}.{name}"))?;
+                    }
+                }
+            }
+            "items" => {
+                if let Some(items) = value.as_array() {
+                    for (i, item) in items.iter().enumerate() {
+                        check_schema(rule, item, &format!("{at}[{i}]"))?;
+                    }
+                }
+            }
+            "anyOf" => {
+                let options = rule.as_array().ok_or_else(|| format!("{at}: bad anyOf"))?;
+                let errors: Vec<String> = options
+                    .iter()
+                    .filter_map(|sub| check_schema(sub, value, at).err())
+                    .collect();
+                if errors.len() == options.len() {
+                    return Err(format!(
+                        "{at}: no anyOf branch fits: {}",
+                        errors.join(" | ")
+                    ));
+                }
+            }
+            other => return Err(format!("{at}: unsupported schema keyword {other}")),
+        }
+    }
+    Ok(())
 }

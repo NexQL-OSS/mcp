@@ -791,15 +791,21 @@ pub async fn apply_ddl(
         let (connection_id, database) = session.active_context().await;
         session.mark_index_stale(&connection_id, &database);
     }
-    Ok(ToolOutcome::ok_json(json!({
+    let mut payload = json!({
         "dry_run": dry_run,
         "rolled_back": rolled_back,
         "rows_affected": rows_affected,
         "rows": [], // DDL has none. `execute_sql` returns rows, masked.
         "indexStale": !rolled_back,
         "approval": approved,
-    })))
+    });
+    if is_concurrent_index(sql)? {
+        payload["note"] = json!(CONCURRENT_INDEX_NOTE);
+    }
+    Ok(ToolOutcome::ok_json(payload))
 }
+
+const CONCURRENT_INDEX_NOTE: &str = "CREATE INDEX CONCURRENTLY runs outside a transaction.";
 
 /// `CREATE INDEX CONCURRENTLY` — must run outside a transaction.
 pub async fn create_index_concurrently(
@@ -829,7 +835,7 @@ pub async fn create_index_concurrently(
     Ok(ToolOutcome::ok_json(json!({
         "rows_affected": rows_affected,
         "rows": [],
-        "note": "CREATE INDEX CONCURRENTLY runs outside a transaction.",
+        "note": CONCURRENT_INDEX_NOTE,
         "indexStale": true,
     })))
 }

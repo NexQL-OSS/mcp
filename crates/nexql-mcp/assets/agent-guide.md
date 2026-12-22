@@ -105,7 +105,7 @@ Code, `/mcp` shows the server's state and `claude --debug` shows its stderr.
 | `No matching entry found in secure storage` | Password missing from the keyring (older builds lost it on Windows/macOS). | `profile set-password NAME`. |
 | `password authentication failed`, `no pg_hba.conf entry` | Wrong credentials, or the server wants TLS or another source address. | Retest with `--sslmode require`; check the user and host. |
 | `GLIBC_2.39 not found`, `npx: command not found` | Old Linux or no Node. | See the README's install fallbacks. |
-| Tools missing in the client | The `query` tool profile lists 21 tools; write and admin ones depend on access mode. | `NEXQL_MCP_TOOLS=full` (or `dba`) in the entry's `env`. |
+| Tools missing in the client | The default `query` tool profile lists 23 tools and leaves out the write and admin ones (`core` lists 13). | `NEXQL_MCP_TOOLS=full` (or `dba`, `core`) in the entry's `env`. |
 | A change is refused or waits | Read-only default or approval prompt. | Show the user the statement and let them approve. Do not edit `access_mode` to get around it. |
 
 Environment: `DATABASE_URL` / `POSTGRES_URL` in the client entry's `env` becomes the active

@@ -10,8 +10,30 @@ use crate::registry::{ToolName, ToolProfile};
 #[derive(Debug, Clone)]
 pub struct ToolSpec {
     pub name: ToolName,
+    pub title: &'static str,
     pub description: &'static str,
     pub input_schema: Value,
+    /// JSON Schema of `structuredContent` on success.
+    pub output_schema: Option<Value>,
+}
+
+/// What differs from tool to tool; the rest of a [`ToolSpec`] follows from the name.
+struct Def {
+    name: ToolName,
+    description: &'static str,
+    input_schema: Value,
+}
+
+fn specs(defs: Vec<Def>) -> Vec<ToolSpec> {
+    defs.into_iter()
+        .map(|def| ToolSpec {
+            name: def.name,
+            title: def.name.title(),
+            description: def.description,
+            input_schema: def.input_schema,
+            output_schema: Some(crate::output_schema::output_schema(def.name)),
+        })
+        .collect()
 }
 
 /// Tools filtered by the requested `ToolProfile`.
@@ -84,13 +106,13 @@ pub fn generate_mermaid_diagram_for_path(path_val: &Value) -> Option<String> {
 
 /// Phase 2 catalog tools (live Postgres; no index required).
 pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
-    vec![
-        ToolSpec {
+    specs(vec![
+        Def {
             name: ToolName::ListConnections,
             description: "List configured connection profiles (never includes passwords).",
             input_schema: object_schema(&[]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ListDatabases,
             description: "List databases available for a connection profile.",
             input_schema: object_schema(&[(
@@ -100,12 +122,12 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 "Name of a configured connection profile, as returned by list_connections. Defaults to the active connection.",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ListSchemas,
             description: "List non-system schemas in the currently selected database.",
             input_schema: object_schema(&[]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ListObjects,
             description: "List objects (tables, views, …) in a schema.",
             input_schema: object_schema(&[
@@ -141,12 +163,12 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::GetCurrentContext,
             description: "Return the active profile, database, access mode, and approval mode.",
             input_schema: object_schema(&[]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::SwitchConnection,
             description: "Switch the session to another connection profile / database.",
             input_schema: object_schema(&[
@@ -164,7 +186,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::RunSelect,
             description: "Run a read-only SELECT or WITH query. DML/DDL are rejected. Supports parameterized execution via `params` ($1, $2, …). Returns up to 50 rows by default; has_more says whether more exist, and total_count is included when the whole result fits (or with count: true).",
             input_schema: object_schema(&[
@@ -224,9 +246,9 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ExplainQuery,
-            description: "Run EXPLAIN (no ANALYZE execute) for a SELECT/WITH query.",
+            description: "Show the plan of a SELECT/WITH query (EXPLAIN, not executed). deep: true returns parsed plan metrics and graded findings; add analyze: true to execute the query, read-only, for actual timings.",
             input_schema: object_schema(&[
                 (
                     "sql",
@@ -246,11 +268,23 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                     false,
                     "Database to use instead of the current one, on connectionId or the active connection.",
                 ),
+                (
+                    "deep",
+                    "boolean",
+                    false,
+                    "Return parsed plan metrics and graded findings. Default false.",
+                ),
+                (
+                    "analyze",
+                    "boolean",
+                    false,
+                    "With deep: true, execute the query (read-only, rolled back) for actual timings. Default false.",
+                ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::DiscoverTools,
-            description: "Dynamically discover and inspect specialized MCP database tools by keyword query (e.g., 'locks', 'bloat', 'index') or category ('query', 'dba', 'write'). Use this when you need specialized tools beyond the core surface.",
+            description: "Find specialized database tools by keyword (e.g. \"locks\", \"bloat\", \"index\") or category (\"core\", \"query\", \"dba\", \"write\"). Use it when the listed tools are not enough.",
             input_schema: object_schema(&[
                 (
                     "query",
@@ -262,16 +296,16 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                     "category",
                     "string",
                     false,
-                    "Restrict to a tool category: \"query\", \"dba\", \"meta\", or \"write\".",
+                    "Restrict to a tool category: \"core\", \"query\", \"dba\", \"meta\", or \"write\".",
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::RunDoctor,
             description: "Run diagnostic health checks on active database connection, permissions, session guards, and index status.",
             input_schema: object_schema(&[]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::AddDatabase,
             description: "Connect another Postgres database for this session and save it as a read-only profile, without the password passing through the chat. Give the connection details; this opens a one-time page on the user's computer where they check those details and type the password themselves. Never ask the user to paste a password into the chat, and never put one in a shell command or file. Tell the user what the page is for, then call again with setupId to see whether they finished.",
             input_schema: object_schema(&[
@@ -310,9 +344,9 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::SetupConnection,
-            description: "Automatically detect or configure a database connection. Scans environment variables, workspace files, and local settings, eliciting missing credentials when supported.",
+            description: "Deprecated: use add_database. Detect or configure a database connection from environment variables, workspace files and local settings, and save it.",
             input_schema: object_schema(&[
                 ("name", "string", false, "Profile name to assign/detect."),
                 (
@@ -350,7 +384,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::SaveProfile,
             description: "Save or update a database connection profile in user configuration with atomic backup and dynamic session reload. Merges into the existing named profile by default — omitted fields are preserved, not cleared. Pass replace: true to wholesale-replace instead.",
             input_schema: object_schema(&[
@@ -408,7 +442,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::TestProfile,
             description: "Test a database connection profile or inline parameters and return server version, superuser status, and round-trip latency.",
             input_schema: object_schema(&[
@@ -457,9 +491,9 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ExportProfile,
-            description: "Export a secret-sanitized TOML configuration for team sharing (.nexql/config.toml) with all passwords and credentials stripped.",
+            description: "Deprecated: use the `nexql-mcp profile export` command. Export a secret-sanitized TOML configuration for team sharing with all passwords and credentials stripped.",
             input_schema: object_schema(&[(
                 "format",
                 "string",
@@ -467,9 +501,9 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 "Output format, currently only \"toml\" is supported (default).",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ImportProfile,
-            description: "Import a team configuration file (.nexql/config.toml) or TOML content into local user configuration.",
+            description: "Deprecated: use the `nexql-mcp profile import` command. Import a team configuration file (.nexql/config.toml) or TOML content into local user configuration.",
             input_schema: object_schema(&[
                 (
                     "content",
@@ -485,13 +519,13 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-    ]
+    ])
 }
 
 /// Phase 3 index tools (require `nexql-mcp index build`).
 pub fn phase3_index_tools() -> Vec<ToolSpec> {
-    vec![
-        ToolSpec {
+    specs(vec![
+        Def {
             name: ToolName::ResolveTarget,
             description: "Autonomously find which connection/database matches a user's hint (a database name, environment, host fragment) and/or an object hint (a table/view name), searching across ALL configured connections and their indexed schemas. Use it when the request names a database, environment, or object outside the current session context. When the match is unambiguous it switches the session context automatically and returns the resolved connection/database; only returns `ambiguous: true` with a candidate list when multiple equally-plausible matches exist, in which case surface those candidates to the user rather than guessing.",
             input_schema: object_schema(&[
@@ -509,9 +543,9 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::Orient,
-            description: "Compact overview of the whole database: tables and views with columns, primary key and row estimate, foreign-key joins, and enum values. Use it for broad questions (\"what's in this database?\"); for a specific question, search_schema is cheaper.",
+            description: "Compact overview of the whole database: tables and views with columns, primary key and row estimate, foreign-key joins, and enum values. Use it for broad questions (\"what's in this database?\"); for a specific question, inspect_or_search is cheaper.",
             input_schema: object_schema(&[(
                 "focus",
                 "string",
@@ -519,9 +553,9 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                 "Substring to filter tables/joins by ref (e.g. \"orders\"). Omit to summarize the whole indexed schema.",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::InspectOrSearch,
-            description: "Composite schema discovery: search by keywords and return matching objects with columns, keys, and row estimates in one call — replaces search_schema → describe_object chains.",
+            description: "Search the live, auto-indexed schema by keywords or natural language and return the matching tables, views and functions with columns, keys and row estimates. Start here before writing SQL; do not assume a table exists without finding it.",
             input_schema: object_schema(&[
                 (
                     "query",
@@ -543,7 +577,7 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::SearchAllDatabases,
             description: "Cross-database schema search: find which connection/database owns a table or view across every configured profile and every database it can connect to. Databases without a schema index are indexed on first search. Query a hit with run_select's `database` argument.",
             input_schema: object_schema(&[
@@ -567,9 +601,9 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::SearchSchema,
-            description: "Search the live, auto-indexed database schema using natural language or keywords to find tables, views, materialized views, and functions matching the query. Start here before writing SQL, then describe_object the tables you will use — do not assume a table exists without finding it here.",
+            description: "Deprecated: use inspect_or_search. Search the indexed schema by keywords and return matching object names with scores.",
             input_schema: object_schema(&[(
                 "query",
                 "string",
@@ -577,7 +611,7 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                 "Natural-language or keyword search, e.g. \"customer email\".",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::DescribeObject,
             description: "Get structural details of a specific database object (table, view, or materialized view) including columns, data types, constraints, and indexes.",
             input_schema: object_schema(&[
@@ -613,7 +647,7 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::GetJoinPath,
             description: "Find the shortest path of join relationships and foreign keys between two database tables.",
             input_schema: object_schema(&[
@@ -631,7 +665,7 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::SampleValues,
             description: "Retrieve a list of sample values from a specific table column to inspect its contents. Only works on read-only SELECT queries.",
             input_schema: object_schema(&[
@@ -649,9 +683,9 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::RebuildIndex,
-            description: "Rebuild the schema index for the active database connection.",
+            description: "Deprecated: use refresh_index with full: true. Rebuild the schema index for the active database connection.",
             input_schema: object_schema(&[(
                 "depth",
                 "string",
@@ -659,18 +693,31 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                 "Index scope: \"shallow\" (structure only) or \"full\" (structure + sample values). Default \"full\".",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::RefreshIndex,
-            description: "Refresh the schema index for the active database connection using previous build scope.",
-            input_schema: object_schema(&[]),
+            description: "Refresh the schema index of the active database with its previous build scope, or rebuild it from scratch with full: true.",
+            input_schema: object_schema(&[
+                (
+                    "full",
+                    "boolean",
+                    false,
+                    "Rebuild from scratch instead of refreshing. Needed when there is no index yet. Default false.",
+                ),
+                (
+                    "depth",
+                    "string",
+                    false,
+                    "With full: true, \"structure\" (default, same as \"shallow\") or \"profiles\" (same as \"full\": adds value profiles).",
+                ),
+            ]),
         },
-    ]
+    ])
 }
 
 /// Phase 4 monitoring / DDL tools (descriptions from ToolSpec.ts where available).
 pub fn phase4_tools() -> Vec<ToolSpec> {
-    vec![
-        ToolSpec {
+    specs(vec![
+        Def {
             name: ToolName::GetDdl,
             description: "Get the DDL / definition of a database object. Views, materialized views, functions, and indexes return their CREATE statement; tables return structured DDL (columns, constraints, indexes).",
             input_schema: object_schema(&[
@@ -700,7 +747,7 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::TableStats,
             description: "Get size, row-count, activity (scans, inserts/updates/deletes, dead tuples, vacuum/analyze times) and per-column statistics for a specific table.",
             input_schema: object_schema(&[
@@ -724,27 +771,41 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::IndexUsage,
-            description: "Get index usage statistics (scan counts, size, definition, type) for a specific table's indexes. Useful for finding unused or missing indexes.",
-            input_schema: object_schema(&[(
-                "table",
-                "string",
-                true,
-                "Table as \"schema.name\" (e.g. \"public.orders\").",
-            )]),
+            description: "Index usage statistics (scan counts, size, definition, type) for a table's indexes. With unused_only: true, list never-used indexes instead, across the database or for one table.",
+            input_schema: object_schema(&[
+                (
+                    "table",
+                    "string",
+                    false,
+                    "Table as \"schema.name\" (e.g. \"public.orders\"). Required unless unused_only is true.",
+                ),
+                (
+                    "unused_only",
+                    "boolean",
+                    false,
+                    "List indexes never scanned since statistics were reset. Default false.",
+                ),
+                (
+                    "limit",
+                    "number",
+                    false,
+                    "With unused_only, maximum number of indexes to return. Default 10.",
+                ),
+            ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ListRunningQueries,
             description: "List currently executing (non-idle) queries in the connected database with pid, user, state, wait events, and duration.",
             input_schema: object_schema(&[]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::FindBlockingLocks,
             description: "Find lock contention: which queries are blocked waiting on locks and which pids/queries are blocking them.",
             input_schema: object_schema(&[]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::SlowQueries,
             description: "List the slowest statements by mean execution time from pg_stat_statements (requires the extension; returns a hint if not installed).",
             input_schema: object_schema(&[(
@@ -754,29 +815,39 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                 "Maximum number of statements to return. Default 10.",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::DbHealthCheck,
-            description: "Run a database health overview: size/connection stats, cache hit ratio, tables with dead tuples needing vacuum, active connections, and blocking-lock count. Sections that fail are reported individually; partial results are still returned.",
-            input_schema: object_schema(&[]),
+            description: "Database health overview: size/connection stats, cache hit ratio, tables with dead tuples needing vacuum, active connections, and blocking locks. detail: \"full\" returns the live dashboard instead (top tables, object counts, active queries). Sections that fail are reported individually.",
+            input_schema: object_schema(&[(
+                "detail",
+                "string",
+                false,
+                "\"summary\" (default): health overview. \"full\": the live dashboard.",
+            )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::GetIndexStatus,
             description: "Return schema-index status for the active connection/database: indexed_at, fingerprint, object counts, and optional live fingerprint drift. Returns status:\"missing\" (not an error) if no index has been built yet.",
             input_schema: object_schema(&[]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ListExtensions,
-            description: "List installed PostgreSQL extensions (name, version, schema).",
+            description: "Deprecated: use server_settings with include: [\"extensions\"]. List installed PostgreSQL extensions (name, version, schema).",
             input_schema: object_schema(&[]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ServerSettings,
-            description: "Return key PostgreSQL server settings from pg_settings (memory, connections, timeouts, autovacuum, version).",
-            input_schema: object_schema(&[]),
+            description: "Key PostgreSQL server settings from pg_settings (memory, connections, timeouts, autovacuum, version). include: [\"extensions\"] also lists installed extensions.",
+            input_schema: object_schema(&[(
+                "include",
+                "array",
+                false,
+                "Extra sections to add to the result. Allowed: \"extensions\".",
+            )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::SuggestIndexes,
-            description: "Suggest indexes from high sequential-scan tables, unindexed FK columns, and optional pg_stat_statements / EXPLAIN plan heuristics. Pass sql to analyze a specific query plan.",
+            description: "Suggest indexes from high sequential-scan tables, unindexed FK columns and pg_stat_statements. With sql, also tune that query: returns its plan analysis and a summary, executing it read-only (EXPLAIN ANALYZE) unless analyze: false.",
             input_schema: object_schema(&[
                 (
                     "limit",
@@ -788,13 +859,19 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                     "sql",
                     "string",
                     false,
-                    "Optional SELECT/WITH statement whose plan should inform the suggestions.",
+                    "Optional SELECT/WITH statement to tune.",
+                ),
+                (
+                    "analyze",
+                    "boolean",
+                    false,
+                    "With sql, execute it (read-only, rolled back) for actual timings. Default true.",
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::FindUnusedIndexes,
-            description: "List indexes with idx_scan = 0 (never used since stats reset), excluding primary keys, unique indexes, and constraint-backed indexes.",
+            description: "Deprecated: use index_usage with unused_only: true. List indexes with idx_scan = 0 (never used since stats reset), excluding primary keys, unique indexes, and constraint-backed indexes.",
             input_schema: object_schema(&[(
                 "limit",
                 "number",
@@ -802,7 +879,7 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                 "Maximum number of indexes to return. Default 10.",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::BloatReport,
             description: "Approximate table bloat via dead-tuple ratio from pg_stat_user_tables (simplified estimate — not physical page bloat). Tables with >1000 dead tuples, ordered by bloat %.",
             input_schema: object_schema(&[(
@@ -812,7 +889,7 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                 "Maximum number of tables to return. Default 10.",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::FindMissingFks,
             description: "Find likely missing foreign keys: prefers schema-index join-graph inferred edges; falls back to catalog naming (*_id columns without an FK matching a PK).",
             input_schema: object_schema(&[(
@@ -822,13 +899,13 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                 "Maximum number of candidates to return. Default 20.",
             )]),
         },
-    ]
+    ])
 }
 
 /// Phase 4b read-only breadth (export / role introspection).
 pub fn phase4b_tools() -> Vec<ToolSpec> {
-    vec![
-        ToolSpec {
+    specs(vec![
+        Def {
             name: ToolName::ExportQuery,
             description: "Run a read-only SELECT/WITH and format results as CSV, JSON, or SQL INSERT statements. Honors max-row / max-char caps. For sqlinsert, pass table as schema.name.",
             input_schema: object_schema(&[
@@ -852,7 +929,7 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ListRoles,
             description: "List PostgreSQL roles (attributes). Pass role to get memberships and table privileges for one role.",
             input_schema: object_schema(&[(
@@ -862,14 +939,14 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
                 "Specific role name to inspect memberships/privileges for. Omit to list all roles.",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::DbDashboard,
-            description: "One-shot live metrics bundle: DB size/owner, connection-state breakdown, top tables by size, object counts, active queries, and blocking locks. Soft-fails per section.",
+            description: "Deprecated: use db_health_check with detail: \"full\". One-shot live metrics bundle: DB size/owner, connection-state breakdown, top tables by size, object counts, active queries, and blocking locks. Soft-fails per section.",
             input_schema: object_schema(&[]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::DeepPlanAnalysis,
-            description: "Run EXPLAIN (ANALYZE by default) and return parsed plan metrics (scan counts, bottlenecks, buffer stats) plus severity-graded findings: estimate skew, expensive function/CTE/subquery nodes, and recommendations. Set analyze=false for plan-only (no execution). The single query-plan-analysis tool — covers what separate explain_analyze/analyze_query_plan tools used to.",
+            description: "Deprecated: use explain_query with deep: true. Run EXPLAIN (ANALYZE by default) and return parsed plan metrics and severity-graded findings.",
             input_schema: object_schema(&[
                 (
                     "sql",
@@ -885,9 +962,9 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::SchemaDiff,
-            description: "Compare two schemas in the current database (or sourceSchema vs targetSchema). Returns structured table/column/constraint/index diffs. Read-only — does not apply changes.",
+            description: "Compare two schemas of the current database: table/column/constraint/index differences, or with output: \"migration\" the SQL that turns sourceSchema into targetSchema. Read-only: nothing is applied.",
             input_schema: object_schema(&[
                 (
                     "sourceSchema",
@@ -901,11 +978,17 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
                     true,
                     "Name of the schema to diff against the baseline, e.g. \"staging\".",
                 ),
+                (
+                    "output",
+                    "string",
+                    false,
+                    "\"diff\" (default): structured differences. \"migration\": SQL that turns sourceSchema into targetSchema.",
+                ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::GenerateMigration,
-            description: "Emit migration SQL to evolve sourceSchema toward targetSchema (from a live schema_diff). Read-only — returns SQL text, never executes it. Destructive drops are commented out.",
+            description: "Deprecated: use schema_diff with output: \"migration\". Emit migration SQL to evolve sourceSchema toward targetSchema. Read-only: returns SQL text, never executes it. Destructive drops are commented out.",
             input_schema: object_schema(&[
                 (
                     "sourceSchema",
@@ -921,9 +1004,9 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::AutoTuneQuery,
-            description: "Autonomous query tuner: executes EXPLAIN ANALYZE, checks table statistics, evaluates missing indexes, and outputs step-by-step performance tuning recommendations.",
+            description: "Deprecated: use suggest_indexes with sql. Runs EXPLAIN ANALYZE on the query and returns the plan, index suggestions and a summary.",
             input_schema: object_schema(&[(
                 "sql",
                 "string",
@@ -931,7 +1014,7 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
                 "A single SELECT or WITH statement to tune. It executes for real.",
             )]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::CheckDdlSafety,
             description: "Safety guard for migration DDL: inspects SQL for dangerous exclusive locks (e.g. non-concurrent index builds, column drops, table rewrites) and outputs risk scores and safe zero-downtime alternatives.",
             input_schema: object_schema(&[(
@@ -941,13 +1024,13 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
                 "One or more DDL statements to inspect for locking risk. Not executed.",
             )]),
         },
-    ]
+    ])
 }
 
 /// Phase 9 write/admin tools (always listed; access-gated at dispatch).
 pub fn phase9_write_tools() -> Vec<ToolSpec> {
-    vec![
-        ToolSpec {
+    specs(vec![
+        Def {
             name: ToolName::ExecuteSql,
             description: "Run any SQL the connected role could run in psql: DML, DDL, maintenance, several statements. Reads run at once. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode). Runs in one transaction (dry_run=true rolls back; errors always roll back), except statements that cannot (VACUUM, CONCURRENTLY, CREATE DATABASE, your own BEGIN/COMMIT), which run in autocommit.",
             input_schema: object_schema(&[
@@ -978,7 +1061,7 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::EditRow,
             description: "Structured insert, update, or delete by primary key. The server builds parameterized SQL — pass table (schema.name), action, values, and pk for update/delete. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
             input_schema: object_schema(&[
@@ -1021,7 +1104,7 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ImportData,
             description: "Batch INSERT rows from a JSON array of objects into a table. Optional columns array fixes column order; otherwise keys from the first row are used. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
             input_schema: object_schema(&[
@@ -1046,9 +1129,9 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::ApplyDdl,
-            description: "Apply a DDL statement (CREATE, ALTER, DROP, TRUNCATE, GRANT, CREATE DATABASE, …). Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode). The prompt includes check_ddl_safety's findings. Runs in a transaction (dry_run=true rolls back), except statements that cannot, such as CREATE/DROP DATABASE.",
+            description: "Apply a DDL statement (CREATE, ALTER, DROP, TRUNCATE, GRANT, CREATE DATABASE, …). Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode). The prompt includes check_ddl_safety's findings. Runs in a transaction (dry_run=true rolls back), except statements that cannot, such as CREATE INDEX CONCURRENTLY or CREATE/DROP DATABASE.",
             input_schema: object_schema(&[
                 ("sql", "string", true, "A single DDL statement to apply."),
                 (
@@ -1077,9 +1160,9 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::CreateIndexConcurrently,
-            description: "Run CREATE INDEX CONCURRENTLY outside a transaction (non-blocking index build). Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
+            description: "Deprecated: use apply_ddl. Run CREATE INDEX CONCURRENTLY outside a transaction (non-blocking index build). Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
             input_schema: object_schema(&[
                 (
                     "sql",
@@ -1095,7 +1178,7 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::RunMaintenance,
             description: "Run VACUUM, ANALYZE, or REINDEX outside a transaction. Optional table (schema.name); vacuum supports full=true. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
             input_schema: object_schema(&[
@@ -1125,7 +1208,7 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        ToolSpec {
+        Def {
             name: ToolName::TerminateQuery,
             description: "Cancel (pg_cancel_backend) or force-terminate (pg_terminate_backend) a backend by pid. Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode). A superuser's backend always asks, even in auto mode. Refuses only the current session's own backend.",
             input_schema: object_schema(&[
@@ -1149,7 +1232,7 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-    ]
+    ])
 }
 
 /// Full tools/list surface for the current phase (catalog + index + Phase 4 + 4b + 9).
@@ -1165,7 +1248,7 @@ pub fn active_tools() -> Vec<ToolSpec> {
 
 /// `set_approval_mode`: how the agent runs (prompt / auto / turbo).
 pub fn approval_tools() -> Vec<ToolSpec> {
-    vec![ToolSpec {
+    specs(vec![Def {
         name: ToolName::SetApprovalMode,
         description: "Tell the server how the agent is running. Use \"auto\" or \"turbo\" when you run without asking the user each step: the server asks the user once, and if they agree, writes and schema changes within the connection's access mode stop asking for the rest of this session. Statements that need more access, or reach outside the database, still ask. \"prompt\" (default) asks every time.",
         input_schema: object_schema(&[(
@@ -1174,7 +1257,7 @@ pub fn approval_tools() -> Vec<ToolSpec> {
             true,
             "\"prompt\", \"auto\" or \"turbo\" (turbo is the same as auto).",
         )]),
-    }]
+    }])
 }
 
 /// JSON Schema fragment for array-typed tool parameters.
@@ -1182,6 +1265,7 @@ pub fn approval_tools() -> Vec<ToolSpec> {
 fn array_items_schema(prop_name: &str) -> Value {
     match prop_name {
         "columns" => json!({ "type": "string" }),
+        "include" => json!({ "type": "string", "enum": ["extensions"] }),
         "rows" => json!({
             "type": "object",
             "additionalProperties": true
@@ -1310,7 +1394,10 @@ mod tests {
         assert_eq!(query_specs.len(), 23);
 
         let dba_specs = tools_for_profile(ToolProfile::Dba);
-        assert_eq!(dba_specs.len(), 28);
+        assert_eq!(dba_specs.len(), 29);
+
+        let core_specs = tools_for_profile(ToolProfile::Core);
+        assert_eq!(core_specs.len(), 13);
 
         let meta_specs = tools_for_profile(ToolProfile::Meta);
         assert_eq!(meta_specs.len(), 15);

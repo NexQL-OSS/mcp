@@ -6,7 +6,7 @@
 mod common;
 
 use common::smoke_env;
-use nexql_tools::ToolName;
+use nexql_tools::{ToolName, ToolOutcome, ToolRouter};
 use serde_json::{Value, json};
 
 /// Whether the tool call must succeed or only needs a structured response.
@@ -454,4 +454,315 @@ async fn completion_values_are_strings() {
         serde_json::to_value(result).unwrap(),
         serde_json::json!({"values": ["public.users"], "total": 1, "hasMore": false})
     );
+}
+
+#[test]
+fn every_tool_has_a_title_hints_and_an_output_schema() {
+    use nexql_tools::schema::active_tools;
+    for tool in active_tools() {
+        let name = tool.name.as_str();
+        assert!(
+            !tool.title.is_empty() && tool.title != name,
+            "{name}: title"
+        );
+        let hints = tool.name.hints();
+        assert!(
+            !(hints.read_only && hints.destructive),
+            "{name}: read-only tools cannot be destructive"
+        );
+        let schema = tool.output_schema.as_ref().expect(name);
+        assert_eq!(schema["type"], "object", "{name}");
+        assert!(schema.get("additionalProperties").is_none(), "{name}");
+        assert_eq!(
+            tool.description.starts_with("Deprecated: use "),
+            tool.name.deprecation().is_some(),
+            "{name}: {}",
+            tool.description
+        );
+    }
+}
+
+#[test]
+fn the_schema_checker_rejects_what_does_not_fit() {
+    let schema = json!({
+        "type": "object",
+        "required": ["n"],
+        "properties": { "n": { "type": "integer" } },
+    });
+    assert!(common::check_schema(&schema, &json!({"n": 1}), "$").is_ok());
+    assert!(common::check_schema(&schema, &json!({"n": "1"}), "$").is_err());
+    assert!(common::check_schema(&schema, &json!({}), "$").is_err());
+    let any = json!({ "anyOf": [schema, { "type": "array" }] });
+    assert!(common::check_schema(&any, &json!([]), "$").is_ok());
+    assert!(common::check_schema(&any, &json!("x"), "$").is_err());
+}
+
+/// Run one call and, when it succeeds, check the result against the tool's
+/// output schema.
+async fn checked_call(router: &ToolRouter, name: &str, args: Value, failures: &mut Vec<String>) {
+    let out = router.call(name, args.clone()).await;
+    if out.is_error {
+        failures.push(format!("{name} {args}: {}", out.text));
+        return;
+    }
+    check_output(name, &args, &out, failures);
+}
+
+fn check_output(name: &str, args: &Value, out: &ToolOutcome, failures: &mut Vec<String>) {
+    let tool = ToolName::parse(name).expect("known tool");
+    let schema = nexql_tools::active_tools()
+        .into_iter()
+        .find(|t| t.name == tool)
+        .and_then(|t| t.output_schema)
+        .expect("output schema");
+    let Some(structured) = out.structured.as_ref() else {
+        failures.push(format!("{name} {args}: no structuredContent"));
+        return;
+    };
+    if let Err(e) = common::check_schema(&schema, structured, "$") {
+        failures.push(format!("{name} {args}: {e}\n  {structured}"));
+    }
+    if structured.get("deprecated").and_then(Value::as_str) != tool.deprecation() {
+        failures.push(format!("{name} {args}: wrong deprecated note"));
+    }
+}
+
+/// Tools whose result changes shape with arguments or data.
+#[tokio::test]
+async fn every_result_shape_fits_its_output_schema() {
+    let Some(env) = smoke_env().await else {
+        eprintln!("skip: initdb/postgres unavailable or index build failed");
+        return;
+    };
+    let params = nexql_conn::params_from_url(&env.url).unwrap();
+    let client = nexql_conn::connect_once(&params).await.unwrap();
+    client
+        .batch_execute(
+            "CREATE VIEW public.user_emails AS SELECT email FROM public.users;
+             CREATE FUNCTION public.one() RETURNS int LANGUAGE sql AS 'SELECT 1';
+             CREATE SCHEMA empty_schema;
+             CREATE TABLE public.notes (id bigint PRIMARY KEY, body text);
+             INSERT INTO public.notes VALUES (1, 'first');
+             INSERT INTO public.users (email) VALUES ('a@test.example');",
+        )
+        .await
+        .unwrap();
+
+    let none = "SELECT 1 AS n WHERE false";
+    let two = "SELECT g AS n, NULL::text AS gone FROM generate_series(1, 2) g";
+    let mut calls = vec![
+        ("run_select", json!({ "sql": two })),
+        (
+            "run_select",
+            json!({ "sql": two, "limit": 1, "count": true }),
+        ),
+        ("run_select", json!({ "sql": "SHOW search_path" })),
+        (
+            "run_select",
+            json!({ "sql": "SELECT repeat('x', 200000) AS big" }),
+        ),
+        ("explain_query", json!({ "sql": two })),
+        ("explain_query", json!({ "sql": two, "deep": true })),
+        (
+            "explain_query",
+            json!({ "sql": two, "deep": true, "analyze": true }),
+        ),
+        (
+            "get_ddl",
+            json!({ "object": "public.user_emails", "kind": "view" }),
+        ),
+        (
+            "get_ddl",
+            json!({ "object": "public.one", "kind": "function" }),
+        ),
+        (
+            "get_ddl",
+            json!({ "object": "public.users_pkey", "kind": "index" }),
+        ),
+        ("index_usage", json!({ "table": "public.user_emails" })),
+        ("index_usage", json!({ "unused_only": true })),
+        (
+            "index_usage",
+            json!({ "unused_only": true, "table": "public.users" }),
+        ),
+        ("db_health_check", json!({ "detail": "full" })),
+        ("server_settings", json!({ "include": ["extensions"] })),
+        (
+            "refresh_index",
+            json!({ "full": true, "depth": "profiles" }),
+        ),
+        ("suggest_indexes", json!({ "sql": two, "analyze": false })),
+        ("suggest_indexes", json!({ "sql": two })),
+        (
+            "schema_diff",
+            json!({ "sourceSchema": "public", "targetSchema": "staging", "output": "migration" }),
+        ),
+        ("list_objects", json!({ "schema": "empty_schema" })),
+        ("list_objects", json!({ "schema": "public" })),
+        ("list_roles", json!({ "role": "spike" })),
+        ("export_query", json!({ "sql": two })),
+        ("export_query", json!({ "sql": none, "format": "json" })),
+        (
+            "export_query",
+            json!({ "sql": two, "format": "sqlinsert", "table": "public.users" }),
+        ),
+        ("export_profile", json!({ "format": "project" })),
+        ("add_database", json!({})),
+        (
+            "test_profile",
+            json!({ "url": "postgres://nobody@127.0.0.1:1/none" }),
+        ),
+        ("search_schema", json!({ "query": "" })),
+        ("inspect_or_search", json!({ "query": "zzzz_nothing" })),
+        (
+            "describe_object",
+            json!({ "table": "public.orders", "resolve_refs": true }),
+        ),
+        (
+            "get_join_path",
+            json!({ "from": "public.users", "to": "public.users" }),
+        ),
+        ("discover_tools", json!({ "query": "zzzz_nothing" })),
+        ("discover_tools", json!({ "category": "core" })),
+        ("resolve_target", json!({ "hint": "zzzz_nothing" })),
+        (
+            "execute_sql",
+            json!({ "sql": "SELECT id FROM public.users" }),
+        ),
+        (
+            "execute_sql",
+            json!({
+                "sql": "UPDATE public.users SET email = 'x' WHERE email = 'none'",
+                "approved_by_user": true
+            }),
+        ),
+        (
+            "edit_row",
+            json!({
+                "table": "public.notes", "action": "update", "pk": { "id": 1 },
+                "values": { "body": "second" }, "dry_run": true
+            }),
+        ),
+        (
+            "edit_row",
+            json!({ "table": "public.notes", "action": "delete", "pk": { "id": 1 }, "dry_run": true }),
+        ),
+        (
+            "import_data",
+            json!({
+                "table": "public.users", "rows": [{ "email": "c@test.example" }],
+                "approved_by_user": true
+            }),
+        ),
+        (
+            "apply_ddl",
+            json!({
+                "sql": "CREATE INDEX CONCURRENTLY users_email_ddl ON public.users (email)",
+                "approved_by_user": true
+            }),
+        ),
+        (
+            "check_ddl_safety",
+            json!({ "ddl": "CREATE INDEX CONCURRENTLY x ON public.users (email)" }),
+        ),
+    ];
+    for format in ["compact", "json", "markdown", "csv"] {
+        for sql in [two, none] {
+            calls.push(("run_select", json!({ "sql": sql, "format": format })));
+        }
+    }
+
+    let mut failures = Vec::new();
+    // Every tool once, as in the minimal-call table, then the variations.
+    for case in all_tool_cases(&env.url) {
+        let out = env.router.call(case.name, case.args.clone()).await;
+        if !out.is_error {
+            check_output(case.name, &case.args, &out, &mut failures);
+        }
+    }
+    for (name, args) in calls {
+        checked_call(&env.router, name, args, &mut failures).await;
+    }
+
+    // No index yet, and no connection yet.
+    let empty = tempfile::TempDir::new().unwrap();
+    for store in [Some(nexql_index::IndexStore::new(empty.path())), None] {
+        let router = ToolRouter::with_index_store(env.router.session().clone(), store);
+        checked_call(&router, "get_index_status", json!({}), &mut failures).await;
+    }
+    let idle = ToolRouter::new(nexql_tools::ToolSession::empty());
+    for name in ["get_current_context", "list_connections"] {
+        // The config written by the calls above must not be loaded here.
+        unsafe { std::env::set_var("NEXQL_MCP_CONFIG", empty.path().join("none.toml")) };
+        checked_call(&idle, name, json!({}), &mut failures).await;
+    }
+
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[tokio::test]
+async fn unknown_argument_values_name_the_allowed_ones() {
+    let Some(env) = smoke_env().await else {
+        eprintln!("skip: initdb/postgres unavailable or index build failed");
+        return;
+    };
+    let schemas = json!({ "sourceSchema": "public", "targetSchema": "staging", "output": "sql" });
+    for (name, args, expected) in [
+        (
+            "index_usage",
+            json!({ "unused_only": "yes" }),
+            "true or false",
+        ),
+        (
+            "db_health_check",
+            json!({ "detail": "all" }),
+            "summary, full",
+        ),
+        (
+            "explain_query",
+            json!({ "sql": "SELECT 1", "deep": 1 }),
+            "true or false",
+        ),
+        (
+            "explain_query",
+            json!({ "sql": "SELECT 1", "deep": true, "analyze": "no" }),
+            "true or false",
+        ),
+        (
+            "explain_query",
+            json!({ "sql": "SELECT 1", "analyze": true }),
+            "deep: true",
+        ),
+        (
+            "suggest_indexes",
+            json!({ "sql": "SELECT 1", "analyze": "no" }),
+            "true or false",
+        ),
+        ("schema_diff", schemas, "diff, migration"),
+        (
+            "server_settings",
+            json!({ "include": ["roles"] }),
+            "\"extensions\"",
+        ),
+        (
+            "server_settings",
+            json!({ "include": "extensions" }),
+            "\"extensions\"",
+        ),
+        ("refresh_index", json!({ "full": "yes" }), "true or false"),
+        (
+            "refresh_index",
+            json!({ "full": true, "depth": "deep" }),
+            "structure, shallow, profiles, full",
+        ),
+        ("refresh_index", json!({ "depth": "full" }), "full: true"),
+    ] {
+        let out = env.router.call(name, args.clone()).await;
+        assert!(out.is_error, "{name} {args}: {}", out.text);
+        assert!(
+            out.text.contains("invalid arguments") && out.text.contains(expected),
+            "{name} {args}: {}",
+            out.text
+        );
+    }
 }

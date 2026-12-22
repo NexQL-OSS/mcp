@@ -10,7 +10,7 @@ cargo build -p nexql-mcp --release   # once
 ./scripts/local_mcp_smoke.sh
 ```
 
-Starts a throwaway Postgres (`initdb`), seeds `users`/`orders`, runs `doctor` + `index build`, then drives stdio JSON-RPC (`initialize`, `tools/list`, `list_schemas`, `search_schema`, `prompts/list`, `resources/list`).
+Starts a throwaway Postgres (`initdb`), seeds `users`/`orders`, runs `doctor` + `index build`, then drives stdio JSON-RPC (`initialize`, `tools/list`, `list_schemas`, `inspect_or_search`, `prompts/list`, `resources/list`).
 
 Reuse an existing database:
 

@@ -6,7 +6,7 @@ PostgreSQL over stdio.
 
 ## Start here
 
-For a question about specific data, the path is `search_schema` (with the user's
+For a question about specific data, the path is `inspect_or_search` (with the user's
 words) → `describe_object` on the tables it found → `run_select`. Add
 `get_join_path` when the join isn't obvious from foreign keys. This is the path
 models take on their own, and the one the server instructions describe.
@@ -19,8 +19,42 @@ When the data may live in another database on the same server, call
 `search_all_databases`. It indexes databases it hasn't seen yet, and its hits
 carry the `database` to pass to `describe_object` / `run_select`.
 
-The default `--tools query` profile lists 21 tools; write and admin tools appear
-only when a connection's `access_mode` allows them.
+## Tool profiles
+
+`--tools` (env `NEXQL_MCP_TOOLS`) limits what `tools/list` advertises, not what a
+connection may do:
+
+- `core` (13 tools, for small contexts): `resolve_target`, `orient`,
+  `inspect_or_search`, `describe_object`, `get_join_path`, `run_select`,
+  `explain_query`, `list_connections`, `switch_connection`, `add_database`,
+  `discover_tools`, `execute_sql`, `get_ddl`
+- `query` (default, 23 tools): discovery and read-only queries
+- `dba`: monitoring and maintenance
+- `meta`: discovery plus `discover_tools`
+- `full`: every tool
+
+Every tool has a `title`, the four MCP hints, and an `outputSchema` for its
+`structuredContent`.
+
+## Replaced names
+
+These names still work and stay listed. Their results carry `deprecated`, a
+sentence with the new call.
+
+| Old | New |
+|-----|-----|
+| `search_schema` | `inspect_or_search` |
+| `find_unused_indexes` | `index_usage` with `unused_only: true` (`table` optional) |
+| `db_dashboard` | `db_health_check` with `detail: "full"` |
+| `deep_plan_analysis` | `explain_query` with `deep: true`, and `analyze: true` to run the query |
+| `auto_tune_query` | `suggest_indexes` with `sql` (runs the query unless `analyze: false`) |
+| `generate_migration` | `schema_diff` with `output: "migration"` |
+| `list_extensions` | `server_settings` with `include: ["extensions"]` |
+| `rebuild_index` | `refresh_index` with `full: true`, `depth` |
+| `create_index_concurrently` | `apply_ddl` |
+| `setup_connection` | `add_database` |
+| `export_profile` | `nexql-mcp profile export --format full` (or `project`) |
+| `import_profile` | `nexql-mcp profile import <file>` |
 
 ## Tool categories
 
@@ -65,7 +99,7 @@ A prompt left unanswered for 5 minutes counts as no: nothing is run, and `approv
 
 **Cancel.** `notifications/cancelled` with the request's `requestId` stops the call and its PostgreSQL query, on stdio and HTTP. A client can cancel only its own session's requests, and `initialize` cannot be cancelled. No response follows: over HTTP the request's POST ends as an empty `text/event-stream`. Closing the HTTP connection is not a cancel. A pending approval prompt counts as declined, and the database connection that was sent a cancel is closed rather than reused. A write that had already committed stays committed.
 
-**Progress.** A `tools/call` with `_meta.progressToken` gets `notifications/progress` while the schema index is built (`rebuild_index`, `refresh_index`, and the first use of an index tool). Over HTTP, where a response is plain JSON, none are sent.
+**Progress.** A `tools/call` with `_meta.progressToken` gets `notifications/progress` while the schema index is built (`refresh_index`, and the first use of an index tool). Over HTTP, where a response is plain JSON, none are sent.
 
 ## Write tools
 

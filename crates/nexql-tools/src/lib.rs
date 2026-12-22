@@ -22,6 +22,7 @@ pub mod exec;
 pub mod export;
 mod fit;
 pub mod format;
+mod output_schema;
 mod params;
 pub mod password_page;
 pub mod plan;

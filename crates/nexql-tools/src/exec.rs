@@ -47,7 +47,7 @@ const RUN_SELECT_DEFAULT_LIMIT: u32 = 50;
 const ENUM_LIKE_MAX_DISTINCT: f64 = 20.0;
 
 const NO_INDEX_HINT: &str =
-    "No schema index configured — call the 'rebuild_index' tool to build an index.";
+    "No schema index configured — call the 'refresh_index' tool with full: true to build an index.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RunSelectFormat {
@@ -530,7 +530,7 @@ impl ToolRouter {
                 ),
             });
         }
-        match tool {
+        let outcome = match tool {
             ToolName::ListConnections => Ok(self.list_connections()),
             ToolName::ListDatabases => self.list_databases(&args).await,
             ToolName::ListSchemas => self.list_schemas().await,
@@ -563,10 +563,10 @@ impl ToolRouter {
             ToolName::ListRunningQueries => self.list_running_queries().await,
             ToolName::FindBlockingLocks => self.find_blocking_locks().await,
             ToolName::SlowQueries => self.slow_queries(&args).await,
-            ToolName::DbHealthCheck => self.db_health_check().await,
+            ToolName::DbHealthCheck => self.db_health_check(&args).await,
             ToolName::GetIndexStatus => self.get_index_status().await,
             ToolName::ListExtensions => self.list_extensions().await,
-            ToolName::ServerSettings => self.server_settings().await,
+            ToolName::ServerSettings => self.server_settings(&args).await,
             ToolName::SuggestIndexes => self.suggest_indexes(&args).await,
             ToolName::FindUnusedIndexes => self.find_unused_indexes(&args).await,
             ToolName::BloatReport => self.bloat_report(&args).await,
@@ -592,7 +592,14 @@ impl ToolRouter {
             ToolName::CheckDdlSafety => self.check_ddl_safety_tool(&args).await,
             ToolName::RebuildIndex => self.rebuild_index_tool(&args).await,
             ToolName::RefreshIndex => self.refresh_index_tool(&args).await,
+        };
+        let mut outcome = outcome?;
+        if let Some(sentence) = tool.deprecation()
+            && let Some(obj) = outcome.structured.as_mut().and_then(Value::as_object_mut)
+        {
+            obj.insert("deprecated".into(), json!(sentence));
         }
+        Ok(outcome)
     }
 
     async fn execute_sql_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
@@ -1065,7 +1072,7 @@ impl ToolRouter {
                 &database,
                 "missing",
                 format!(
-                    "No schema index for database \"{database}\" — call the 'rebuild_index' tool to build an index."
+                    "No schema index for database \"{database}\" — call the 'refresh_index' tool with full: true to build an index."
                 ),
             ));
         };
@@ -1123,7 +1130,7 @@ impl ToolRouter {
         }
         if other_objects > 0 {
             notes.push(format!(
-                "{other_objects} functions, domains and sequences are not listed; use search_schema to find them."
+                "{other_objects} functions, domains and sequences are not listed; use inspect_or_search to find them."
             ));
         }
         let shown_refs: std::collections::HashSet<&str> =
@@ -1325,6 +1332,7 @@ impl ToolRouter {
                 }
                 if let Some(ref cat) = category {
                     match cat.as_str() {
+                        "core" if !ToolName::CORE_PROFILE.contains(&spec.name) => return false,
                         "query" if !ToolName::QUERY_PROFILE.contains(&spec.name) => return false,
                         "dba" if !ToolName::DBA_PROFILE.contains(&spec.name) => return false,
                         "meta" if !ToolName::META_PROFILE.contains(&spec.name) => return false,
@@ -1410,7 +1418,7 @@ impl ToolRouter {
             .deep_plan_analysis(&json!({ "sql": sql, "analyze": true }))
             .await?;
 
-        let suggestions_res = self.suggest_indexes(&json!({ "sql": sql })).await;
+        let suggestions_res = self.index_report(&json!({ "sql": sql })).await;
         let (suggestions_data, suggestions_error) = match suggestions_res {
             Ok(outcome) => (outcome.structured.unwrap_or(json!([])), None),
             Err(e) => (json!([]), Some(e.to_string())),
@@ -1484,7 +1492,17 @@ impl ToolRouter {
         })))
     }
 
-    async fn refresh_index_tool(&self, _args: &Value) -> Result<ToolOutcome, ToolError> {
+    async fn refresh_index_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        let full = optional_bool(args, "full")?.unwrap_or(false);
+        let depth = optional_choice(args, "depth", &["structure", "shallow", "profiles", "full"])?;
+        if full {
+            return self.rebuild_index_tool(args).await;
+        }
+        if depth.is_some() {
+            return Err(ToolError::InvalidArgs(
+                "depth applies to a rebuild: pass full: true with it".into(),
+            ));
+        }
         let store = self
             .index_store()
             .ok_or_else(|| ToolError::Execution("Index store unavailable".into()))?;
@@ -1492,7 +1510,8 @@ impl ToolRouter {
         let base = store.base_dir(&connection_id, &database);
         let manifest = store.read_manifest(&base)?.ok_or_else(|| {
             ToolError::Execution(
-                "No existing index manifest to refresh — call 'rebuild_index'.".into(),
+                "No existing index manifest to refresh — call 'refresh_index' with full: true."
+                    .into(),
             )
         })?;
 
@@ -2046,7 +2065,7 @@ impl ToolRouter {
             .await
             .map_err(|_| {
                 format!(
-                    "No schema index for database \"{}\" — call the 'rebuild_index' tool to build an index.",
+                    "No schema index for database \"{}\" — call the 'refresh_index' tool with full: true to build an index.",
                     ctx.database
                 )
             })?;
@@ -2143,7 +2162,7 @@ impl ToolRouter {
                 "unknown relation \"{ref_}\" — did you mean \"{s}\"?"
             ))),
             RefResolution::Unknown { suggestion: None } => Some(ToolError::InvalidArgs(format!(
-                "unknown relation \"{ref_}\" — call search_schema to find valid refs."
+                "unknown relation \"{ref_}\" — call inspect_or_search to find valid refs."
             ))),
         }
     }
@@ -3131,7 +3150,20 @@ impl ToolRouter {
             .get("sql")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
+        let deep = optional_bool(args, "deep")?.unwrap_or(false);
+        let analyze = optional_bool(args, "analyze")?.unwrap_or(false);
+        if analyze && !deep {
+            return Err(ToolError::InvalidArgs(
+                "analyze applies to a deep analysis: pass deep: true with it".into(),
+            ));
+        }
         let scope = self.execution_scope_from_args(args).await?;
+        if deep {
+            return self
+                .plan_analysis(sql, analyze, &scope)
+                .await
+                .map(|outcome| Self::scope_tag(&scope, outcome));
+        }
         match validate_readonly_sql(sql)? {
             SqlDecision::Allow => {}
             SqlDecision::Reject => {
@@ -3297,6 +3329,13 @@ impl ToolRouter {
     }
 
     async fn index_usage(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        if optional_bool(args, "unused_only")?.unwrap_or(false) {
+            let table = match args.get("table").or_else(|| args.get("ref")) {
+                Some(Value::String(ref_)) => Some(parse_ref(ref_).map_err(ToolError::InvalidArgs)?),
+                _ => None,
+            };
+            return self.unused_indexes(args, table).await;
+        }
         let ref_ = required_str(args, "table", &["ref"])?;
         let (schema, name) = parse_ref(ref_).map_err(ToolError::InvalidArgs)?;
         let client = self.session.checkout().await?;
@@ -3345,7 +3384,10 @@ impl ToolRouter {
         }
     }
 
-    async fn db_health_check(&self) -> Result<ToolOutcome, ToolError> {
+    async fn db_health_check(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        if optional_choice(args, "detail", &["summary", "full"])? == Some("full") {
+            return self.db_dashboard().await;
+        }
         let client = self.session.checkout().await?;
         let sections: &[(&str, &str)] = &[
             ("overview", sql::database_stats()),
@@ -3392,14 +3434,24 @@ impl ToolRouter {
         &self,
         explain_sql: &str,
     ) -> Result<ToolOutcome, ToolError> {
-        let client = self.session.checkout().await?;
+        let scope = self.execution_scope_from_args(&json!({})).await?;
+        self.run_explain_scoped(explain_sql, &scope).await
+    }
+
+    async fn run_explain_scoped(
+        &self,
+        explain_sql: &str,
+        scope: &ExecutionScope,
+    ) -> Result<ToolOutcome, ToolError> {
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         client
             .batch_execute("SET statement_timeout = '30s'")
             .await?;
-        let (connection_id, _) = self.session.active_context().await;
-        let allowed = self.session.allowed_functions_for(&connection_id);
-        enforce_table_policy(&client, &self.session.filter(), explain_sql).await?;
-        enforce_read_functions(&client, explain_sql, &allowed).await?;
+        enforce_table_policy(&client, &scope.filter, explain_sql).await?;
+        enforce_read_functions(&client, explain_sql, &scope.allow_functions).await?;
         nexql_conn::begin_read_only(&client)
             .await
             .map_err(|err| ToolError::Execution(err.to_string()))?;
@@ -3423,7 +3475,7 @@ impl ToolRouter {
                 "status": "missing",
                 "connectionId": connection_id,
                 "database": database,
-                "remediation": "rebuild_index",
+                "remediation": "refresh_index with full: true",
             })));
         };
         let base = store.base_dir(&connection_id, &database);
@@ -3432,7 +3484,7 @@ impl ToolRouter {
                 "status": "missing",
                 "connectionId": connection_id,
                 "database": database,
-                "remediation": "rebuild_index",
+                "remediation": "refresh_index with full: true",
             })));
         };
 
@@ -3472,13 +3524,56 @@ impl ToolRouter {
         Ok(ToolOutcome::ok_json(rows_to_json(&rows)))
     }
 
-    async fn server_settings(&self) -> Result<ToolOutcome, ToolError> {
+    async fn server_settings(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        let extensions = match args.get("include") {
+            None | Some(Value::Null) => false,
+            Some(Value::Array(items))
+                if items.iter().all(|item| item.as_str() == Some("extensions")) =>
+            {
+                !items.is_empty()
+            }
+            Some(_) => {
+                return Err(ToolError::InvalidArgs(
+                    "include must be an array; the only allowed value is \"extensions\"".into(),
+                ));
+            }
+        };
         let client = self.session.checkout().await?;
         let rows = client.query(sql::server_settings(), &[]).await?;
-        Ok(ToolOutcome::ok_json(rows_to_json(&rows)))
+        let mut payload = ensure_structured_object(rows_to_json(&rows));
+        if extensions {
+            let rows = client.query(sql::list_extensions(), &[]).await?;
+            payload["extensions"] = rows_to_json(&rows);
+        }
+        Ok(ToolOutcome::ok_json(payload))
     }
 
+    /// Database-wide suggestions; with `sql`, that query's analysis as well.
     async fn suggest_indexes(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        let analyze = optional_bool(args, "analyze")?.unwrap_or(true);
+        let report = self.index_report(args).await?;
+        let Some(sql) = args.get("sql").and_then(Value::as_str) else {
+            return Ok(report);
+        };
+        let suggestions = report.structured.unwrap_or(Value::Null);
+        let plan = self
+            .deep_plan_analysis(&json!({ "sql": sql, "analyze": analyze }))
+            .await;
+        let mut payload = suggestions.clone();
+        match plan {
+            Ok(plan) => {
+                payload["tuning_summary"] =
+                    json!(Self::build_tuning_summary(&plan.structured, &suggestions));
+                payload["target_query"] = json!(sql);
+                payload["deep_plan_analysis"] = json!(plan.structured);
+            }
+            // The database-wide suggestions still hold.
+            Err(e) => payload["query_errors"]["deep_plan_analysis"] = json!(e.to_string()),
+        }
+        Ok(ToolOutcome::ok_json(payload))
+    }
+
+    async fn index_report(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         let limit = args
             .get("limit")
             .and_then(|v| v.as_u64())
@@ -3544,7 +3639,7 @@ impl ToolRouter {
                         extract_plan_metrics(&plan).or_else(|| extract_plan_metrics(&rows));
                     plan_heuristics = json!({
                         "metrics": metrics,
-                        "hint": "Use deep_plan_analysis with analyze=true for actual timings before creating indexes.",
+                        "hint": "Check actual timings (explain_query with deep: true, analyze: true) before creating indexes.",
                     });
                 }
                 Err(e) => {
@@ -3586,7 +3681,7 @@ impl ToolRouter {
                 "plan_heuristics": plan_heuristics,
                 "pg_stat_statements": pg_stat_available,
                 "hint": pg_stat_note.unwrap_or_else(|| {
-                    "Validate candidates with deep_plan_analysis / EXPLAIN before CREATE INDEX CONCURRENTLY.".into()
+                    "Validate candidates with explain_query (deep: true) before CREATE INDEX CONCURRENTLY.".into()
                 }),
             })
         };
@@ -3599,13 +3694,24 @@ impl ToolRouter {
     }
 
     async fn find_unused_indexes(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        self.unused_indexes(args, None).await
+    }
+
+    async fn unused_indexes(
+        &self,
+        args: &Value,
+        table: Option<(String, String)>,
+    ) -> Result<ToolOutcome, ToolError> {
         let limit = args
             .get("limit")
             .and_then(|v| v.as_u64())
             .map(|n| n as u32)
             .unwrap_or(REPORT_LIMIT_DEFAULT);
         let client = self.session.checkout().await?;
-        let rows = client.query(&sql::find_unused_indexes(limit), &[]).await?;
+        let table = table.as_ref().map(|(s, t)| (s.as_str(), t.as_str()));
+        let rows = client
+            .query(&sql::find_unused_indexes(limit, table), &[])
+            .await?;
         let indexes = rows_to_json(&rows);
         if indexes.as_array().map(|a| a.is_empty()).unwrap_or(true) {
             return Ok(ToolOutcome::ok_json(json!({
@@ -3911,13 +4017,23 @@ impl ToolRouter {
             .get("sql")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
-        require_select_or_with(sql)?;
         let analyze = args
             .get("analyze")
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
+        let scope = self.execution_scope_from_args(&json!({})).await?;
+        self.plan_analysis(sql, analyze, &scope).await
+    }
+
+    async fn plan_analysis(
+        &self,
+        sql: &str,
+        analyze: bool,
+        scope: &ExecutionScope,
+    ) -> Result<ToolOutcome, ToolError> {
+        require_select_or_with(sql)?;
         let explain = build_explain_sql(sql, analyze);
-        let outcome = self.run_explain_in_transaction(&explain).await?;
+        let outcome = self.run_explain_scoped(&explain, scope).await?;
         let rows = outcome.structured.unwrap_or(Value::Null);
         let row_array = rows
             .get("rows")
@@ -3943,6 +4059,9 @@ impl ToolRouter {
     }
 
     async fn schema_diff(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        if optional_choice(args, "output", &["diff", "migration"])? == Some("migration") {
+            return self.generate_migration(args).await;
+        }
         let source_schema = args
             .get("sourceSchema")
             .and_then(|v| v.as_str())
@@ -4515,6 +4634,32 @@ fn required_str<'a>(args: &'a Value, name: &str, aliases: &[&str]) -> Result<&'a
 /// Columns that hold prose or who did something (`notes`, `title`,
 /// `created_by`). A small test table can make them look like enums, but on
 /// real data their common values are sentences or people's names.
+/// An argument that picks behaviour: a wrong value must not pass for the default.
+fn optional_bool(args: &Value, name: &str) -> Result<Option<bool>, ToolError> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(ToolError::InvalidArgs(format!(
+            "{name} must be true or false"
+        ))),
+    }
+}
+
+fn optional_choice<'a>(
+    args: &'a Value,
+    name: &str,
+    allowed: &[&str],
+) -> Result<Option<&'a str>, ToolError> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if allowed.contains(&s.as_str()) => Ok(Some(s)),
+        Some(_) => Err(ToolError::InvalidArgs(format!(
+            "{name} must be one of: {}",
+            allowed.join(", ")
+        ))),
+    }
+}
+
 fn is_free_text_column_name(column: &str) -> bool {
     const WORDS: &[&str] = &[
         "body",
@@ -4912,7 +5057,7 @@ mod tests {
             .await;
         assert!(out.is_error, "{}", out.text);
         assert!(
-            out.text.contains("rebuild_index"),
+            out.text.contains("refresh_index"),
             "expected actionable hint, got: {}",
             out.text
         );
@@ -5416,7 +5561,7 @@ mod tests {
         assert!(!out.is_error, "{}", out.text);
         let structured = out.structured.unwrap();
         assert_eq!(structured["status"], "missing");
-        assert_eq!(structured["remediation"], "rebuild_index");
+        assert_eq!(structured["remediation"], "refresh_index with full: true");
         assert_eq!(structured["database"], "appdb");
     }
 
@@ -5434,7 +5579,7 @@ mod tests {
         assert!(!out.is_error, "{}", out.text);
         let structured = out.structured.unwrap();
         assert_eq!(structured["status"], "missing");
-        assert_eq!(structured["remediation"], "rebuild_index");
+        assert_eq!(structured["remediation"], "refresh_index with full: true");
     }
 
     #[tokio::test]
@@ -5579,7 +5724,7 @@ mod tests {
             .await;
         assert!(out.is_error, "{}", out.text);
         assert!(
-            out.text.contains("rebuild_index"),
+            out.text.contains("refresh_index"),
             "expected build hint, got: {}",
             out.text
         );

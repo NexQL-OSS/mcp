@@ -238,7 +238,7 @@ impl ResourceProvider {
             name: "Database object".into(),
             description:
                 "Structural card for an indexed table, view, materialized view, or function \
-(columns, keys, indexes, definition). Use the search_schema tool to discover refs."
+(columns, keys, indexes, definition). Use the inspect_or_search tool to discover refs."
                     .into(),
             mime_type: "application/json".into(),
         }]

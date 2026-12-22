@@ -9,12 +9,12 @@ Use `nexql-mcp` with your AI assistant to explore data, understand schema relati
 Ask your team lead or DBA for an exported `.nexql/config.toml` project file or connection link.
 
 1. Open your AI Assistant (e.g. Claude Desktop or Cursor).
-2. Use the in-chat `setup_connection` tool — the agent will prompt for database details securely using protocol elicitation.
+2. Ask the agent to use the `add_database` tool: it opens a page on your computer where you type the password, never in the chat.
 
 ## 2. Key Tools for PMs
 
-- `orient`: compact overview of the whole database (tables, FK joins, enum values) for broad questions. For specific questions the model uses `search_schema` → `describe_object` → `run_select`.
-- `search_schema`: Locate metrics tables (e.g. `search_schema(query="monthly active users")`).
+- `orient`: compact overview of the whole database (tables, FK joins, enum values) for broad questions. For specific questions the model uses `inspect_or_search` → `describe_object` → `run_select`.
+- `inspect_or_search`: Locate metrics tables (e.g. `inspect_or_search(query="monthly active users")`).
 - `get_join_path`: Find out how two entities connect (e.g. `get_join_path(from="users", to="subscriptions")`).
 - `sample_values`: View example values for a column without writing SQL.
 - `run_select_aggregate`: Compute totals and averages (e.g., signup counts over time).

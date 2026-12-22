@@ -159,9 +159,11 @@ fn table_glob_matches(glob: &str, schema: &str, table: &str) -> bool {
 /// Actionable error when `describe_object` / lookup misses.
 ///
 /// Matches the MCP testing contract:  
-/// `"Object X not found — call search_schema(...)"`.
+/// `"Object X not found — call inspect_or_search(...)"`.
 pub fn missing_object_message(ref_: &str) -> String {
-    format!("Object \"{ref_}\" not found in index — call search_schema(...) to find valid refs.")
+    format!(
+        "Object \"{ref_}\" not found in index — call inspect_or_search(...) to find valid refs."
+    )
 }
 
 /// Friendly empty-state when no profiled samples exist for `(ref, col)`.
@@ -988,7 +990,7 @@ mod tests {
         let err = svc.describe_object("public.missing", None).unwrap_err();
         let msg = err.to_string();
         assert_eq!(msg, missing_object_message("public.missing"));
-        assert!(msg.contains("call search_schema"));
+        assert!(msg.contains("call inspect_or_search"));
     }
 
     #[test]

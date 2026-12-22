@@ -25,9 +25,13 @@ pub struct ToolAnnotations {
 #[derive(Debug, Clone)]
 pub struct ToolDescriptor {
     pub name: String,
+    /// Short human name; left out of `tools/list` when empty.
+    pub title: String,
     pub description: String,
     pub input_schema: Value,
     pub annotations: Option<ToolAnnotations>,
+    /// Schema of `structuredContent` on success.
+    pub output_schema: Option<Value>,
 }
 
 #[derive(Debug, Clone)]

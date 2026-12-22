@@ -42,8 +42,8 @@ If you installed a permanent binary instead (cargo, GitHub Release, Docker, …)
 
 ## 4. Key Tools for Developers
 
-- `orient`: compact overview of the whole database (tables, FK joins, enum values) for broad questions. For specific questions the model uses `search_schema` → `describe_object` → `run_select`.
-- `search_schema`: Find tables and columns relevant to your feature (`search_schema(query="users and orders")`).
+- `orient`: compact overview of the whole database (tables, FK joins, enum values) for broad questions. For specific questions the model uses `inspect_or_search` → `describe_object` → `run_select`.
+- `inspect_or_search`: Find tables and columns relevant to your feature (`inspect_or_search(query="users and orders")`).
 - `describe_object`: View column types, nullability, constraints, and foreign keys for a table.
 - `run_select`: Execute read-only SQL queries with automatic PII masking and result limit safety.
 - `explain_query`: Inspect query plan and execution cost.

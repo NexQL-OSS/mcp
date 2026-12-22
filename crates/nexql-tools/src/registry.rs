@@ -6,6 +6,8 @@
 /// Tool surface preset profiles to control context window overhead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolProfile {
+    /// The fewest tools that cover find, read, change and switch, for small contexts.
+    Core,
     /// Core schema search, object inspection, join path, query execution, and export tools.
     Query,
     /// DBA health checks, index suggestions, table stats, locks, slow queries, and maintenance.
@@ -20,6 +22,7 @@ pub enum ToolProfile {
 impl ToolProfile {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Core => "core",
             Self::Query => "query",
             Self::Dba => "dba",
             Self::Meta => "meta",
@@ -29,6 +32,7 @@ impl ToolProfile {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
+            "core" => Some(Self::Core),
             "query" => Some(Self::Query),
             "dba" => Some(Self::Dba),
             "meta" => Some(Self::Meta),
@@ -301,6 +305,24 @@ impl ToolName {
         Self::CheckDdlSafety,
     ];
 
+    /// `--tools core`. `add_database` is here because a first launch has no
+    /// saved connection and could not get one without it.
+    pub const CORE_PROFILE: &'static [ToolName] = &[
+        Self::ResolveTarget,
+        Self::Orient,
+        Self::InspectOrSearch,
+        Self::DescribeObject,
+        Self::GetJoinPath,
+        Self::RunSelect,
+        Self::ExplainQuery,
+        Self::ListConnections,
+        Self::SwitchConnection,
+        Self::AddDatabase,
+        Self::DiscoverTools,
+        Self::ExecuteSql,
+        Self::GetDdl,
+    ];
+
     /// Subset of tools optimized for context-constrained query & schema exploration tasks.
     pub const QUERY_PROFILE: &'static [ToolName] = &[
         Self::ListConnections,
@@ -333,6 +355,7 @@ impl ToolName {
         Self::ListConnections,
         Self::AddDatabase,
         Self::GetCurrentContext,
+        Self::ExplainQuery,
         Self::TableStats,
         Self::IndexUsage,
         Self::ListRunningQueries,
@@ -381,6 +404,7 @@ impl ToolName {
 
     pub fn for_profile(profile: ToolProfile) -> &'static [ToolName] {
         match profile {
+            ToolProfile::Core => Self::CORE_PROFILE,
             ToolProfile::Query => Self::QUERY_PROFILE,
             ToolProfile::Dba => Self::DBA_PROFILE,
             ToolProfile::Meta => Self::META_PROFILE,
@@ -480,6 +504,8 @@ impl ToolName {
     /// MCP client hints (`readOnlyHint`, `destructiveHint`, …).
     pub fn hints(self) -> ToolHints {
         let read_only = Self::READ_ONLY.contains(&self);
+        // Anything that can change or replace what exists, not only add to it.
+        // The profile writers overwrite a saved connection of the same name.
         let destructive = matches!(
             self,
             Self::ApplyDdl
@@ -488,6 +514,9 @@ impl ToolName {
                 | Self::ExecuteSql
                 | Self::RunMaintenance
                 | Self::TerminateQuery
+                | Self::SetupConnection
+                | Self::SaveProfile
+                | Self::ImportProfile
         );
         let idempotent = read_only
             || matches!(
@@ -497,13 +526,132 @@ impl ToolName {
                     | Self::SaveProfile
                     | Self::ImportProfile
                     | Self::ResolveTarget
+                    | Self::RebuildIndex
+                    | Self::RefreshIndex
+                    | Self::SetApprovalMode
             );
+        // False for tools that only touch this process and its config file.
+        let open_world = !matches!(
+            self,
+            Self::ListConnections
+                | Self::GetCurrentContext
+                | Self::DiscoverTools
+                | Self::CheckDdlSafety
+                | Self::SaveProfile
+                | Self::ExportProfile
+                | Self::ImportProfile
+                | Self::SetApprovalMode
+        );
         ToolHints {
             read_only,
             destructive,
             idempotent,
-            open_world: true,
+            open_world,
         }
+    }
+
+    /// Short human name, sent as `title` in `tools/list`.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::ResolveTarget => "Find the right database",
+            Self::Orient => "Overview of the database",
+            Self::InspectOrSearch => "Search the schema",
+            Self::SearchAllDatabases => "Search all databases",
+            Self::SearchSchema => "Search object names",
+            Self::DescribeObject => "Describe a table or view",
+            Self::GetJoinPath => "Find how two tables join",
+            Self::SampleValues => "Sample column values",
+            Self::RunSelect => "Run a read-only query",
+            Self::ExplainQuery => "Explain a query plan",
+            Self::ListConnections => "List connections",
+            Self::ListDatabases => "List databases",
+            Self::ListSchemas => "List schemas",
+            Self::ListObjects => "List tables and views",
+            Self::GetCurrentContext => "Show the current connection",
+            Self::SwitchConnection => "Switch connection",
+            Self::GetDdl => "Show object DDL",
+            Self::TableStats => "Table statistics",
+            Self::IndexUsage => "Index usage",
+            Self::ListRunningQueries => "List running queries",
+            Self::FindBlockingLocks => "Find blocking locks",
+            Self::SlowQueries => "List slow queries",
+            Self::DbHealthCheck => "Check database health",
+            Self::GetIndexStatus => "Schema index status",
+            Self::ListExtensions => "List extensions",
+            Self::ServerSettings => "Show server settings",
+            Self::SuggestIndexes => "Suggest indexes",
+            Self::FindUnusedIndexes => "Find unused indexes",
+            Self::BloatReport => "Estimate table bloat",
+            Self::FindMissingFks => "Find missing foreign keys",
+            Self::ExportQuery => "Export query results",
+            Self::ListRoles => "List roles",
+            Self::DbDashboard => "Live database dashboard",
+            Self::DeepPlanAnalysis => "Analyze a query plan",
+            Self::SchemaDiff => "Compare two schemas",
+            Self::GenerateMigration => "Draft a migration script",
+            Self::ExecuteSql => "Run SQL",
+            Self::EditRow => "Edit one row",
+            Self::ImportData => "Import rows",
+            Self::ApplyDdl => "Change the schema",
+            Self::CreateIndexConcurrently => "Build an index without blocking",
+            Self::RunMaintenance => "Vacuum, analyze or reindex",
+            Self::TerminateQuery => "Cancel or stop a query",
+            Self::DiscoverTools => "Find more tools",
+            Self::AutoTuneQuery => "Tune a query",
+            Self::CheckDdlSafety => "Check DDL for risk",
+            Self::RebuildIndex => "Rebuild the schema index",
+            Self::RefreshIndex => "Refresh the schema index",
+            Self::RunDoctor => "Diagnose the connection",
+            Self::SetupConnection => "Set up a connection",
+            Self::SaveProfile => "Save a connection profile",
+            Self::TestProfile => "Test a connection",
+            Self::ExportProfile => "Export connection profiles",
+            Self::ImportProfile => "Import connection profiles",
+            Self::AddDatabase => "Add a database",
+            Self::SetApprovalMode => "Set approval mode",
+        }
+    }
+
+    /// For a name kept only for older clients: the `deprecated` sentence added
+    /// to its results, naming the call that replaces it.
+    pub fn deprecation(self) -> Option<&'static str> {
+        Some(match self {
+            Self::SearchSchema => {
+                "search_schema is deprecated: call inspect_or_search with the same query (include_columns: false and limit_objects: 10 give the same matches)."
+            }
+            Self::FindUnusedIndexes => {
+                "find_unused_indexes is deprecated: call index_usage with unused_only: true."
+            }
+            Self::DbDashboard => {
+                "db_dashboard is deprecated: call db_health_check with detail: \"full\"."
+            }
+            Self::DeepPlanAnalysis => {
+                "deep_plan_analysis is deprecated: call explain_query with deep: true (and analyze: true to run the query, which this tool does by default)."
+            }
+            Self::AutoTuneQuery => "auto_tune_query is deprecated: call suggest_indexes with sql.",
+            Self::GenerateMigration => {
+                "generate_migration is deprecated: call schema_diff with output: \"migration\" and the same arguments."
+            }
+            Self::ListExtensions => {
+                "list_extensions is deprecated: call server_settings with include: [\"extensions\"]."
+            }
+            Self::RebuildIndex => {
+                "rebuild_index is deprecated: call refresh_index with full: true and the same depth."
+            }
+            Self::CreateIndexConcurrently => {
+                "create_index_concurrently is deprecated: call apply_ddl with the same sql."
+            }
+            Self::SetupConnection => {
+                "setup_connection is deprecated: call add_database, which asks the user for the password outside the chat."
+            }
+            Self::ExportProfile => {
+                "export_profile is deprecated: run `nexql-mcp profile export --format full` in a terminal (--format project for format: \"project\")."
+            }
+            Self::ImportProfile => {
+                "import_profile is deprecated: run `nexql-mcp profile import <file>` in a terminal."
+            }
+            _ => return None,
+        })
     }
 }
 
@@ -518,7 +666,7 @@ pub struct ToolHints {
 
 #[cfg(test)]
 mod tests {
-    use super::ToolName;
+    use super::{ToolName, ToolProfile};
 
     #[test]
     fn only_connection_setup_tools_run_without_a_connection() {
@@ -580,11 +728,11 @@ mod tests {
             ("discover_tools", true, false),
             ("run_doctor", true, false),
             ("add_database", false, false),
-            ("setup_connection", false, false),
-            ("save_profile", false, false),
+            ("setup_connection", false, true),
+            ("save_profile", false, true),
             ("test_profile", true, false),
             ("export_profile", true, false),
-            ("import_profile", false, false),
+            ("import_profile", false, true),
             ("resolve_target", false, false),
             ("orient", true, false),
             ("inspect_or_search", true, false),
@@ -676,6 +824,48 @@ mod tests {
                     .any(|tool| tool.as_str() == hidden),
                 "{hidden} must stay out of the query profile"
             );
+        }
+    }
+
+    #[test]
+    fn core_profile_is_exactly_its_set() {
+        let names: Vec<&str> = ToolName::for_profile(ToolProfile::Core)
+            .iter()
+            .map(|t| t.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "resolve_target",
+                "orient",
+                "inspect_or_search",
+                "describe_object",
+                "get_join_path",
+                "run_select",
+                "explain_query",
+                "list_connections",
+                "switch_connection",
+                "add_database",
+                "discover_tools",
+                "execute_sql",
+                "get_ddl",
+            ]
+        );
+        assert_eq!(ToolProfile::parse("core"), Some(ToolProfile::Core));
+    }
+
+    #[test]
+    fn replaced_names_point_to_a_tool_that_is_not_replaced() {
+        let replaced: Vec<&str> = ToolName::ACTIVE
+            .iter()
+            .filter(|t| t.deprecation().is_some())
+            .map(|t| t.as_str())
+            .collect();
+        assert_eq!(replaced.len(), 12, "{replaced:?}");
+        for tool in ToolName::ACTIVE {
+            if let Some(sentence) = tool.deprecation() {
+                assert!(sentence.starts_with(tool.as_str()), "{sentence}");
+            }
         }
     }
 
