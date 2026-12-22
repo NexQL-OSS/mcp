@@ -41,12 +41,14 @@ nexql-index = { workspace = true }
 nexql-policy = { workspace = true }
 nexql-proto = { workspace = true }
 nexql-tools = { workspace = true }
+postgres-protocol = { workspace = true }
 ratatui = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 similar = { workspace = true }
 tokio = { workspace = true }
+tokio-postgres = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
 tracing = { workspace = true }
@@ -56,7 +58,6 @@ url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-tokio-postgres = { workspace = true }
 nexql-conn = { workspace = true, features = ["isolated-credentials"] }
 tempfile = "3"
 

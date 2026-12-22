@@ -9,6 +9,7 @@ use std::str::FromStr;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use rustls::{ClientConfig, RootCertStore};
 use tokio_postgres::Config;
+use tokio_postgres::config::{Host, SslMode};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::error::ConnError;
@@ -43,7 +44,65 @@ pub fn pg_config_from_params(params: &ConnectionParams) -> Result<Config, ConnEr
             _ => {}
         }
     }
-    Config::from_str(&url).map_err(|e| ConnError::Pool(e.to_string()))
+    let mut config = Config::from_str(&url).map_err(|e| ConnError::Pool(e.to_string()))?;
+    // `--sslmode` or PGSSLMODE beside a URL without its own never reaches the
+    // URL. Left at `prefer`, a server that declines TLS would get plaintext.
+    if connection_needs_tls(params) {
+        config.ssl_mode(SslMode::Require);
+    }
+    Ok(config)
+}
+
+/// What to tell the user when a connection to another machine is not
+/// encrypted. `None` for TLS modes, an explicit `disable`, loopback hosts and
+/// unix sockets.
+///
+/// Unlike libpq, unset and `prefer` never use TLS here (see
+/// [`sslmode_needs_tls`]), so this states it as a fact rather than a risk.
+pub fn unencrypted_connection_warning(params: &ConnectionParams) -> Option<String> {
+    let weak = matches!(
+        params
+            .sslmode
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        None | Some("prefer") | Some("allow")
+    );
+    (weak && connects_to_remote_host(params)).then(|| {
+        format!(
+            "the connection to {} is not encrypted: nexql-mcp does not use TLS when sslmode is \
+unset or 'prefer', even if the server offers it. Set sslmode=verify-full in the connection URL \
+or profile, or sslmode=require (encrypts, but does not check the server's certificate).",
+            crate::pool::connection_target(params)
+        )
+    })
+}
+
+fn connects_to_remote_host(params: &ConnectionParams) -> bool {
+    // The parsed config also sees hosts given as `?host=` in a URL. It does
+    // not parse every sslmode, so fall back to the plain field.
+    let config = pg_config_from_params(params).ok();
+    match config.as_ref().map(Config::get_hosts) {
+        Some(hosts) if !hosts.is_empty() => hosts.iter().any(|host| match host {
+            Host::Tcp(name) => is_remote_name(name),
+            #[cfg(unix)]
+            Host::Unix(_) => false,
+        }),
+        _ => params.host.as_deref().is_some_and(is_remote_name),
+    }
+}
+
+fn is_remote_name(name: &str) -> bool {
+    let name = name.trim_start_matches('[').trim_end_matches(']');
+    if name.is_empty()
+        || name.starts_with('/')
+        || name.to_ascii_lowercase().starts_with("%2f")
+        || name.eq_ignore_ascii_case("localhost")
+    {
+        return false;
+    }
+    name.parse::<std::net::IpAddr>()
+        .map_or(true, |ip| !ip.is_loopback() && !ip.is_unspecified())
 }
 
 /// Build a rustls connector for TLS sslmodes (`require`, `verify-ca`, `verify-full`).
@@ -232,6 +291,60 @@ mod tests {
     fn build_rustls_connector_accepts_verify_full_with_native_roots() {
         let params = params_from_url("postgres://u@h:5432/db?sslmode=verify-full").unwrap();
         assert!(build_rustls_connector(&params).is_ok());
+    }
+
+    fn warns(url: &str) -> bool {
+        unencrypted_connection_warning(&params_from_url(url).unwrap()).is_some()
+    }
+
+    #[test]
+    fn warns_for_unencrypted_modes_to_remote_hosts() {
+        for host in ["db.example.com", "10.0.0.5", "192.168.1.9", "[2001:db8::1]"] {
+            for query in ["", "?sslmode=prefer", "?sslmode=allow"] {
+                let url = format!("postgres://u@{host}:5432/db{query}");
+                assert!(warns(&url), "{url}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_warning_for_local_hosts() {
+        for url in [
+            "postgres://u@localhost:5432/db",
+            "postgres://u@LocalHost/db",
+            "postgres://u@127.0.0.1/db",
+            "postgres://u@127.8.0.1/db?sslmode=prefer",
+            "postgres://u@[::1]:5432/db",
+            "postgres://u@%2Fvar%2Frun%2Fpostgresql/db",
+            "postgres:///db?host=/var/run/postgresql",
+        ] {
+            assert!(!warns(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn no_warning_for_tls_modes_or_explicit_disable() {
+        for mode in ["disable", "require", "verify-ca", "verify-full"] {
+            let url = format!("postgres://u@db.example.com/db?sslmode={mode}");
+            assert!(!warns(&url), "{url}");
+        }
+    }
+
+    #[test]
+    fn warning_names_the_target_and_the_fix_without_the_password() {
+        let params = params_from_url("postgres://app:s3cretpw@db.example.com/shop").unwrap();
+        let text = unencrypted_connection_warning(&params).unwrap();
+        assert!(text.contains("app@db.example.com:5432/shop"), "{text}");
+        assert!(text.contains("sslmode=verify-full"), "{text}");
+        assert!(!text.contains("s3cretpw"), "{text}");
+    }
+
+    #[test]
+    fn tls_mode_set_beside_a_url_is_enforced() {
+        let mut params = params_from_url("postgres://u@db.example.com/db").unwrap();
+        params.sslmode = Some("require".into());
+        let config = pg_config_from_params(&params).unwrap();
+        assert_eq!(config.get_ssl_mode(), SslMode::Require);
     }
 
     #[test]

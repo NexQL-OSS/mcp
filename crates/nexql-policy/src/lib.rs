@@ -16,7 +16,8 @@ pub mod sql;
 mod walk;
 
 pub use access::{
-    AccessMode, NEXQL_READONLY_ROLE, readonly_role_sql, superuser_warning, superuser_write_notice,
+    AccessMode, NEXQL_READONLY_ROLE, readonly_role_sql, readonly_role_statements,
+    superuser_warning, superuser_write_notice,
 };
 pub use assess::{SqlAssessment, SqlRisk, assess_sql, mode_covers};
 pub use caps::{

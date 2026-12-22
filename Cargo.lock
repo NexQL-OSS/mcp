@@ -2629,6 +2629,7 @@ dependencies = [
  "nexql-policy",
  "nexql-proto",
  "nexql-tools",
+ "postgres-protocol",
  "ratatui",
  "semver",
  "serde",

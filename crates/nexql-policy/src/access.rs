@@ -46,14 +46,35 @@ pub const NEXQL_READONLY_ROLE: &str = "nexql_readonly";
 
 /// Copy-paste SQL for a least-privilege read role (PostgreSQL 14+).
 ///
-/// `pg_read_all_data` is the supported grant. The password placeholder must be
-/// replaced before the statement is run.
+/// `pg_read_all_data` is the supported grant; it covers tables created later.
+/// It runs in one transaction so that an older server, which has no such role,
+/// is left unchanged. The password placeholder must be replaced before the
+/// statements are run.
 pub fn readonly_role_sql() -> &'static str {
     "\
 -- Least-privilege login for nexql-mcp (PostgreSQL 14+).
 -- Replace the password, then point the profile at this role instead of a superuser.
-CREATE ROLE nexql_readonly WITH LOGIN PASSWORD 'replace-with-a-secret';
-GRANT pg_read_all_data TO nexql_readonly;"
+-- `nexql-mcp profile readonly-role --create` does this with a random password.
+BEGIN;
+CREATE ROLE nexql_readonly WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'replace-with-a-secret';
+GRANT pg_read_all_data TO nexql_readonly;
+ALTER ROLE nexql_readonly SET default_transaction_read_only = on;
+COMMIT;
+-- PostgreSQL 14 and older let every role create tables in schema public. To stop that
+-- for all roles: REVOKE CREATE ON SCHEMA public FROM PUBLIC;"
+}
+
+/// The statements of [`readonly_role_sql`] for a role name and password that
+/// the caller has already quoted.
+pub fn readonly_role_statements(role: &str, password: &str) -> [String; 3] {
+    [
+        format!(
+            "CREATE ROLE {role} WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE \
+NOREPLICATION NOBYPASSRLS PASSWORD {password}"
+        ),
+        format!("GRANT pg_read_all_data TO {role}"),
+        format!("ALTER ROLE {role} SET default_transaction_read_only = on"),
+    ]
 }
 
 /// Prominent warning when the connected role is a superuser.
@@ -114,5 +135,14 @@ mod tests {
         assert!(sql.contains("GRANT pg_read_all_data TO nexql_readonly"));
         assert!(superuser_warning().contains("WARNING"));
         assert!(superuser_warning().contains("nexql-mcp profile readonly-role"));
+    }
+
+    #[test]
+    fn printed_sql_matches_the_statements_that_create_runs() {
+        let sql = readonly_role_sql();
+        for statement in readonly_role_statements(NEXQL_READONLY_ROLE, "'replace-with-a-secret'") {
+            assert!(sql.contains(&format!("{statement};")), "{statement}");
+        }
+        assert!(sql.contains("BEGIN;") && sql.contains("COMMIT;"));
     }
 }

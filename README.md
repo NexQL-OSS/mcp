@@ -4,11 +4,11 @@ Standalone Postgres MCP server — schema-aware, read-only by default, installab
 
 NexQL Pro ships an in-process MCP server locked to VS Code (`pro/src/mcp/`). This repo extracts that capability into an independent Rust binary any MCP client can spawn: Claude Desktop, Cursor, VS Code Copilot, Zed, etc.
 
-**Status:** Phases 0–6 + **Phase 7 extension cutover (stdio spawn)** + **Phase 8 HTTP (bearer, sessions, rate limit)** + **Phase 9 write/admin tools** landed. 55 tools across Schema, Query, Context, Perf, Write, and Admin. Full OAuth gateway stays pro-only. Each HTTP session has its own active connection; the session store is capped (`--http-max-sessions`, LRU) and idle sessions expire (`--http-session-ttl-secs`). See [docs/CUTOVER.md](docs/CUTOVER.md).
+**Status:** Phases 0–6 + **Phase 7 extension cutover (stdio spawn)** + **Phase 8 HTTP (bearer, sessions, rate limit)** + **Phase 9 write/admin tools** landed. 56 tools across Schema, Query, Context, Perf, Write, and Admin. Full OAuth gateway stays pro-only. Each HTTP session has its own active connection; the session store is capped (`--http-max-sessions`, LRU) and idle sessions expire (`--http-session-ttl-secs`). See [docs/CUTOVER.md](docs/CUTOVER.md).
 
 ## Why this exists
 
-Competing Postgres MCP servers expose `connect → run query → return rows`. Models hallucinate table names against schemas that do not exist. NexQL's moat is the offline schema index (TF-IDF, join graph with inferred FKs, value profiles, optional embeddings, RRF fusion) built in `pro/src/features/dbindex/`. This repo ports that index plus 54 query/schema/DBA/meta tools from Pro into a fast, trivially installable binary.
+Competing Postgres MCP servers expose `connect → run query → return rows`. Models hallucinate table names against schemas that do not exist. NexQL's moat is the offline schema index (TF-IDF, join graph with inferred FKs, RRF fusion with embeddings that need a build from source with `--features embeddings`; released binaries are built without them) built in `pro/src/features/dbindex/`. This repo ports that index plus query/schema/DBA/meta tools from Pro into a fast, trivially installable binary.
 
 ## Architecture
 
@@ -27,7 +27,7 @@ docs/               per-client setup, tool reference
 
 Layering is one-directional: `policy` + `conn` are leaves → `index` → `tools` → binary. `nexql-tools` never depends on `nexql-proto`.
 
-**Scope boundary:** nexql-mcp manages objects *within* a connected database (tables, indexes, columns, …), not the database catalog itself. `CREATE DATABASE` / `DROP DATABASE` are rejected in every access mode — permanent, intentional scope, not a gap. See [docs/tools/README.md](docs/tools/README.md#scope-boundary-no-database-catalog-operations) and [docs/REFERENCE.md](docs/REFERENCE.md).
+**Database-level statements:** the read tools refuse `CREATE DATABASE` and `DROP DATABASE`. The write tools run them outside a transaction once you approve, or unasked where the connection's access mode and approval mode already allow it. See [docs/tools/README.md](docs/tools/README.md#approval-instead-of-refusal).
 
 ## Install
 
@@ -189,7 +189,7 @@ Per-client paste blocks: [docs/clients/README.md](docs/clients/README.md).
 - `meta` — the smallest initial surface, plus `discover_tools` for lazy on-demand activation of the rest (see [docs/tools/README.md](docs/tools/README.md#start-here))
 - `full` — every active tool
 
-Write and admin tools (`execute_sql`, `edit_row`, `apply_ddl`, …) are left out of `tools/list` unless at least one configured connection's `access_mode` can run them, whatever `--tools` says. Restart the client after raising a profile to `write` or `admin`.
+Write and admin tools (`execute_sql`, `edit_row`, `apply_ddl`, …) are listed in every access mode, so the assistant can ask: a call beyond the connection's `access_mode` needs your approval.
 
 Exact membership per profile: `nexql-tools/src/registry.rs`'s `QUERY_PROFILE`/`DBA_PROFILE`/`META_PROFILE`/`ACTIVE` constants.
 

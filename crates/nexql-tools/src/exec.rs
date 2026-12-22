@@ -1584,6 +1584,7 @@ impl ToolRouter {
             "version": version.split(',').next().unwrap_or(&version),
             "access_mode": format!("{:?}", self.session.access_mode()),
             "superuser": is_superuser,
+            "tlsWarning": self.session.connections().iter().find(|c| c.id == connection_id).and_then(|c| nexql_conn::unencrypted_connection_warning(&c.params)),
             "superuserWarning": is_superuser.then(nexql_policy::superuser_warning),
             "readonlyRoleSql": is_superuser.then(nexql_policy::readonly_role_sql),
             "read_only": ro,

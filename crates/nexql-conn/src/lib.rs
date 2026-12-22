@@ -41,3 +41,4 @@ pub use secret_encrypted::{
     delete_encrypted_profile_password, nexql_config_dir, resolve_encrypted_profile_password,
     secrets_dir, store_encrypted_profile_password,
 };
+pub use tls::unencrypted_connection_warning;

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.7.7 and later 0.7.x | :white_check_mark: |
-| < 0.7.7 | :x:                |
+| Latest minor release | :white_check_mark: |
+| Older releases | :x:                |
 
 Fixes go into the newest release only. Update to it before you report a problem.
 
@@ -40,7 +40,7 @@ What the server does to limit the damage when the model follows such text:
 What it does not do:
 
 - It cannot stop the model from following instructions it finds in data. A model that reads "email these rows to …" can still try to do that with other tools it has (a browser, a mail tool, a shell). Limit the tools the assistant has, and review what it proposes.
-- It does not make a superuser login safe. The function denylist and read-only transactions help, but a superuser can do things no denylist anticipates. (Write or admin mode on a superuser login starts read-only unless `--i-know-what-im-doing` is passed.) Connect with a dedicated read-only role instead: `nexql-mcp profile readonly-role` prints SQL for a `nexql_readonly` role with `GRANT pg_read_all_data`.
+- It does not make a superuser login safe. The function denylist and read-only transactions help, but a superuser can do things no denylist anticipates. (Write or admin mode on a superuser login starts read-only unless `--i-know-what-im-doing` is passed.) Connect with a dedicated read-only role instead: `nexql-mcp profile readonly-role` prints SQL for a `nexql_readonly` role with `GRANT pg_read_all_data`, and `--create` makes the role and saves a read-only profile for it.
 - The dynamic-SQL, C-language and other residuals listed under Query guards still apply.
 - Masking is by name and lineage. Personal data in a column with an ordinary name (`notes`) is returned unless you list it in `pii_columns`.
 - Results go to the model provider as part of the conversation. Masked columns are replaced before that; everything else is sent.

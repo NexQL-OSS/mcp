@@ -12,6 +12,7 @@ mod init_clients;
 mod init_diff;
 mod launch;
 mod password_page;
+mod readonly_role;
 mod setup;
 mod tui;
 mod update_check;
@@ -109,7 +110,7 @@ struct Cli {
         default_value_t = CliToolProfile::Query,
         env = "NEXQL_MCP_TOOLS",
         long_help = format!(
-            "Tool surface profile: query (core query/discovery, {} tools), dba (monitoring/admin), meta (minimal + discover_tools), full (all {} tools).\nWrite and admin tools are listed only when a connection's access mode allows them.\nEnv: `NEXQL_MCP_TOOLS=query|dba|meta|full` (default query).",
+            "Tool surface profile: query (core query/discovery, {} tools), dba (monitoring/admin), meta (minimal + discover_tools), full (all {} tools).\nWrite and admin tools are listed in any access mode; a call beyond the connection's mode asks you first.\nEnv: `NEXQL_MCP_TOOLS=query|dba|meta|full` (default query).",
             nexql_tools::ToolName::QUERY_PROFILE.len(),
             nexql_tools::ToolName::ACTIVE.len(),
         )
@@ -449,7 +450,8 @@ impl From<CliBuildDepth> for BuildDepth {
 #[derive(Subcommand)]
 enum IndexAction {
     Build {
-        /// Index depth: structure | stats | profiles (profiles enables sample_values).
+        /// Index depth: structure | stats | profiles. Only structure is built
+        /// so far: stats and profiles are accepted and give the same index.
         /// Env: `NEXQL_MCP_INDEX_DEPTH`.
         #[arg(
             long,
@@ -527,8 +529,9 @@ enum ProfileAction {
     },
     /// Migrate legacy plaintext passwords to the OS keyring (also runs automatically on load).
     MigrateSecrets,
-    /// Print SQL that creates a least-privilege `nexql_readonly` login.
-    ReadonlyRole,
+    /// Print SQL that creates a least-privilege `nexql_readonly` login, or
+    /// with `--create` create it and save a read-only profile for it.
+    ReadonlyRole(readonly_role::Args),
 }
 
 /// TLS settings for `profile add` with `--host`. A `--url` carries its own
@@ -1311,6 +1314,11 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
         Err(e) => return Err(e.into()),
     };
     let active_resolved = resolved_list.first();
+    for resolved in &resolved_list {
+        if let Some(warning) = nexql_conn::unencrypted_connection_warning(&resolved.params) {
+            eprintln!("warning: {warning}");
+        }
+    }
 
     let cli_mode = cli_access_mode(&cli.access)?;
 
@@ -2544,8 +2552,23 @@ async fn run_profile_action(
             }
             Ok(())
         }
-        ProfileAction::ReadonlyRole => {
-            println!("{}", nexql_policy::readonly_role_sql());
+        ProfileAction::ReadonlyRole(args) => {
+            if !args.create {
+                println!("{}", args.printed_sql()?);
+                return Ok(());
+            }
+            // Resolved like any connection, used once, never saved.
+            let admin = resolve(&resolve_inputs(cli))?;
+            let config_path = profile_config_path(cli)?;
+            readonly_role::create(
+                &admin,
+                &config_path,
+                args,
+                &mut readonly_role::confirm_on_terminal,
+                &nexql_conn::store_profile_password,
+                &mut std::io::stdout(),
+            )
+            .await?;
             Ok(())
         }
         ProfileAction::MigrateSecrets => {
@@ -2706,6 +2729,9 @@ async fn run_doctor(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         "resolved source={:?} profile={:?}",
         resolved.source, resolved.profile_name
     );
+    if let Some(warning) = nexql_conn::unencrypted_connection_warning(&resolved.params) {
+        eprintln!("warning: {warning}");
+    }
 
     let client = connect_once(&resolved.params)
         .await
