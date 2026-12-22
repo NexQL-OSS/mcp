@@ -140,7 +140,19 @@ pub async fn execute_sql(
             if include_diff && !rows.is_empty() {
                 payload["after"] = json!(rows.clone());
             }
-            Ok(ToolOutcome::ok_json(payload))
+            let limit = session.caps().max_result_chars;
+            Ok(ToolOutcome::ok_json(crate::fit::fit_rows(
+                payload,
+                limit,
+                |mut shown| {
+                    // `after` repeats the rows.
+                    if shown.get("after").is_some() {
+                        let rows = shown["rows"].clone();
+                        shown["after"] = rows;
+                    }
+                    shown
+                },
+            )))
         }
         Err(e) => Err(append_constraint_hint(e)),
     }

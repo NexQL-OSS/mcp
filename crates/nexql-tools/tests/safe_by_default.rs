@@ -312,6 +312,15 @@ async fn masked_values_do_not_come_back_another_way() {
         "SELECT most_common_vals::text AS v FROM pg_stats WHERE tablename = 'notes'",
         "SELECT most_common_vals::text AS v FROM pg_catalog.pg_stats",
         "SELECT stavalues1::text AS v FROM pg_statistic",
+        "SELECT s AS v FROM pg_stats s",
+        "SELECT to_jsonb(s) AS v FROM pg_stats s WHERE tablename = 'notes'",
+        "SELECT x.* FROM pg_stats AS x(a, b, c, d, e, f, g, h, i, j, k) WHERE b = 'notes'",
+        "SELECT h::text AS v FROM pg_stats AS x(a, b, c, d, e, f, g, i, j, h) WHERE b = 'notes'",
+        "SELECT (s).most_common_vals::text AS v FROM pg_stats s WHERE tablename = 'notes'",
+        "WITH s AS (SELECT * FROM pg_stats) SELECT histogram_bounds::text AS v FROM s",
+        "TABLE pg_stats",
+        "SELECT a.query AS v, 1 AS n FROM pg_stat_activity a JOIN pg_locks l USING (pid)",
+        "SELECT p AS v FROM public.people p WHERE p.id = 2",
         "SELECT query AS q, pid FROM pg_stat_activity",
         "SELECT lower(a.query) AS q FROM pg_stat_activity a",
         "SELECT f AS q FROM pg_stat_get_activity(NULL) AS s(a, b, c, d, e, f)",
@@ -574,5 +583,43 @@ async fn suggest_indexes_runs_the_query_only_when_asked() {
         let out = router.call("suggest_indexes", args).await;
         let plan = &out.structured.unwrap()["deep_plan_analysis"];
         assert_eq!(plan["analyzed"], analyzed, "{}", out.text);
+    }
+}
+
+#[tokio::test]
+async fn orient_leaves_out_values_copied_from_a_masked_column() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let setup = "CREATE TABLE notes (id int, email text, kind text);
+        INSERT INTO notes SELECT i, CASE WHEN i % 2 = 0 THEN 'zqxsecret' ELSE 'zqxother' END,
+          CASE WHEN i % 2 = 0 THEN 'alpha' ELSE 'beta' END FROM generate_series(1, 200) i;
+        CREATE MATERIALIZED VIEW copies AS SELECT id, email AS contact, kind AS sort FROM notes;
+        ANALYZE;";
+    let dir = tempfile::tempdir().unwrap();
+    let router = open(&pg.url, setup, ProfileConfig::default(), AccessMode::Read).await;
+    let store = nexql_index::IndexStore::new(dir.path());
+    let router = ToolRouter::with_index_store(router.session().clone(), Some(store));
+    let args = json!({ "full": true });
+    let built = router.call("refresh_index", args).await;
+    assert!(!built.is_error, "{}", built.text);
+    let out = router.call("orient", json!({})).await;
+    assert!(out.text.contains("copies.sort"), "{}", out.text);
+    assert!(!out.text.contains("zqx"), "{}", out.text);
+}
+
+#[tokio::test]
+async fn execute_sql_results_stay_under_the_limit() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let router = open(&pg.url, "", ProfileConfig::default(), AccessMode::Read).await;
+    let sql = "SELECT i, repeat('x', 500) AS t FROM generate_series(1, 200) i";
+    for include_diff in [false, true] {
+        let args = json!({ "sql": sql, "include_diff": include_diff });
+        let out = router.call("execute_sql", args).await;
+        assert!(!out.is_error, "{}", out.text);
+        assert!(out.text.len() <= PolicyCaps::default().max_result_chars);
+        assert_eq!(out.structured.unwrap()["truncated"], true);
     }
 }

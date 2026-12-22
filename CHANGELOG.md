@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **`--http` needs a token.** Without `--http-token` the server makes one, keeps it in `~/.local/share/nexql-mcp/http-token` and prints that path. A client without it gets 401.
 - **Read tools only call functions known to change nothing**: those PostgreSQL marks `IMMUTABLE` or `STABLE`, and a reviewed list. This also covers functions behind views, operators, casts and aggregates. In `execute_sql`, other functions ask first.
-- The size limit covers structured results too. A result over it has fewer rows, `truncated: true` and a note on how to get the rest. It replaces the `{"truncated_chars": true, "data": ...}` form.
+- The size limit covers structured results and `execute_sql` too. A result over it has fewer rows, `truncated: true` and a note on how to get the rest. It replaces the `{"truncated_chars": true, "data": ...}` form.
 - A table name without a schema is checked as the table PostgreSQL opens on that connection, not as one in `public`.
 - An approval prompt without an answer counts as no after 5 minutes.
 - `--bind` accepts `localhost`, `[::1]` and any 127.x.x.x address as local.

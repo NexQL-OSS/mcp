@@ -1274,6 +1274,20 @@ impl ToolRouter {
         let Ok(rows) = client.query(sql::string_column_stats(), &[&schemas]).await else {
             return Vec::new();
         };
+        let (connection_id, _) = self.session.active_context().await;
+        // A materialized view can hold a masked column under another name.
+        let mut copies: std::collections::HashMap<String, Option<Vec<String>>> = entries
+            .iter()
+            .filter(|(_, entry)| entry.kind == DbObjectKind::Matview)
+            .map(|(r, _)| (r.clone(), None))
+            .collect();
+        for (view, masked) in &mut copies {
+            if let Some((schema, name)) = view.split_once('.') {
+                *masked = self
+                    .masked_columns(&client, &connection_id, schema, name)
+                    .await;
+            }
+        }
         let mut out = Vec::new();
         for row in rows {
             let (schema, table, column): (String, String, String) =
@@ -1282,7 +1296,13 @@ impl ToolRouter {
             let Some(&row_estimate) = row_estimates.get(table_ref.as_str()) else {
                 continue;
             };
-            if is_free_text_column_name(&column)
+            let hidden = copies.get(&table_ref).is_some_and(|masked| {
+                masked
+                    .as_ref()
+                    .is_none_or(|masked| masked.contains(&column))
+            });
+            if hidden
+                || is_free_text_column_name(&column)
                 || column_should_redact(filter, &[ObjectRef::new(&schema, &table)], &column)
             {
                 continue;
