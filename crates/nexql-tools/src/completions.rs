@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 NexQL-OSS Team
 
-//! Minimal `completions/complete` for `ref` tool arguments from the schema index.
+//! Minimal `completion/complete` for `ref` tool arguments from the schema index.
 
 use nexql_index::IndexStore;
 use serde::{Deserialize, Serialize};
@@ -27,15 +27,9 @@ impl CompletionError {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompletionValue {
-    pub value: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompletionResult {
-    pub values: Vec<CompletionValue>,
+    /// The spec allows at most 100, each a plain string.
+    pub values: Vec<String>,
     #[serde(rename = "total", skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
     #[serde(rename = "hasMore", skip_serializing_if = "Option::is_none")]
@@ -109,22 +103,16 @@ impl CompletionsProvider {
                 {
                     continue;
                 }
-                refs.push((ref_, entry.kind.as_str().to_owned()));
+                refs.push(ref_);
             }
         }
-        refs.sort_by(|a, b| a.0.cmp(&b.0));
+        refs.sort();
         let total = refs.len();
         let has_more = total > MAX_SUGGESTIONS;
         refs.truncate(MAX_SUGGESTIONS);
 
         Ok(CompletionResult {
-            values: refs
-                .into_iter()
-                .map(|(value, kind)| CompletionValue {
-                    value,
-                    description: Some(kind),
-                })
-                .collect(),
+            values: refs,
             total: Some(total),
             has_more: Some(has_more),
         })

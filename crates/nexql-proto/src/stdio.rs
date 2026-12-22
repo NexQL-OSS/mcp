@@ -65,10 +65,12 @@ impl StdioServer {
                             if line.is_empty() {
                                 continue;
                             }
-                            let handler = self.handler.clone();
+                            // Called here, in reading order, so a cancel
+                            // on the next line finds this request.
+                            let call = self.handler.handle_json(&line);
                             let tx = outbound_tx.clone();
                             tasks.spawn(async move {
-                                if let Some(resp) = handler.handle_json(&line).await
+                                if let Some(resp) = call.await
                                     && let Ok(out) = serde_json::to_string(&resp)
                                 {
                                     let _ = tx.send(out).await;

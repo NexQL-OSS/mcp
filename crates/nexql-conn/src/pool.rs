@@ -101,6 +101,21 @@ pub async fn checkout_guarded_with_target(
     Ok(client)
 }
 
+/// Ask the server to cancel whatever `token`'s connection is running, over a
+/// new connection with the same TLS settings as that one. The server does not
+/// answer, so success does not mean a query was stopped.
+pub async fn send_cancel_request(
+    token: &tokio_postgres::CancelToken,
+    params: &ConnectionParams,
+) -> Result<(), ConnError> {
+    if connection_needs_tls(params) {
+        token.cancel_query(build_rustls_connector(params)?).await?;
+    } else {
+        token.cancel_query(NoTls).await?;
+    }
+    Ok(())
+}
+
 /// Create a deadpool for the resolved connection params (NoTls or rustls per sslmode).
 pub async fn create_pool(params: &ConnectionParams, opts: &PoolOptions) -> Result<Pool, ConnError> {
     let pg_config = pg_config_from_params(params)?;

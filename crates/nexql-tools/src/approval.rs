@@ -220,6 +220,11 @@ pub async fn require_approval(
             "The user declined to {}. Nothing was run.",
             request.action
         ))),
+        Some(Ok(ConfirmationOutcome::Unanswered)) => Err(ToolError::Execution(format!(
+            "Nobody answered the approval prompt to {} in time. Nothing was run. Ask the user, \
+             then call again.",
+            request.action
+        ))),
         Some(Err(_)) | None => {
             if within_ceiling && !request.critical {
                 if approved_by_user {
@@ -276,6 +281,8 @@ async fn confirm_auto_for_session(session: &ToolSession) -> bool {
             session.set_approval_state(ApprovalState::default());
             false
         }
+        // Ask again next time.
+        Some(Ok(ConfirmationOutcome::Unanswered)) => false,
         Some(Err(_)) | None => {
             // The person chose auto when they launched the server; with no
             // way to ask, that choice stands.
@@ -506,6 +513,15 @@ mod tests {
         s.set_elicitation_backend(fake(true, Ok(ConfirmationOutcome::Declined)));
         let err = gate(&s, "DELETE FROM t", false).await.unwrap_err();
         assert!(err.to_string().contains("declined"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_prompt_runs_nothing() {
+        let s = session(AccessMode::Admin);
+        s.set_elicitation_backend(fake(true, Ok(ConfirmationOutcome::Unanswered)));
+        // The confirm argument is for clients that cannot prompt.
+        let err = gate(&s, "DELETE FROM t", true).await.unwrap_err();
+        assert!(err.to_string().contains("Nobody answered"), "{err}");
     }
 
     #[tokio::test]

@@ -33,7 +33,7 @@ pg_query = { workspace = true }
 [dev-dependencies]
 nexql-conn = { workspace = true, features = ["isolated-credentials"] }
 tempfile = "3"
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lib]
 path = "src/lib.rs"

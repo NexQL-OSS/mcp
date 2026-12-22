@@ -6,8 +6,11 @@
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::MCP_SERVER_INSTRUCTIONS;
@@ -16,8 +19,18 @@ use crate::backend::{
     ClientCapabilities, ClientRequester, CompletionBackend, PromptBackend, ResourceBackend,
     ToolBackend,
 };
+use crate::cancel::{CallHandle, InFlight, Request};
 use crate::error::ProtoError;
 use crate::types::{JsonRpcRequest, JsonRpcResponse, negotiate_protocol_version};
+
+/// How long an approval prompt (elicitation) waits for the person.
+pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// The `request_elicitation` error when [`APPROVAL_TIMEOUT`] passes.
+pub const ELICITATION_TIMED_OUT: &str = "no answer to the approval prompt within 5 minutes";
+
+/// The answer to one incoming message; `None` when nothing is to be sent.
+pub type ResponseFuture = Pin<Box<dyn Future<Output = Option<JsonRpcResponse>> + Send>>;
 
 /// All fields are `Arc`-wrapped (or cheap owned data), so `Clone` is a
 /// shallow handle sharing the same underlying state — a clone taken before
@@ -45,6 +58,7 @@ pub struct McpHandler {
     outbound_tx: Arc<RwLock<Option<mpsc::Sender<String>>>>,
     pending_responses: Arc<Mutex<HashMap<Value, oneshot::Sender<JsonRpcResponse>>>>,
     request_id_counter: Arc<AtomicU64>,
+    in_flight: InFlight,
 }
 
 impl McpHandler {
@@ -64,6 +78,7 @@ impl McpHandler {
             outbound_tx: Arc::new(RwLock::new(None)),
             pending_responses: Arc::new(Mutex::new(HashMap::new())),
             request_id_counter: Arc::new(AtomicU64::new(1)),
+            in_flight: InFlight::default(),
         }
     }
 
@@ -150,16 +165,25 @@ impl McpHandler {
         }
     }
 
-    pub async fn handle_json(&self, line: &str) -> Option<JsonRpcResponse> {
+    #[cfg(test)]
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending_responses.lock().unwrap().len()
+    }
+
+    /// Handle one message from the client. Not an `async fn`: the request is
+    /// tracked before this returns, so a `notifications/cancelled` read
+    /// right after it finds it.
+    pub fn handle_json(&self, line: &str) -> ResponseFuture {
+        let parse_error = |e: serde_json::Error| {
+            ready(Some(JsonRpcResponse::err(
+                Value::Null,
+                ProtoError::PARSE,
+                format!("parse error: {e}"),
+            )))
+        };
         let req_val: Value = match serde_json::from_str(line) {
             Ok(v) => v,
-            Err(e) => {
-                return Some(JsonRpcResponse::err(
-                    Value::Null,
-                    ProtoError::PARSE,
-                    format!("parse error: {e}"),
-                ));
-            }
+            Err(e) => return parse_error(e),
         };
 
         if req_val.get("method").is_none()
@@ -170,61 +194,76 @@ impl McpHandler {
             if let Some(tx) = pending.remove(&resp.id) {
                 let _ = tx.send(resp);
             }
-            return None;
+            return ready(None);
         }
 
-        let req: JsonRpcRequest = match serde_json::from_value(req_val) {
-            Ok(r) => r,
-            Err(e) => {
-                return Some(JsonRpcResponse::err(
-                    Value::Null,
-                    ProtoError::PARSE,
-                    format!("parse error: {e}"),
-                ));
-            }
-        };
-        self.handle_request(req).await
+        match serde_json::from_value(req_val) {
+            Ok(req) => self.handle_request(req),
+            Err(e) => parse_error(e),
+        }
     }
 
-    pub async fn handle_request(&self, req: JsonRpcRequest) -> Option<JsonRpcResponse> {
+    pub fn handle_request(&self, req: JsonRpcRequest) -> ResponseFuture {
+        self.handle_request_in("", req)
+    }
+
+    /// [`Self::handle_request`] for the client session `session`: it can
+    /// cancel only its own requests, even when sessions share this handler.
+    pub fn handle_request_in(&self, session: &str, req: JsonRpcRequest) -> ResponseFuture {
         // Notifications have no id — no response.
-        let id = match req.id.clone() {
-            Some(id) => id,
-            None => {
-                if req.method.as_deref() == Some("notifications/initialized") {
-                    return None;
-                }
-                return None;
+        let Some(id) = req.id.clone() else {
+            if req.method.as_deref() == Some("notifications/cancelled")
+                && let Some(target) = req.params.as_ref().and_then(|p| p.get("requestId"))
+            {
+                self.in_flight.cancel(session, target);
             }
+            return ready(None);
         };
 
+        // The spec does not let a client cancel `initialize`.
+        let tracked = (req.method.as_deref() != Some("initialize"))
+            .then(|| self.in_flight.register(session, &id));
+        let handler = self.clone();
+        Box::pin(async move {
+            let handle = tracked.as_ref().map(|t| t.handle.clone());
+            let response = handler.dispatch(id, req, handle).await;
+            let cancelled = tracked.is_some_and(Request::finish);
+            (!cancelled).then_some(response)
+        })
+    }
+
+    async fn dispatch(
+        &self,
+        id: Value,
+        req: JsonRpcRequest,
+        handle: Option<CallHandle>,
+    ) -> JsonRpcResponse {
         let method = match req.method.as_deref() {
             Some(m) => m,
             None => {
-                return Some(JsonRpcResponse::err(
-                    id,
-                    ProtoError::INVALID_REQUEST,
-                    "missing method",
-                ));
+                return JsonRpcResponse::err(id, ProtoError::INVALID_REQUEST, "missing method");
             }
         };
 
         match method {
-            "initialize" => Some(self.handle_initialize(id, req.params)),
-            "ping" => Some(JsonRpcResponse::ok(id, json!({}))),
-            "tools/list" => Some(self.handle_tools_list(id).await),
-            "tools/call" => Some(self.handle_tools_call(id, req.params).await),
-            "resources/list" => Some(self.handle_resources_list(id, req.params).await),
-            "resources/read" => Some(self.handle_resources_read(id, req.params).await),
-            "resources/templates/list" => Some(self.handle_resources_templates(id)),
-            "prompts/list" => Some(self.handle_prompts_list(id).await),
-            "prompts/get" => Some(self.handle_prompts_get(id, req.params).await),
-            "completions/complete" => Some(self.handle_completions(id, req.params).await),
-            other => Some(JsonRpcResponse::err(
+            "initialize" => self.handle_initialize(id, req.params),
+            "ping" => JsonRpcResponse::ok(id, json!({})),
+            "tools/list" => self.handle_tools_list(id).await,
+            "tools/call" => self.handle_tools_call(id, req.params, handle).await,
+            "resources/list" => self.handle_resources_list(id, req.params).await,
+            "resources/read" => self.handle_resources_read(id, req.params).await,
+            "resources/templates/list" => self.handle_resources_templates(id),
+            "prompts/list" => self.handle_prompts_list(id).await,
+            "prompts/get" => self.handle_prompts_get(id, req.params).await,
+            // The plural spelling is what earlier releases served.
+            "completion/complete" | "completions/complete" => {
+                self.handle_completions(id, req.params).await
+            }
+            other => JsonRpcResponse::err(
                 id,
                 ProtoError::METHOD_NOT_FOUND,
                 format!("Method not found: {other}"),
-            )),
+            ),
         }
     }
 
@@ -302,7 +341,12 @@ impl McpHandler {
         JsonRpcResponse::ok(id, json!({ "tools": tools_json }))
     }
 
-    async fn handle_tools_call(&self, id: Value, params: Option<Value>) -> JsonRpcResponse {
+    async fn handle_tools_call(
+        &self,
+        id: Value,
+        params: Option<Value>,
+        handle: Option<CallHandle>,
+    ) -> JsonRpcResponse {
         let Some(params) = params else {
             return JsonRpcResponse::err(id, ProtoError::INVALID_PARAMS, "missing params");
         };
@@ -316,7 +360,19 @@ impl McpHandler {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let result = self.tools.call_tool(name, args).await;
+        let result = match handle {
+            Some(handle) => {
+                let token = params.get("_meta").and_then(|m| m.get("progressToken"));
+                let tx = self.outbound_tx.read().ok().and_then(|g| g.clone());
+                if let (Some(token), Some(tx)) = (token, tx)
+                    && (token.is_string() || token.is_number())
+                {
+                    handle.report_progress_to(token.clone(), tx);
+                }
+                self.tools.call_tool_cancellable(name, args, handle).await
+            }
+            None => self.tools.call_tool(name, args).await,
+        };
         let content = vec![json!({
             "type": "text",
             "text": result.text
@@ -422,15 +478,70 @@ impl McpHandler {
             return JsonRpcResponse::err(
                 id,
                 ProtoError::METHOD_NOT_FOUND,
-                "Method not found: completions/complete",
+                "Method not found: completion/complete",
             );
         };
         let Some(params) = params else {
             return JsonRpcResponse::err(id, ProtoError::INVALID_PARAMS, "missing params");
         };
+        if let Err(message) = check_completion_params(&params) {
+            return JsonRpcResponse::err(id, ProtoError::INVALID_PARAMS, message);
+        }
         match backend.complete(params).await {
             Ok(result) => JsonRpcResponse::ok(id, result),
             Err(e) => JsonRpcResponse::err(id, e.code, e.message),
+        }
+    }
+}
+
+fn ready(response: Option<JsonRpcResponse>) -> ResponseFuture {
+    Box::pin(std::future::ready(response))
+}
+
+/// The `completion/complete` request shape, the same in every protocol
+/// version this server negotiates.
+fn check_completion_params(params: &Value) -> Result<(), &'static str> {
+    let text = |part: &str, field: &str| {
+        params
+            .get(part)
+            .and_then(|p| p.get(field))
+            .and_then(Value::as_str)
+    };
+    let target = match text("ref", "type") {
+        Some("ref/prompt") => text("ref", "name"),
+        Some("ref/resource") => text("ref", "uri"),
+        _ => return Err("ref.type must be \"ref/prompt\" or \"ref/resource\""),
+    };
+    if target.is_none() {
+        return Err("ref needs a name (ref/prompt) or a uri (ref/resource)");
+    }
+    if text("argument", "name").is_none() || text("argument", "value").is_none() {
+        return Err("argument needs a name and a value");
+    }
+    Ok(())
+}
+
+/// Forgets a request this server sent to the client, however the wait ends.
+/// An unanswered one is also cancelled, so the client can close its prompt.
+struct PendingGuard {
+    pending: Arc<Mutex<HashMap<Value, oneshot::Sender<JsonRpcResponse>>>>,
+    tx: mpsc::Sender<String>,
+    id: Value,
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        let unanswered = self
+            .pending
+            .lock()
+            .is_ok_and(|mut p| p.remove(&self.id).is_some());
+        if unanswered {
+            let note = json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": { "requestId": self.id }
+            });
+            let _ = self.tx.try_send(note.to_string());
         }
     }
 }
@@ -470,12 +581,20 @@ impl ClientRequester for McpHandler {
         let (rx_tx, rx_rx) = oneshot::channel();
         {
             let mut pending = self.pending_responses.lock().map_err(|e| e.to_string())?;
-            pending.insert(req_id, rx_tx);
+            pending.insert(req_id.clone(), rx_tx);
         }
+        let _pending = PendingGuard {
+            pending: self.pending_responses.clone(),
+            tx: tx.clone(),
+            id: req_id,
+        };
 
         tx.send(req.to_string()).await.map_err(|e| e.to_string())?;
 
-        match rx_rx.await {
+        let answer = tokio::time::timeout(APPROVAL_TIMEOUT, rx_rx)
+            .await
+            .map_err(|_| ELICITATION_TIMED_OUT.to_owned())?;
+        match answer {
             Ok(resp) => {
                 if let Some(err) = resp.error {
                     Err(err.message)

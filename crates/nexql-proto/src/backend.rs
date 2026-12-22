@@ -6,6 +6,8 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::cancel::CallHandle;
+
 /// MCP tool hints for clients (readOnlyHint, destructiveHint, …).
 #[derive(Debug, Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +48,18 @@ pub struct RpcFailure {
 pub trait ToolBackend: Send + Sync {
     async fn list_tools(&self) -> Vec<ToolDescriptor>;
     async fn call_tool(&self, name: &str, arguments: Value) -> ToolCallResult;
+
+    /// [`Self::call_tool`] for a request the client can cancel. A backend
+    /// that does long work overrides this to stop it; the response of a
+    /// cancelled request is not sent either way.
+    async fn call_tool_cancellable(
+        &self,
+        name: &str,
+        arguments: Value,
+        _handle: CallHandle,
+    ) -> ToolCallResult {
+        self.call_tool(name, arguments).await
+    }
 }
 
 #[async_trait]

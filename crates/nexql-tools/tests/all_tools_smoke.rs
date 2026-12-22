@@ -437,3 +437,21 @@ async fn all_active_tool_schemas_are_mcp_valid() {
         failures.join("\n")
     );
 }
+
+/// `completion/complete` values are plain strings, as the spec has them.
+#[tokio::test]
+async fn completion_values_are_strings() {
+    let Some(env) = common::smoke_env().await else {
+        eprintln!("skip: initdb/postgres unavailable");
+        return;
+    };
+    let provider =
+        nexql_tools::CompletionsProvider::new(nexql_index::IndexStore::new(env.index_dir.path()));
+    let result = provider
+        .complete_ref("default", "postgres", "ref", "public.u")
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(result).unwrap(),
+        serde_json::json!({"values": ["public.users"], "total": 1, "hasMore": false})
+    );
+}

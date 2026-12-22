@@ -700,7 +700,11 @@ impl ToolRouter {
         } else {
             let pool_opts = self.session.pool_opts();
             let pool = nexql_conn::create_pool(&conn.params, &pool_opts).await?;
-            nexql_conn::checkout_guarded(&pool, &pool_opts).await?
+            crate::cancel::checkout(
+                &conn.params,
+                nexql_conn::checkout_guarded(&pool, &pool_opts),
+            )
+            .await?
         };
         let rows = client
             .query(
@@ -1945,7 +1949,16 @@ impl ToolRouter {
         failure_prefix: &str,
     ) -> Result<IndexManifest, ToolError> {
         let key = format!("{}\0{}", req.connection_id, req.database);
-        match self.session.index_builds.enter(&key).await {
+        crate::cancel::progress("Schema index: starting the build, or joining one already running");
+        let role = loop {
+            match self.session.index_builds.enter(&key).await {
+                // Another request's cancel is no reason to fail this one.
+                GateRole::Joined(Err(err))
+                    if err == crate::cancel::BUILD_CANCELLED && !crate::cancel::is_cancelled() => {}
+                role => break role,
+            }
+        };
+        match role {
             GateRole::Joined(Ok(())) => {
                 let base = store.base_dir(&req.connection_id, &req.database);
                 store.read_manifest(&base)?.ok_or_else(|| {
@@ -1959,7 +1972,13 @@ impl ToolRouter {
             }
             GateRole::Leader(lease) => {
                 let built = self.build_index_locked(store, &req).await;
-                let published = built.as_ref().map(|_| ()).map_err(|err| err.to_string());
+                let published = built.as_ref().map(|_| ()).map_err(|err| {
+                    if crate::cancel::is_cancelled() {
+                        crate::cancel::BUILD_CANCELLED.to_owned()
+                    } else {
+                        err.to_string()
+                    }
+                });
                 lease.finish(published);
                 built.map_err(|err| ToolError::Execution(format!("{failure_prefix}: {err}")))
             }
@@ -1986,9 +2005,16 @@ impl ToolRouter {
                 )
             })?;
         let db = PgCatalogDb::new(&client);
-        let manifest = build_index(store, &db, req, None, None, self.embedder.as_deref())
-            .await
-            .map_err(|err| err.to_string())?;
+        let manifest = build_index(
+            store,
+            &db,
+            req,
+            Some(&mut crate::cancel::build_progress),
+            Some(&crate::cancel::is_cancelled),
+            self.embedder.as_deref(),
+        )
+        .await
+        .map_err(|err| err.to_string())?;
         self.session
             .clear_index_stale(&req.connection_id, &req.database);
         Ok(manifest)
@@ -2392,7 +2418,7 @@ impl ToolRouter {
             &svc,
             resolve_refs,
             resolve_limit,
-            client.as_ref(),
+            client.as_deref(),
         )
         .await?;
         Ok(Self::scope_tag(&scope, ToolOutcome::ok_json(value)))
@@ -2543,7 +2569,11 @@ impl ToolRouter {
             } else {
                 let pool_opts = self.session.pool_opts();
                 let pool = nexql_conn::create_pool(&conn.params, &pool_opts).await?;
-                nexql_conn::checkout_guarded(&pool, &pool_opts).await?
+                crate::cancel::checkout(
+                    &conn.params,
+                    nexql_conn::checkout_guarded(&pool, &pool_opts),
+                )
+                .await?
             }
         };
         let rows = client

@@ -56,6 +56,7 @@ url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+tokio-postgres = { workspace = true }
 nexql-conn = { workspace = true, features = ["isolated-credentials"] }
 tempfile = "3"
 

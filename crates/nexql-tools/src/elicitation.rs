@@ -29,6 +29,9 @@ pub enum ConfirmationOutcome {
     /// The human explicitly declined or dismissed the prompt (`"decline"` /
     /// `"cancel"`).
     Declined,
+    /// The prompt was shown and nobody answered in time. Not a yes, and no
+    /// reason to fall back to the confirm argument.
+    Unanswered,
 }
 
 #[async_trait]

@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+use crate::cancel::PooledClient;
 use deadpool_postgres::{Object, Pool};
 use nexql_conn::{
     ConnectionParams, PoolOptions, ProfileConfig, ResolvedConnection, checkout_guarded_with_target,
@@ -514,7 +515,7 @@ impl ToolSession {
         if !backend.supports_elicitation() {
             return None;
         }
-        Some(backend.request_confirmation(prompt).await)
+        Some(crate::cancel::or_declined(backend.request_confirmation(prompt)).await)
     }
 
     /// This client's approval state.
@@ -610,7 +611,7 @@ impl ToolSession {
             .unwrap_or_default()
     }
 
-    pub async fn checkout(&self) -> Result<Object, ToolError> {
+    pub async fn checkout(&self) -> Result<PooledClient, ToolError> {
         let (active_id, database) = self.active_context().await;
         if active_id.is_empty() {
             return Err(ToolError::Execution(NO_CONNECTION_MESSAGE.into()));
@@ -625,7 +626,11 @@ impl ToolSession {
             .ok_or_else(|| ToolError::Execution("no active pool".into()))?;
         let pool_opts = self.pool_opts();
         let params = self.target_params(&active_id, &database);
-        Ok(checkout_guarded_with_target(&pool, &pool_opts, &params).await?)
+        crate::cancel::checkout(
+            &params,
+            checkout_guarded_with_target(&pool, &pool_opts, &params),
+        )
+        .await
     }
 
     pub fn connection_policy(&self, connection_id: &str) -> Option<ConnectionPolicy> {
@@ -742,7 +747,7 @@ impl ToolSession {
     pub async fn checkout_for(
         &self,
         target: CheckoutTarget<'_>,
-    ) -> Result<(Object, ScopedContext), ToolError> {
+    ) -> Result<(PooledClient, ScopedContext), ToolError> {
         match target {
             CheckoutTarget::Active => {
                 let (id, db) = self.active_context().await;
@@ -764,7 +769,11 @@ impl ToolSession {
                 };
                 let pool_opts = self.pool_opts_for(&ctx.connection_id);
                 let params = self.target_params(&ctx.connection_id, &ctx.database);
-                let client = checkout_guarded_with_target(&pool, &pool_opts, &params).await?;
+                let client = crate::cancel::checkout(
+                    &params,
+                    checkout_guarded_with_target(&pool, &pool_opts, &params),
+                )
+                .await?;
                 Ok((client, ctx.clone()))
             }
         }

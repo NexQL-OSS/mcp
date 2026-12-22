@@ -59,6 +59,14 @@ When masking cannot follow an approved statement, it runs but the answer has the
 
 Approved SQL runs in one read-write transaction (`dry_run` rolls back). Statements that cannot run in a transaction (VACUUM, `CONCURRENTLY`, CREATE/DROP DATABASE, ALTER SYSTEM, tablespaces, or SQL with its own BEGIN/COMMIT) run in autocommit, like `psql`, and cannot be dry-run. After a write the pooled connection is reset (`DISCARD ALL`), so `SET`, temp tables and the like do not carry into later calls.
 
+A prompt left unanswered for 5 minutes counts as no: nothing is run, and `approved_by_user` does not override it.
+
+## Cancel and progress
+
+**Cancel.** `notifications/cancelled` with the request's `requestId` stops the call and its PostgreSQL query, on stdio and HTTP. A client can cancel only its own session's requests, and `initialize` cannot be cancelled. No response follows: over HTTP the request's POST ends as an empty `text/event-stream`. Closing the HTTP connection is not a cancel. A pending approval prompt counts as declined, and the database connection that was sent a cancel is closed rather than reused. A write that had already committed stays committed.
+
+**Progress.** A `tools/call` with `_meta.progressToken` gets `notifications/progress` while the schema index is built (`rebuild_index`, `refresh_index`, and the first use of an index tool). Over HTTP, where a response is plain JSON, none are sent.
+
 ## Write tools
 
 | Tool | Notes |

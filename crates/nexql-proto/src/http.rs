@@ -494,15 +494,31 @@ async fn handle_mcp(
     };
     let session_id = Some(session_id);
 
+    let is_notification = req.id.is_none();
+    let call = handler.handle_request_in(session_id.as_deref().unwrap_or_default(), req);
+
     // Notifications (no id) — acknowledge without a JSON-RPC body.
-    if req.id.is_none() {
+    if is_notification {
+        call.await;
         return with_session_header(StatusCode::ACCEPTED.into_response(), session_id.as_deref());
     }
 
-    let response = handler.handle_request(req).await;
-    let resp = match response {
-        Some(resp) => json_response(StatusCode::OK, resp),
-        None => StatusCode::ACCEPTED.into_response(),
+    // In its own task: a dropped connection is not a cancellation (MCP
+    // transports), and dropping the call would leave its query running on a
+    // pooled connection.
+    let resp = match tokio::spawn(call).await {
+        Ok(Some(resp)) => json_response(StatusCode::OK, resp),
+        // Cancelled. A request is answered with JSON or an event stream, so
+        // end an event stream without any message.
+        Ok(None) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/event-stream")],
+        )
+            .into_response(),
+        Err(e) => {
+            tracing::error!("request task failed: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     };
     with_session_header(resp, session_id.as_deref())
 }
@@ -1210,5 +1226,106 @@ mod tests {
         assert!(!limiter.check_at("10.0.0.1", start));
         assert!(limiter.check_at("10.0.0.1", start + RATE_LIMIT_WINDOW));
         assert_eq!(limiter.buckets.read().unwrap().by_key.len(), 1);
+    }
+
+    /// A tool that runs until cancelled or released, and says when it ends.
+    #[derive(Default)]
+    struct Waiting {
+        started: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+        ended: tokio::sync::Notify,
+    }
+
+    #[async_trait]
+    impl ToolBackend for Waiting {
+        async fn list_tools(&self) -> Vec<ToolDescriptor> {
+            vec![]
+        }
+
+        async fn call_tool(&self, _name: &str, _arguments: Value) -> ToolCallResult {
+            ToolCallResult {
+                text: "done".into(),
+                structured: None,
+                is_error: false,
+            }
+        }
+
+        async fn call_tool_cancellable(
+            &self,
+            name: &str,
+            arguments: Value,
+            handle: crate::CallHandle,
+        ) -> ToolCallResult {
+            self.started.notify_one();
+            tokio::select! {
+                () = handle.cancelled() => {}
+                () = self.release.notified() => {}
+            }
+            self.ended.notify_one();
+            self.call_tool(name, arguments).await
+        }
+    }
+
+    fn waiting_app() -> (Router, Arc<Waiting>) {
+        let tools = Arc::new(Waiting::default());
+        let mut state = test_state(None, 0);
+        state.handler = Arc::new(McpHandler::new(tools.clone()));
+        let app = Router::new().route("/", post(handle_mcp)).with_state(state);
+        (app, tools)
+    }
+
+    async fn post_message(app: &Router, session: Option<&str>, body: &str) -> Response {
+        let mut req = Request::builder().method("POST").uri("/");
+        if let Some(id) = session {
+            req = req.header(SESSION_HEADER, id);
+        }
+        let req = req.body(Body::from(body.to_owned())).unwrap();
+        oneshot_with_conn_info(app.clone(), req).await
+    }
+
+    async fn new_session(app: &Router) -> String {
+        let init = r#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#;
+        let resp = post_message(app, None, init).await;
+        resp.headers()[SESSION_HEADER].to_str().unwrap().to_owned()
+    }
+
+    const CALL: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"w"}}"#;
+    const CANCEL: &str =
+        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#;
+
+    #[tokio::test]
+    async fn a_session_cancels_only_its_own_requests() {
+        let (app, tools) = waiting_app();
+        let (mine, other) = (new_session(&app).await, new_session(&app).await);
+        let (app2, mine2) = (app.clone(), mine.clone());
+        let pending = tokio::spawn(async move { post_message(&app2, Some(&mine2), CALL).await });
+        tools.started.notified().await;
+
+        // Both sessions share one handler here.
+        let resp = post_message(&app, Some(&other), CANCEL).await;
+        assert_eq!(resp.status(), StatusCode::ACCEPTED);
+        tokio::task::yield_now().await;
+        assert!(!pending.is_finished());
+
+        post_message(&app, Some(&mine), CANCEL).await;
+        let resp = pending.await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "text/event-stream");
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_connection_does_not_drop_the_call() {
+        let (app, tools) = waiting_app();
+        let session = new_session(&app).await;
+        let pending = tokio::spawn(async move { post_message(&app, Some(&session), CALL).await });
+        tools.started.notified().await;
+        pending.abort();
+        let _ = pending.await;
+        tools.release.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), tools.ended.notified())
+            .await
+            .expect("the call runs to its end");
     }
 }

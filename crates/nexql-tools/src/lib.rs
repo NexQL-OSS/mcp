@@ -8,6 +8,7 @@
 
 mod add_database;
 pub mod approval;
+pub mod cancel;
 pub mod catalog_guard;
 pub mod cell_json;
 pub mod completions;

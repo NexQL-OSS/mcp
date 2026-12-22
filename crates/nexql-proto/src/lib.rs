@@ -8,6 +8,7 @@
 //! `nexql-pro/pro/src/mcp/McpDefinitionProvider.ts`
 
 pub mod backend;
+pub mod cancel;
 pub mod error;
 pub mod handler;
 pub mod http;
@@ -15,12 +16,16 @@ pub mod http_guard;
 pub mod stdio;
 pub mod types;
 
+#[cfg(test)]
+mod cancel_tests;
+
 pub use backend::{
     ClientCapabilities, ClientRequester, CompletionBackend, PromptBackend, ResourceBackend,
     RpcFailure, ToolAnnotations, ToolBackend, ToolCallResult, ToolDescriptor,
 };
+pub use cancel::CallHandle;
 pub use error::ProtoError;
-pub use handler::McpHandler;
+pub use handler::{APPROVAL_TIMEOUT, ELICITATION_TIMED_OUT, McpHandler, ResponseFuture};
 pub use http::{
     DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_TTL, HttpAuth, HttpServer, SessionFactory, bind_ip,
 };

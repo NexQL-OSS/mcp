@@ -31,9 +31,9 @@ use nexql_index::{
 };
 use nexql_policy::{AccessMode, PolicyCaps, superuser_write_notice};
 use nexql_proto::{
-    ClientRequester, CompletionBackend, HttpAuth, HttpServer, McpHandler, PromptBackend,
-    ResourceBackend, RpcFailure, StdioServer, ToolAnnotations, ToolBackend, ToolCallResult,
-    ToolDescriptor,
+    CallHandle, ClientRequester, CompletionBackend, HttpAuth, HttpServer, McpHandler,
+    PromptBackend, ResourceBackend, RpcFailure, StdioServer, ToolAnnotations, ToolBackend,
+    ToolCallResult, ToolDescriptor,
 };
 use nexql_tools::{
     CompletionsProvider, PromptCatalog, ResourceProvider, ToolRouter, ToolSession,
@@ -590,6 +590,27 @@ impl ToolBackend for RouterBackend {
             .collect()
     }
 
+    async fn call_tool_cancellable(
+        &self,
+        name: &str,
+        arguments: Value,
+        handle: CallHandle,
+    ) -> ToolCallResult {
+        let cancel = handle.clone();
+        nexql_tools::cancel::run(
+            async move { cancel.cancelled().await },
+            move |message| handle.progress(message),
+            self.call_tool(name, arguments),
+        )
+        .await
+        // Never sent: a cancelled request gets no response.
+        .unwrap_or_else(|| ToolCallResult {
+            text: "The request was cancelled.".into(),
+            structured: None,
+            is_error: true,
+        })
+    }
+
     async fn call_tool(&self, name: &str, arguments: Value) -> ToolCallResult {
         let mut out = self.router.call(name, arguments).await;
         if !out.is_error
@@ -641,8 +662,13 @@ impl nexql_tools::ElicitationRequester for McpElicitationAdapter {
             },
             "required": ["confirm"]
         });
-        let result = self.handler.request_elicitation(prompt, schema).await?;
-        Ok(confirmation_outcome(&result))
+        match self.handler.request_elicitation(prompt, schema).await {
+            Ok(result) => Ok(confirmation_outcome(&result)),
+            Err(e) if e == nexql_proto::ELICITATION_TIMED_OUT => {
+                Ok(nexql_tools::ConfirmationOutcome::Unanswered)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 

@@ -25,7 +25,7 @@ pub use error::{ConnError, format_postgres_error, format_postgres_error_without_
 pub use pool::{
     BEGIN_READ_ONLY, ConnectionReport, PoolOptions, apply_session_guards, begin_read_only,
     checkout_guarded, checkout_guarded_with_target, connect_once, connection_target, create_pool,
-    pool_error_reason, postgres_error_reason, test_connection,
+    pool_error_reason, postgres_error_reason, send_cancel_request, test_connection,
 };
 pub use resolve::{
     ConnectionParams, ConnectionSource, DbEngine, ResolveInputs, ResolvedConnection,
