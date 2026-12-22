@@ -5,12 +5,16 @@
 //!
 //! Replaces the TS prefix check at `ToolExecutor.ts:218`.
 
+use std::collections::HashSet;
+
+use pg_query::ParseResult;
 use pg_query::protobuf::node::Node as NodeEnum;
-use pg_query::{NodeRef, ParseResult, parse};
 
 use crate::access::AccessMode;
 use crate::error::PolicyError;
 use crate::filter::{ObjectRef, PolicyFilter};
+use crate::parse::parse_statement;
+use crate::walk::{self, SqlFacts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SqlDecision {
@@ -42,45 +46,27 @@ pub fn validate_readonly_sql(sql: &str) -> Result<SqlDecision, PolicyError> {
         return Ok(decision);
     }
 
-    enforce_dangerous_calls(&result, false)?;
+    let facts = walk::facts(&result.protobuf)?;
+    enforce_dangerous_calls(&facts, false)?;
 
     let Some(node) = root_node(&result) else {
         return Ok(SqlDecision::Reject);
     };
 
-    if !is_readonly_root(node) {
-        return Ok(SqlDecision::Reject);
-    }
-
-    for (node_ref, _depth, ctx, _) in result.protobuf.nodes() {
-        use pg_query::Context;
-        match ctx {
-            Context::DML | Context::DDL => return Ok(SqlDecision::Reject),
-            _ => {}
-        }
-        if is_forbidden_always(node_ref) || is_ddl_or_admin_utility(node_ref) {
-            return Ok(SqlDecision::Reject);
-        }
-        if let NodeRef::SelectStmt(sel) = node_ref
-            && sel.into_clause.is_some()
-        {
-            return Ok(SqlDecision::Reject);
-        }
-    }
-
-    let types = result.statement_types();
-    if !types
-        .iter()
-        .all(|t| *t == "SelectStmt" || *t == "ExplainStmt")
-    {
-        return Ok(SqlDecision::Reject);
-    }
-
-    if !result.dml_tables().is_empty() || !result.ddl_tables().is_empty() {
+    if !is_readonly_root(node) || facts.select_into || !only_statements(&facts, READ_STATEMENTS) {
         return Ok(SqlDecision::Reject);
     }
 
     Ok(SqlDecision::Allow)
+}
+
+/// Statement nodes that may appear anywhere in a read-mode statement.
+const READ_STATEMENTS: &[&str] = &["SelectStmt", "ExplainStmt"];
+
+/// True when every statement node in the tree, nested ones included, is in
+/// `allowed`. A statement type this list does not know is refused.
+fn only_statements(facts: &SqlFacts, allowed: &[&str]) -> bool {
+    facts.statements.iter().all(|name| allowed.contains(name))
 }
 
 /// Fail-closed form of [`validate_readonly_sql`]: `Ok(())` only when the
@@ -118,52 +104,82 @@ fn mode_label(mode: AccessMode) -> &'static str {
 }
 
 /// Reject read queries that touch schema/table refs denied by [`PolicyFilter`].
+///
+/// A name written without a schema is looked up by PostgreSQL through
+/// `search_path`, which this check cannot see. It is refused when an entry in
+/// `deny_tables` names a table called the same in any schema.
 pub fn enforce_read_table_policy(filter: &PolicyFilter, sql: &str) -> Result<(), PolicyError> {
-    for table in select_table_refs(sql)? {
-        filter.require_table(&table.schema, &table.name)?;
+    let result = parse_sql(sql)?;
+    let facts = walk::facts(&result.protobuf)?;
+    for name in &facts.cte_names {
+        if filter.denies_bare_name(name) {
+            return Err(PolicyError::Denied(format!(
+                "WITH query {name} has the same name as a table denied by policy; rename the WITH query"
+            )));
+        }
+    }
+    for rel in facts.relations.iter().filter(|rel| !rel.is_cte) {
+        match &rel.schema {
+            Some(schema) => filter.require_table(schema, &rel.name)?,
+            None => {
+                if filter.denies_bare_name(&rel.name) {
+                    return Err(PolicyError::Denied(format!(
+                        "a table named {name} is denied by policy; qualify the table name with its schema",
+                        name = rel.name
+                    )));
+                }
+                filter.require_table(DEFAULT_SCHEMA, &rel.name)?;
+            }
+        }
     }
     Ok(())
 }
 
-/// Tables referenced by a read query (`FROM` / `JOIN`), for PII column redaction.
+/// Schema assumed for a name written without one.
+const DEFAULT_SCHEMA: &str = "public";
+
+/// Tables referenced by a statement, for PII column redaction. `WITH` queries
+/// are left out; a name without a schema is reported in `public`.
 pub fn select_table_refs(sql: &str) -> Result<Vec<ObjectRef>, PolicyError> {
     let result = parse_sql(sql)?;
-    Ok(result
-        .select_tables()
-        .into_iter()
-        .map(|table| {
-            let (schema, name) = split_table_ref(&table);
-            ObjectRef::new(schema, name)
-        })
-        .collect())
-}
-
-fn split_table_ref(table: &str) -> (String, String) {
-    match table.split_once('.') {
-        Some((schema, name)) => (schema.to_owned(), name.to_owned()),
-        None => ("public".to_owned(), table.to_owned()),
+    let mut out: Vec<ObjectRef> = Vec::new();
+    let mut seen = HashSet::new();
+    for rel in walk::facts(&result.protobuf)?.relations {
+        if rel.is_cte {
+            continue;
+        }
+        let table = ObjectRef::new(
+            rel.schema.unwrap_or_else(|| DEFAULT_SCHEMA.to_owned()),
+            rel.name,
+        );
+        if seen.insert(table.clone()) {
+            out.push(table);
+        }
     }
+    Ok(out)
 }
 
 struct WritePolicy;
 struct AdminPolicy;
 
 trait SqlModePolicy {
-    fn allows_ddl() -> bool;
     /// `pg_terminate_backend`, `pg_reload_conf`, and `COPY` to a file or
     /// program. File-read and session-escape functions stay blocked.
     fn allows_admin_server_ops() -> bool;
     fn allows_select_into() -> bool;
     fn is_allowed_root(node: &NodeEnum) -> bool;
-    fn reject_node_in_walk(node_ref: NodeRef<'_>) -> bool;
-    fn allowed_statement_types(types: &[&str]) -> bool;
-    fn reject_ddl_tables(result: &ParseResult) -> bool;
+    /// Statement nodes allowed at any depth.
+    const STATEMENTS: &'static [&'static str];
 }
 
 impl SqlModePolicy for WritePolicy {
-    fn allows_ddl() -> bool {
-        false
-    }
+    const STATEMENTS: &'static [&'static str] = &[
+        "SelectStmt",
+        "InsertStmt",
+        "UpdateStmt",
+        "DeleteStmt",
+        "ExplainStmt",
+    ];
 
     fn allows_admin_server_ops() -> bool {
         false
@@ -185,29 +201,34 @@ impl SqlModePolicy for WritePolicy {
             _ => false,
         }
     }
-
-    fn reject_node_in_walk(node_ref: NodeRef<'_>) -> bool {
-        is_forbidden_always(node_ref) || is_ddl_or_admin_utility(node_ref) || is_ddl_node(node_ref)
-    }
-
-    fn allowed_statement_types(types: &[&str]) -> bool {
-        types.iter().all(|t| {
-            matches!(
-                *t,
-                "SelectStmt" | "InsertStmt" | "UpdateStmt" | "DeleteStmt" | "ExplainStmt"
-            )
-        })
-    }
-
-    fn reject_ddl_tables(result: &ParseResult) -> bool {
-        !result.ddl_tables().is_empty()
-    }
 }
 
 impl SqlModePolicy for AdminPolicy {
-    fn allows_ddl() -> bool {
-        true
-    }
+    const STATEMENTS: &'static [&'static str] = &[
+        "SelectStmt",
+        "InsertStmt",
+        "UpdateStmt",
+        "DeleteStmt",
+        "ExplainStmt",
+        "CreateStmt",
+        "AlterTableStmt",
+        "DropStmt",
+        "IndexStmt",
+        "TruncateStmt",
+        "RenameStmt",
+        "GrantStmt",
+        "VacuumStmt",
+        "ReindexStmt",
+        "ClusterStmt",
+        "CopyStmt",
+        "CreateTableAsStmt",
+        "RefreshMatViewStmt",
+        "CommentStmt",
+        "AlterObjectSchemaStmt",
+        "AlterOwnerStmt",
+        "AlterObjectDependsStmt",
+        "SecLabelStmt",
+    ];
 
     fn allows_admin_server_ops() -> bool {
         true
@@ -242,45 +263,6 @@ impl SqlModePolicy for AdminPolicy {
             _ => false,
         }
     }
-
-    fn reject_node_in_walk(node_ref: NodeRef<'_>) -> bool {
-        is_forbidden_always(node_ref)
-    }
-
-    fn allowed_statement_types(types: &[&str]) -> bool {
-        types.iter().all(|t| {
-            matches!(
-                *t,
-                "SelectStmt"
-                    | "InsertStmt"
-                    | "UpdateStmt"
-                    | "DeleteStmt"
-                    | "ExplainStmt"
-                    | "CreateStmt"
-                    | "AlterTableStmt"
-                    | "DropStmt"
-                    | "IndexStmt"
-                    | "TruncateStmt"
-                    | "RenameStmt"
-                    | "GrantStmt"
-                    | "VacuumStmt"
-                    | "ReindexStmt"
-                    | "ClusterStmt"
-                    | "CopyStmt"
-                    | "CreateTableAsStmt"
-                    | "RefreshMatViewStmt"
-                    | "CommentStmt"
-                    | "AlterObjectSchemaStmt"
-                    | "AlterOwnerStmt"
-                    | "AlterObjectDependsStmt"
-                    | "SecLabelStmt"
-            )
-        })
-    }
-
-    fn reject_ddl_tables(_result: &ParseResult) -> bool {
-        false
-    }
 }
 
 fn validate_mode_sql<P: SqlModePolicy>(sql: &str) -> Result<SqlDecision, PolicyError> {
@@ -289,37 +271,17 @@ fn validate_mode_sql<P: SqlModePolicy>(sql: &str) -> Result<SqlDecision, PolicyE
         return Ok(decision);
     }
 
-    enforce_dangerous_calls(&result, P::allows_admin_server_ops())?;
+    let facts = walk::facts(&result.protobuf)?;
+    enforce_dangerous_calls(&facts, P::allows_admin_server_ops())?;
 
     let Some(node) = root_node(&result) else {
         return Ok(SqlDecision::Reject);
     };
 
-    if !P::is_allowed_root(node) {
-        return Ok(SqlDecision::Reject);
-    }
-
-    for (node_ref, _depth, ctx, _) in result.protobuf.nodes() {
-        use pg_query::Context;
-        if !P::allows_ddl() && ctx == Context::DDL {
-            return Ok(SqlDecision::Reject);
-        }
-        if P::reject_node_in_walk(node_ref) {
-            return Ok(SqlDecision::Reject);
-        }
-        if let NodeRef::SelectStmt(sel) = node_ref
-            && sel.into_clause.is_some()
-            && !P::allows_select_into()
-        {
-            return Ok(SqlDecision::Reject);
-        }
-    }
-
-    if !P::allowed_statement_types(&result.statement_types()) {
-        return Ok(SqlDecision::Reject);
-    }
-
-    if P::reject_ddl_tables(&result) {
+    if !P::is_allowed_root(node)
+        || (facts.select_into && !P::allows_select_into())
+        || !only_statements(&facts, P::STATEMENTS)
+    {
         return Ok(SqlDecision::Reject);
     }
 
@@ -331,7 +293,7 @@ pub(crate) fn parse_sql(sql: &str) -> Result<ParseResult, PolicyError> {
     if trimmed.is_empty() {
         return Err(PolicyError::SqlRejected("empty SQL".into()));
     }
-    parse(trimmed).map_err(|e| PolicyError::SqlParse(e.to_string()))
+    parse_statement(trimmed)
 }
 
 fn reject_if_stacked(result: &ParseResult) -> Option<SqlDecision> {
@@ -358,96 +320,38 @@ fn is_readonly_root(node: &NodeEnum) -> bool {
     }
 }
 
-/// Reject in every access mode — arbitrary code, cluster ops, session games.
-fn is_forbidden_always(node_ref: NodeRef<'_>) -> bool {
-    matches!(
-        node_ref,
-        NodeRef::DoStmt(_)
-            | NodeRef::CallStmt(_)
-            | NodeRef::LoadStmt(_)
-            | NodeRef::CreatedbStmt(_)
-            | NodeRef::DropdbStmt(_)
-            | NodeRef::ListenStmt(_)
-            | NodeRef::NotifyStmt(_)
-            | NodeRef::UnlistenStmt(_)
-            | NodeRef::PrepareStmt(_)
-            | NodeRef::ExecuteStmt(_)
-            | NodeRef::DeallocateStmt(_)
-            | NodeRef::DeclareCursorStmt(_)
-            | NodeRef::ClosePortalStmt(_)
-            | NodeRef::FetchStmt(_)
-            | NodeRef::TransactionStmt(_)
-            | NodeRef::VariableSetStmt(_)
-            | NodeRef::LockStmt(_)
-            | NodeRef::CheckPointStmt(_)
-            | NodeRef::DiscardStmt(_)
-    )
-}
-
-/// Admin/maintenance utilities — allowed only in Admin mode.
-fn is_ddl_or_admin_utility(node_ref: NodeRef<'_>) -> bool {
-    matches!(
-        node_ref,
-        NodeRef::CopyStmt(_)
-            | NodeRef::TruncateStmt(_)
-            | NodeRef::TransactionStmt(_)
-            | NodeRef::VariableSetStmt(_)
-            | NodeRef::CreateStmt(_)
-            | NodeRef::DropStmt(_)
-            | NodeRef::AlterTableStmt(_)
-            | NodeRef::IndexStmt(_)
-            | NodeRef::RenameStmt(_)
-            | NodeRef::GrantStmt(_)
-            | NodeRef::VacuumStmt(_)
-            | NodeRef::ReindexStmt(_)
-            | NodeRef::ClusterStmt(_)
-            | NodeRef::CheckPointStmt(_)
-            | NodeRef::DiscardStmt(_)
-            | NodeRef::LockStmt(_)
-            | NodeRef::LoadStmt(_)
-            | NodeRef::CreatedbStmt(_)
-            | NodeRef::DropdbStmt(_)
-    )
-}
-
 /// File reads, large-object I/O, dblink, session escapes, and the XML helpers
 /// that execute SQL passed as a string (`query_to_xml`, `table_to_xml`, …)
 /// are rejected in every mode. Backend cancel/terminate, `pg_reload_conf`, and `COPY` to a
 /// file or program are rejected unless `allow_admin_ops`.
 pub(crate) fn enforce_dangerous_calls(
-    result: &ParseResult,
+    facts: &SqlFacts,
     allow_admin_ops: bool,
 ) -> Result<(), PolicyError> {
-    for (node_ref, _depth, _ctx, _) in result.protobuf.nodes() {
-        match node_ref {
-            NodeRef::FuncCall(func) => {
-                if let Some(name) = function_name(func)
-                    && let Some(reason) = denied_function(&name, allow_admin_ops)
-                {
-                    return Err(PolicyError::SqlRejected(reason));
-                }
-            }
-            NodeRef::CopyStmt(copy) => {
-                let file_or_program = copy.is_program || !copy.filename.is_empty();
-                if file_or_program && !allow_admin_ops {
-                    let via = if copy.is_program { "PROGRAM" } else { "file" };
-                    return Err(PolicyError::SqlRejected(format!(
-                        "COPY {via} is blocked outside admin mode"
-                    )));
-                }
-            }
-            _ => {}
+    for func in &facts.functions {
+        if let Some(reason) = denied_function(&func.name, allow_admin_ops)
+            .or_else(|| denied_rewrite_form(&func.name, func.arg_count))
+        {
+            return Err(PolicyError::SqlRejected(reason));
+        }
+    }
+    for copy in &facts.copies {
+        if (copy.is_program || copy.has_filename) && !allow_admin_ops {
+            let via = if copy.is_program { "PROGRAM" } else { "file" };
+            return Err(PolicyError::SqlRejected(format!(
+                "COPY {via} is blocked outside admin mode"
+            )));
         }
     }
     Ok(())
 }
 
-fn function_name(func: &pg_query::protobuf::FuncCall) -> Option<String> {
-    let last = func.funcname.last()?;
-    match last.node.as_ref()? {
-        NodeEnum::String(value) => Some(value.sval.clone()),
-        _ => None,
-    }
+/// `ts_rewrite(query, target, substitute)` only edits its arguments. The
+/// two-argument form runs its second argument as SQL.
+fn denied_rewrite_form(name: &str, arg_count: usize) -> Option<String> {
+    (name.eq_ignore_ascii_case("ts_rewrite") && arg_count != 3).then(|| {
+        "function ts_rewrite is blocked in every access mode, except with three arguments".into()
+    })
 }
 
 fn denied_function(name: &str, allow_admin_ops: bool) -> Option<String> {
@@ -478,13 +382,18 @@ fn denied_function(name: &str, allow_admin_ops: bool) -> Option<String> {
     None
 }
 
-/// `query_to_xml('select …')` and its `table_`/`schema_`/`database_`/`cursor_`
-/// siblings run SQL (or dump whole relations) that this AST walk never sees,
-/// so they would bypass the denylist, `deny_tables`, and PII lineage.
+/// Functions that run SQL passed as a string, or read a relation named in a
+/// string. This check never sees that SQL, so it would get past the denylist,
+/// `deny_tables`, and PII lineage. `ts_rewrite` depends on its arguments; see
+/// [`denied_rewrite_form`].
 fn executes_sql_string(name: &str) -> bool {
     ["query", "table", "schema", "database", "cursor"]
         .iter()
         .any(|kind| name.starts_with(&format!("{kind}_to_xml")))
+        || ["ts_stat", "crosstab", "connectby", "xpath_table"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        || name == "tsquery_rewrite_query"
 }
 
 /// Why `name` is denied outside admin-only server ops, if it is.
@@ -496,7 +405,7 @@ pub fn denied_function_reason(name: &str) -> Option<String> {
 /// Used for view bodies and other SQL the outer statement does not spell out.
 pub fn reject_dangerous_calls(sql: &str) -> Result<(), PolicyError> {
     let result = parse_sql(sql)?;
-    enforce_dangerous_calls(&result, false)
+    enforce_dangerous_calls(&walk::facts(&result.protobuf)?, false)
 }
 
 /// Schema-qualified or unqualified name found in a statement.
@@ -510,49 +419,28 @@ pub struct CatalogName {
 /// the call is written `schema.name(...)`.
 pub fn routine_refs(sql: &str) -> Result<Vec<CatalogName>, PolicyError> {
     let result = parse_sql(sql)?;
-    let mut out = Vec::new();
-    for (node_ref, _, _, _) in result.protobuf.nodes() {
-        if let NodeRef::FuncCall(func) = node_ref
-            && let Some(name) = function_name(func)
-        {
-            let schema = if func.funcname.len() >= 2 {
-                func.funcname.iter().rev().nth(1).and_then(node_string)
-            } else {
-                None
-            };
-            out.push(CatalogName { schema, name });
-        }
-    }
-    Ok(out)
+    Ok(walk::facts(&result.protobuf)?
+        .functions
+        .into_iter()
+        .map(|func| CatalogName {
+            schema: func.schema,
+            name: func.name,
+        })
+        .collect())
 }
 
-/// Range variables (`FROM` / `JOIN` / DML targets) referenced by `sql`.
+/// Range variables (`FROM` / `JOIN` / DML targets) referenced by `sql`,
+/// `WITH` query names included.
 pub fn relation_refs(sql: &str) -> Result<Vec<CatalogName>, PolicyError> {
     let result = parse_sql(sql)?;
-    let mut out = Vec::new();
-    for (node_ref, _, _, _) in result.protobuf.nodes() {
-        if let NodeRef::RangeVar(rv) = node_ref
-            && !rv.relname.is_empty()
-        {
-            let schema = if rv.schemaname.is_empty() {
-                None
-            } else {
-                Some(rv.schemaname.clone())
-            };
-            out.push(CatalogName {
-                schema,
-                name: rv.relname.clone(),
-            });
-        }
-    }
-    Ok(out)
-}
-
-fn node_string(node: &pg_query::protobuf::Node) -> Option<String> {
-    match node.node.as_ref()? {
-        NodeEnum::String(value) => Some(value.sval.clone()),
-        _ => None,
-    }
+    Ok(walk::facts(&result.protobuf)?
+        .relations
+        .into_iter()
+        .map(|rel| CatalogName {
+            schema: rel.schema,
+            name: rel.name,
+        })
+        .collect())
 }
 
 /// A call written in a function body (`pg_read_file(` or `pg_catalog.pg_read_file(`).
@@ -650,11 +538,14 @@ fn skip_whitespace(chars: &[char], mut i: usize) -> usize {
     i
 }
 
-/// Denied function a SQL/plpgsql body invokes, if any.
+/// Denied function a SQL/plpgsql body invokes, if any. A token scan cannot
+/// count arguments, so any `ts_rewrite` call is reported.
 pub fn source_mentions_denied_function(src: &str) -> Option<String> {
-    calls_in_source(src)
-        .into_iter()
-        .find_map(|call| denied_function_reason(&call.name).map(|_| call.name))
+    calls_in_source(src).into_iter().find_map(|call| {
+        let denied = denied_function_reason(&call.name).is_some()
+            || call.name.eq_ignore_ascii_case("ts_rewrite");
+        denied.then_some(call.name)
+    })
 }
 
 fn is_ident_start(ch: char) -> bool {
@@ -663,22 +554,6 @@ fn is_ident_start(ch: char) -> bool {
 
 fn is_ident_cont(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_'
-}
-
-fn is_ddl_node(node_ref: NodeRef<'_>) -> bool {
-    matches!(
-        node_ref,
-        NodeRef::CreateStmt(_)
-            | NodeRef::DropStmt(_)
-            | NodeRef::AlterTableStmt(_)
-            | NodeRef::IndexStmt(_)
-            | NodeRef::TruncateStmt(_)
-            | NodeRef::RenameStmt(_)
-            | NodeRef::GrantStmt(_)
-            | NodeRef::VacuumStmt(_)
-            | NodeRef::ReindexStmt(_)
-            | NodeRef::ClusterStmt(_)
-    )
 }
 
 #[cfg(test)]
@@ -946,6 +821,84 @@ mod tests {
         assert_eq!(
             validate_readonly_sql("SELECT 1").unwrap(),
             SqlDecision::Allow
+        );
+    }
+
+    /// The parser stores an empty node, or a rewritten call, for these.
+    #[test]
+    fn standard_sql_forms_stay_allowed() {
+        for sql in [
+            "SELECT DISTINCT a FROM t",
+            "SELECT DISTINCT ON (a) a, b FROM t ORDER BY a",
+            "SELECT count(*) FROM t",
+            "SELECT * FROM generate_series(1, 3) AS g(n)",
+            "SELECT * FROM json_to_record('{}') AS x(a int, b text)",
+            "SELECT * FROM ROWS FROM (generate_series(1, 2), generate_series(1, 3)) r",
+            "SELECT EXTRACT(year FROM now()), SUBSTRING('abc' FROM 1 FOR 2), TRIM(' a ')",
+            "SELECT OVERLAY('abc' PLACING 'x' FROM 1), POSITION('a' IN 'abc')",
+            "SELECT now() AT TIME ZONE 'UTC', CURRENT_DATE, CURRENT_USER",
+            "SELECT rank() OVER (PARTITION BY a ORDER BY b) FROM t",
+            "SELECT sum(a) FILTER (WHERE b > 1) FROM t GROUP BY GROUPING SETS ((c), ())",
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5) SELECT i FROM n",
+            "SELECT ST_AsText(geom) FROM places ORDER BY embedding <-> '[1,2]' LIMIT 5",
+            "SELECT * FROM JSON_TABLE('[1]'::jsonb, '$[*]' COLUMNS (a int PATH '$'))",
+            "SELECT ts_rewrite('a & b'::tsquery, 'a'::tsquery, 'c'::tsquery)",
+            "SELECT * FROM t FOR UPDATE OF t",
+            "TABLE t",
+            "VALUES (1, 'a'), (2, 'b')",
+        ] {
+            assert_eq!(
+                validate_readonly_sql(sql).unwrap(),
+                SqlDecision::Allow,
+                "{sql}"
+            );
+            let filter = PolicyFilter {
+                deny_tables: vec!["auth.*".into(), "hr.salaries".into()],
+                ..Default::default()
+            };
+            enforce_read_table_policy(&filter, sql).unwrap();
+        }
+    }
+
+    #[test]
+    fn admin_statements_with_empty_arguments_are_readable() {
+        for sql in [
+            "DROP AGGREGATE a(*)",
+            "DROP OPERATOR @ (NONE, int)",
+            "CREATE AGGREGATE a(*) (sfunc = f, stype = int)",
+            "CREATE AGGREGATE a(int) (sfunc = f, stype = int)",
+            "CREATE AGGREGATE a(int ORDER BY int) (sfunc = f, stype = int)",
+            "COMMENT ON AGGREGATE a(*) IS 'x'",
+            "ALTER OPERATOR @ (NONE, int) OWNER TO o",
+            "ALTER AGGREGATE a(*) RENAME TO b",
+            "GRANT SELECT ON ALL TABLES IN SCHEMA public TO r",
+            "CLUSTER",
+            "VACUUM",
+            "REINDEX DATABASE d",
+            "ALTER EXTENSION e ADD AGGREGATE a(*)",
+            "CREATE OPERATOR @ (rightarg = int, function = f)",
+            "ALTER OPERATOR FAMILY f USING btree ADD FUNCTION 1 (int, int) f(int, int)",
+            "CREATE TYPE c AS (a int)",
+            "ALTER TABLE t DROP CONSTRAINT c",
+            "CREATE TRIGGER g AFTER INSERT ON t EXECUTE FUNCTION f()",
+            "SET work_mem = DEFAULT",
+            "CREATE TABLE p (a int) PARTITION BY RANGE (a)",
+        ] {
+            relation_refs(sql).unwrap_or_else(|err| panic!("{sql}: {err}"));
+        }
+    }
+
+    #[test]
+    fn a_with_query_is_not_a_table() {
+        let filter = PolicyFilter {
+            allow_schemas: vec!["app".into()],
+            ..Default::default()
+        };
+        let sql = "WITH x AS (SELECT * FROM app.t), y AS (SELECT * FROM x) SELECT * FROM y, x";
+        enforce_read_table_policy(&filter, sql).unwrap();
+        assert_eq!(
+            select_table_refs(sql).unwrap(),
+            vec![ObjectRef::new("app", "t")]
         );
     }
 

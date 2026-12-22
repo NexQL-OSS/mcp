@@ -9,7 +9,7 @@
 //! functions in [`crate::sql`] are unchanged and still answer "is this
 //! allowed in mode X without asking?".
 
-use pg_query::NodeRef;
+use pg_query::ParseResult;
 use pg_query::protobuf::node::Node as NodeEnum;
 
 use crate::access::AccessMode;
@@ -17,6 +17,7 @@ use crate::error::PolicyError;
 use crate::sql::{
     SqlDecision, enforce_dangerous_calls, parse_sql, validate_readonly_sql, validate_write_sql,
 };
+use crate::walk;
 
 /// How much a statement can change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -38,8 +39,9 @@ pub struct SqlAssessment {
     /// The lowest access mode that would run this without asking.
     pub needs_mode: AccessMode,
     /// Reaches outside the database: server files or programs, large
-    /// objects, `dblink`, `ALTER SYSTEM`, `LOAD`. Callers ask a human for
-    /// these every time, whatever else is configured.
+    /// objects, `dblink`, `ALTER SYSTEM`, `LOAD`. Also set for SQL that could
+    /// not be checked. Callers ask a human for these every time, whatever
+    /// else is configured.
     pub critical: bool,
     /// Short reasons a human can read in an approval prompt.
     pub reasons: Vec<String>,
@@ -54,6 +56,12 @@ pub struct SqlAssessment {
 }
 
 impl SqlAssessment {
+    /// True when the statement could not be parsed or walked completely, so
+    /// nothing about it is known.
+    pub fn is_unchecked(&self) -> bool {
+        self.critical && self.statement_types.is_empty()
+    }
+
     /// One line for an approval prompt, e.g. `DDL (DropStmt)`.
     pub fn summary(&self) -> String {
         let kind = match self.risk {
@@ -70,23 +78,26 @@ impl SqlAssessment {
 }
 
 /// Classify `sql` for approval. Only empty input is an error; SQL that
-/// `pg_query` cannot parse is [`SqlRisk::Serious`] so the server, not this
-/// crate, has the last word on it.
+/// `pg_query` cannot parse, or that nests too deeply to check, is critical
+/// [`SqlRisk::Serious`]: a person decides, not the access or approval mode.
 pub fn assess_sql(sql: &str) -> Result<SqlAssessment, PolicyError> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
         return Err(PolicyError::SqlRejected("empty SQL".into()));
     }
-    let result = match parse_sql(trimmed) {
-        Ok(result) => result,
+    let checked = parse_sql(trimmed).and_then(|result| {
+        let facts = walk::facts(&result.protobuf)?;
+        Ok((result, facts))
+    });
+    let (result, facts) = match checked {
+        Ok(checked) => checked,
         Err(err) => {
+            // Nothing is known about it, so a person decides every time.
             return Ok(SqlAssessment {
                 risk: SqlRisk::Serious,
                 needs_mode: AccessMode::Admin,
-                critical: false,
-                reasons: vec![format!(
-                    "could not be parsed here ({err}); the server decides"
-                )],
+                critical: true,
+                reasons: vec![format!("could not be checked here ({err})")],
                 needs_autocommit: false,
                 statement_count: 1,
                 statement_types: Vec::new(),
@@ -101,11 +112,7 @@ pub fn assess_sql(sql: &str) -> Result<SqlAssessment, PolicyError> {
         reasons: Vec::new(),
         needs_autocommit: false,
         statement_count: result.protobuf.stmts.len(),
-        statement_types: result
-            .statement_types()
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
+        statement_types: facts.roots.iter().map(|s| s.to_string()).collect(),
     };
     if out.statement_count > 1 {
         out.raise(SqlRisk::Serious, AccessMode::Admin);
@@ -118,32 +125,30 @@ pub fn assess_sql(sql: &str) -> Result<SqlAssessment, PolicyError> {
         assess_one(text, &mut out);
     }
 
-    for (node_ref, _depth, _ctx, _) in result.protobuf.nodes() {
-        if let Some(reason) = autocommit_reason(node_ref) {
+    for node in root_nodes(&result) {
+        if let Some(reason) = autocommit_reason(node) {
             out.needs_autocommit = true;
             out.reasons.push(reason.to_owned());
         }
-        match node_ref {
-            NodeRef::AlterSystemStmt(_) => {
-                out.critical_reason("ALTER SYSTEM changes server configuration")
-            }
-            NodeRef::LoadStmt(_) => {
-                out.critical_reason("LOAD loads a shared library into the server")
-            }
-            NodeRef::CopyStmt(copy) if copy.is_program => {
-                out.critical_reason("COPY … PROGRAM runs a program on the database server")
-            }
-            NodeRef::CopyStmt(copy) if !copy.filename.is_empty() => {
-                out.critical_reason("COPY to or from a file on the database server")
-            }
-            _ => {}
+    }
+    if facts.statements.contains("AlterSystemStmt") {
+        out.critical_reason("ALTER SYSTEM changes server configuration");
+    }
+    if facts.statements.contains("LoadStmt") {
+        out.critical_reason("LOAD loads a shared library into the server");
+    }
+    for copy in &facts.copies {
+        if copy.is_program {
+            out.critical_reason("COPY … PROGRAM runs a program on the database server");
+        } else if copy.has_filename {
+            out.critical_reason("COPY to or from a file on the database server");
         }
     }
     // Always-denied functions (file reads, large objects, dblink, …) fail
     // even with admin ops allowed.
-    if let Err(err) = enforce_dangerous_calls(&result, true) {
+    if let Err(err) = enforce_dangerous_calls(&facts, true) {
         out.critical_reason(&err.to_string());
-    } else if let Err(err) = enforce_dangerous_calls(&result, false) {
+    } else if let Err(err) = enforce_dangerous_calls(&facts, false) {
         out.raise(SqlRisk::Serious, AccessMode::Admin);
         out.reasons.push(err.to_string());
     }
@@ -204,23 +209,32 @@ fn statement_text(sql: &str, location: i32, len: i32) -> &str {
     sql.get(start..end).unwrap_or(sql)
 }
 
-fn autocommit_reason(node_ref: NodeRef<'_>) -> Option<&'static str> {
-    Some(match node_ref {
-        NodeRef::VacuumStmt(_) => "VACUUM/ANALYZE runs outside a transaction",
-        NodeRef::IndexStmt(idx) if idx.concurrent => {
+/// The statements themselves, without what they contain.
+fn root_nodes(result: &ParseResult) -> impl Iterator<Item = &NodeEnum> {
+    result
+        .protobuf
+        .stmts
+        .iter()
+        .filter_map(|raw| raw.stmt.as_ref()?.node.as_ref())
+}
+
+fn autocommit_reason(node: &NodeEnum) -> Option<&'static str> {
+    Some(match node {
+        NodeEnum::VacuumStmt(_) => "VACUUM/ANALYZE runs outside a transaction",
+        NodeEnum::IndexStmt(idx) if idx.concurrent => {
             "CREATE INDEX CONCURRENTLY runs outside a transaction"
         }
-        NodeRef::ReindexStmt(r) if r.params.iter().any(is_concurrently_param) => {
+        NodeEnum::ReindexStmt(r) if r.params.iter().any(is_concurrently_param) => {
             "REINDEX CONCURRENTLY runs outside a transaction"
         }
-        NodeRef::CreatedbStmt(_) | NodeRef::DropdbStmt(_) => {
+        NodeEnum::CreatedbStmt(_) | NodeEnum::DropdbStmt(_) => {
             "CREATE/DROP DATABASE runs outside a transaction"
         }
-        NodeRef::AlterSystemStmt(_) => "ALTER SYSTEM runs outside a transaction",
-        NodeRef::CreateTableSpaceStmt(_) | NodeRef::DropTableSpaceStmt(_) => {
+        NodeEnum::AlterSystemStmt(_) => "ALTER SYSTEM runs outside a transaction",
+        NodeEnum::CreateTableSpaceStmt(_) | NodeEnum::DropTableSpaceStmt(_) => {
             "tablespace commands run outside a transaction"
         }
-        NodeRef::TransactionStmt(_) => "manages its own transaction",
+        NodeEnum::TransactionStmt(_) => "manages its own transaction",
         _ => return None,
     })
 }
@@ -343,6 +357,13 @@ mod tests {
             assert!(a(sql).needs_autocommit, "{sql}");
         }
         assert!(!a("CREATE INDEX i ON t (a)").needs_autocommit);
+    }
+
+    #[test]
+    fn unparsable_sql_always_asks() {
+        let r = a("this is not sql");
+        assert!(r.critical && r.is_unchecked());
+        assert!(!a("ALTER SYSTEM SET work_mem = '1GB'").is_unchecked());
     }
 
     #[test]

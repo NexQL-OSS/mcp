@@ -11,7 +11,6 @@
 
 use std::collections::HashMap;
 
-use pg_query::parse;
 use pg_query::protobuf::node::Node as NodeEnum;
 use pg_query::protobuf::{
     AExprKind, CaseExpr, CaseWhen, ColumnRef, CommonTableExpr, FuncCall, JsonExprOp, MinMaxOp,
@@ -21,6 +20,7 @@ use pg_query::protobuf::{
 
 use crate::error::PolicyError;
 use crate::filter::{PolicyFilter, configured_pii_names, is_pii_column, is_unmasked_column};
+use crate::parse::parse_statement;
 
 /// A column the caller already knows (from config, a prior catalog lookup,
 /// or `RowDescription` metadata).
@@ -138,7 +138,7 @@ pub fn analyze_output_lineage_with_unmask(
     schema_of: &HashMap<String, String>,
     views: &HashMap<String, ViewBody>,
 ) -> Result<UnmaskedLineage, PolicyError> {
-    let parsed = parse(sql.trim()).map_err(|e| PolicyError::SqlParse(e.to_string()))?;
+    let parsed = parse_statement(sql.trim())?;
     let mut analysis = Analysis {
         filter,
         unmask,
@@ -304,6 +304,8 @@ impl Analysis<'_> {
                 .map(|s| self.analyze_select(s, outer, false))
                 .unwrap_or_default();
             merge_union(left, right)
+        } else if !sel.values_lists.is_empty() {
+            self.analyze_values(&sel.values_lists, outer)
         } else {
             let mut scope = outer.to_vec();
             self.bind_from(&sel.from_clause, &mut scope);
@@ -316,7 +318,8 @@ impl Analysis<'_> {
             }
             cols
         };
-        if is_set_operation(sel.op) && export {
+        // Plain targets were exported by `analyze_target`.
+        if export && (is_set_operation(sel.op) || !sel.values_lists.is_empty()) {
             for col in &cols {
                 if col.tainted {
                     self.push_redact(&col.name);
@@ -327,6 +330,33 @@ impl Analysis<'_> {
         }
         self.ctes = saved;
         cols
+    }
+
+    /// Columns of a `VALUES` list, named `column1`, `column2`, … as PostgreSQL
+    /// does. A column is as sensitive as its most sensitive row.
+    fn analyze_values(&mut self, rows: &[Node], outer: &[Rel]) -> Vec<DerivedCol> {
+        let mut merged: Option<Vec<DerivedCol>> = None;
+        for row in rows {
+            let Some(NodeEnum::List(row)) = row.node.as_ref() else {
+                continue;
+            };
+            let mut cols = Vec::new();
+            for item in &row.items {
+                let target = ResTarget {
+                    val: Some(Box::new(item.clone())),
+                    ..Default::default()
+                };
+                cols.extend(self.analyze_target(&target, outer, false));
+            }
+            for (idx, col) in cols.iter_mut().enumerate() {
+                col.name = format!("column{}", idx + 1);
+            }
+            merged = Some(match merged {
+                Some(seen) => merge_union(seen, cols),
+                None => cols,
+            });
+        }
+        merged.unwrap_or_default()
     }
 
     /// `INSERT`/`UPDATE`/`DELETE … RETURNING` output columns. The target
@@ -561,7 +591,7 @@ impl Analysis<'_> {
                 .push(format!("view {key} is blocked: {err}"));
             return opaque;
         }
-        let parsed = match parse(body.sql.trim()) {
+        let parsed = match parse_statement(body.sql.trim()) {
             Ok(parsed) => parsed,
             Err(err) => {
                 self.rejections.push(format!(

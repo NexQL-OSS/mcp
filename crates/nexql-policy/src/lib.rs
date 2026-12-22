@@ -9,7 +9,9 @@ pub mod caps;
 pub mod error;
 pub mod filter;
 pub mod lineage;
+mod parse;
 pub mod sql;
+mod walk;
 
 pub use access::{
     AccessMode, NEXQL_READONLY_ROLE, readonly_role_sql, superuser_warning, superuser_write_notice,
@@ -31,6 +33,7 @@ pub use lineage::{
     analyze_output_lineage, analyze_output_lineage_resolved, analyze_output_lineage_with_unmask,
     analyze_output_lineage_with_views,
 };
+pub use parse::parse_statement;
 pub use sql::{
     SqlDecision, enforce_read_table_policy, ensure_readonly_sql, ensure_write_sql,
     select_table_refs, validate_readonly_sql, validate_write_sql,

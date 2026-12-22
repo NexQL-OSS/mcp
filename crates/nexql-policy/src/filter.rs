@@ -79,6 +79,18 @@ impl PolicyFilter {
             .any(|g| table_glob_matches(g, schema, table))
     }
 
+    /// True when `deny_tables` names a table called `name` in some schema, so
+    /// a reference without a schema could reach it. Whole-schema entries such
+    /// as `auth.*` do not name a table and do not count.
+    pub fn denies_bare_name(&self, name: &str) -> bool {
+        self.deny_tables.iter().any(|glob| {
+            let table = glob
+                .split_once('.')
+                .map_or(glob.as_str(), |(_, table)| table);
+            table == name
+        })
+    }
+
     pub fn filter_refs<'a>(
         &self,
         refs: impl IntoIterator<Item = &'a ObjectRef>,

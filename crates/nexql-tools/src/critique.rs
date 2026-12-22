@@ -118,7 +118,7 @@ fn literal_value(node: &NodeEnum) -> Option<String> {
 /// target table too, since UPDATE/DELETE name it directly — no FROM-clause
 /// scan needed.
 pub fn dml_equality_filter(sql: &str) -> Option<(String, String, String)> {
-    let result = pg_query::parse(sql).ok()?;
+    let result = nexql_policy::parse_statement(sql).ok()?;
     if result.protobuf.stmts.len() != 1 {
         return None;
     }
@@ -219,7 +219,7 @@ fn walk_seq_scans(node: &Value, threshold: f64, out: &mut Vec<(String, f64)>) {
 /// unwrapping needed. Returns `None` for anything else (multi-statement,
 /// EXPLAIN, non-SELECT) — callers treat that as "no finding", not an error.
 fn top_level_select_stmt(sql: &str) -> Option<protobuf::SelectStmt> {
-    let result = pg_query::parse(sql).ok()?;
+    let result = nexql_policy::parse_statement(sql).ok()?;
     if result.protobuf.stmts.len() != 1 {
         return None;
     }

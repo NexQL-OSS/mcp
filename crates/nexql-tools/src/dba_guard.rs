@@ -33,7 +33,8 @@ pub struct DdlSafetyIssue {
     pub safe_alternative_sql: Option<String>,
 }
 
-use pg_query::{NodeRef, parse};
+use nexql_policy::parse_statement;
+use pg_query::protobuf::node::Node as NodeEnum;
 
 /// Shared scope-boundary message for `CREATE DATABASE` / `DROP DATABASE` —
 /// `nexql_policy::sql::is_forbidden_always` rejects these in every access
@@ -49,7 +50,7 @@ pub const DATABASE_DDL_SCOPE_ERROR: &str = "CREATE DATABASE / DROP DATABASE are 
 /// (`is_forbidden_always`). Returns `false` on parse failure or any other
 /// statement shape; callers should still run the real validator afterward.
 pub fn is_database_ddl(sql: &str) -> bool {
-    let Ok(parsed) = parse(sql) else {
+    let Ok(parsed) = parse_statement(sql) else {
         return false;
     };
     let Some(node) = parsed
@@ -61,15 +62,26 @@ pub fn is_database_ddl(sql: &str) -> bool {
     else {
         return false;
     };
-    matches!(
-        node,
-        pg_query::protobuf::node::Node::CreatedbStmt(_)
-            | pg_query::protobuf::node::Node::DropdbStmt(_)
-    )
+    matches!(node, NodeEnum::CreatedbStmt(_) | NodeEnum::DropdbStmt(_))
+}
+
+/// The statements in `tree`, and the ones `CREATE SCHEMA` holds.
+fn statements(tree: &pg_query::protobuf::ParseResult) -> Vec<&NodeEnum> {
+    let mut out = Vec::new();
+    for raw in &tree.stmts {
+        let Some(node) = raw.stmt.as_ref().and_then(|s| s.node.as_ref()) else {
+            continue;
+        };
+        out.push(node);
+        if let NodeEnum::CreateSchemaStmt(schema) = node {
+            out.extend(schema.schema_elts.iter().filter_map(|n| n.node.as_ref()));
+        }
+    }
+    out
 }
 
 pub fn analyze_ddl_safety(ddl: &str) -> Value {
-    let parse_result = match parse(ddl) {
+    let parse_result = match parse_statement(ddl) {
         Ok(res) => res,
         Err(e) => {
             return json!({
@@ -92,9 +104,9 @@ pub fn analyze_ddl_safety(ddl: &str) -> Value {
     let mut overall_risk = RiskLevel::Safe;
     let statement_count = parse_result.protobuf.stmts.len();
 
-    for (node_ref, _depth, _context, _loc) in parse_result.protobuf.nodes() {
-        match node_ref {
-            NodeRef::IndexStmt(idx) => {
+    for node in statements(&parse_result.protobuf) {
+        match node {
+            NodeEnum::IndexStmt(idx) => {
                 if !idx.concurrent {
                     let safe_sql = ddl.replacen("CREATE INDEX", "CREATE INDEX CONCURRENTLY", 1);
                     let issue = DdlSafetyIssue {
@@ -108,7 +120,7 @@ pub fn analyze_ddl_safety(ddl: &str) -> Value {
                     issues.push(issue);
                 }
             }
-            NodeRef::CreatedbStmt(_) | NodeRef::DropdbStmt(_) => {
+            NodeEnum::CreatedbStmt(_) | NodeEnum::DropdbStmt(_) => {
                 // Reused verbatim from `apply_ddl`'s scope-boundary error
                 // (write.rs) so the two never contradict each other — a
                 // false "SAFE" verdict here would defeat the point of
@@ -123,7 +135,7 @@ pub fn analyze_ddl_safety(ddl: &str) -> Value {
                 update_overall_risk(&mut overall_risk, RiskLevel::Critical);
                 issues.push(issue);
             }
-            NodeRef::DropStmt(_drop) => {
+            NodeEnum::DropStmt(_drop) => {
                 let issue = DdlSafetyIssue {
                     risk_level: RiskLevel::Critical,
                     lock_type: "AccessExclusiveLock (Irreversible Data Loss)",
@@ -134,7 +146,7 @@ pub fn analyze_ddl_safety(ddl: &str) -> Value {
                 update_overall_risk(&mut overall_risk, RiskLevel::Critical);
                 issues.push(issue);
             }
-            NodeRef::TruncateStmt(_) => {
+            NodeEnum::TruncateStmt(_) => {
                 let issue = DdlSafetyIssue {
                     risk_level: RiskLevel::Critical,
                     lock_type: "AccessExclusiveLock (Irreversible Data Loss)",
@@ -145,16 +157,12 @@ pub fn analyze_ddl_safety(ddl: &str) -> Value {
                 update_overall_risk(&mut overall_risk, RiskLevel::Critical);
                 issues.push(issue);
             }
-            NodeRef::AlterTableStmt(stmt) => {
+            NodeEnum::AlterTableStmt(stmt) => {
                 for cmd_node in &stmt.cmds {
-                    if let Some(pg_query::protobuf::node::Node::AlterTableCmd(cmd)) = &cmd_node.node
-                    {
+                    if let Some(NodeEnum::AlterTableCmd(cmd)) = &cmd_node.node {
                         inspect_alter_table_cmd(cmd, ddl, &mut issues, &mut overall_risk);
                     }
                 }
-            }
-            NodeRef::AlterTableCmd(cmd) => {
-                inspect_alter_table_cmd(cmd, ddl, &mut issues, &mut overall_risk);
             }
             _ => {}
         }
@@ -215,7 +223,7 @@ fn inspect_alter_table_cmd(
             }
             AlterTableType::AtAddConstraint => {
                 if let Some(def_node) = &cmd.def
-                    && let Some(pg_query::protobuf::node::Node::Constraint(c)) = &def_node.node
+                    && let Some(NodeEnum::Constraint(c)) = &def_node.node
                 {
                     use pg_query::protobuf::ConstrType;
                     if let Ok(ConstrType::ConstrForeign) = ConstrType::try_from(c.contype)
