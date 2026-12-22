@@ -6,6 +6,8 @@
 mod agent_note;
 mod audit_log;
 mod client_targets;
+#[cfg(test)]
+mod contract_tests;
 mod http_token;
 mod hub_attach;
 mod init_clients;
