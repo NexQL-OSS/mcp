@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A statement with a very long operator chain no longer ends the server.
 - Masking follows `VALUES` lists, columns renamed in `FROM`, and functions written like a column (`x.name`).
-- `--bind ::1` works.
+- `--bind ::1` is accepted as an address.
 
 ### Deprecated
 - `--http` without a token. 0.8 will require one.
