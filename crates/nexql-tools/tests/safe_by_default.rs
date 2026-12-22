@@ -514,3 +514,25 @@ async fn both_forms_of_a_large_result_stay_under_the_limit() {
     let out = router.call("export_query", args).await;
     assert_eq!(out.structured.unwrap()["rowCount"], 200);
 }
+
+#[tokio::test]
+async fn pii_columns_can_name_a_view_column() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let setup = "CREATE TABLE raw (a text); INSERT INTO raw VALUES ('zqxsecret');
+        CREATE VIEW shown AS SELECT a AS remark FROM raw;";
+    let profile = ProfileConfig {
+        pii_columns: vec!["public.shown.remark".into()],
+        ..Default::default()
+    };
+    let router = open(&pg.url, setup, profile, AccessMode::Read).await;
+    for sql in [
+        "SELECT remark FROM shown",
+        "SELECT upper(remark) AS x FROM shown",
+        "SELECT s.y AS x FROM (SELECT remark AS y FROM shown) s",
+    ] {
+        let rows = select(&router, sql).await.unwrap().to_string();
+        assert!(!rows.to_lowercase().contains("zqxsecret"), "{sql}: {rows}");
+    }
+}

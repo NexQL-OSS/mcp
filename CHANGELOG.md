@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - Unreleased
+
+### Added
+- An optional local audit log: `audit_log = "audit.jsonl"` in your config records every tool call, with its approval or refusal. Values are left out. See SECURITY.md.
+- Read tools run `SHOW`, and understand PostgreSQL 18 syntax such as `RETURNING old.*`.
+- `allow_functions` on a profile names more functions read tools may call. `show_diagnostic_values` shows values in statistics, query lists and errors again.
+- Cancelling a request cancels the query in PostgreSQL. A request with a progress token gets progress while the schema index is built.
+- `completion/complete`, the method name in the MCP specification. The old spelling still works. Values are plain strings now.
+- Failed tool calls have a `code`, and a `sqlstate` when PostgreSQL reported the error.
+- `--http-no-auth` turns the HTTP token off, on a loopback address only.
+
+### Changed
+- **`--http` needs a token.** Without `--http-token` the server makes one, keeps it in `~/.local/share/nexql-mcp/http-token` and prints that path. A client without it gets 401.
+- **Read tools only call functions known to change nothing**: those PostgreSQL marks `IMMUTABLE` or `STABLE`, and a reviewed list. This also covers functions behind views, operators, casts and aggregates. In `execute_sql`, other functions ask first.
+- The size limit covers structured results too. A result over it has fewer rows, `truncated: true` and a note on how to get the rest. It replaces the `{"truncated_chars": true, "data": ...}` form.
+- A table name without a schema is checked as the table PostgreSQL opens on that connection, not as one in `public`.
+- An approval prompt without an answer counts as no after 5 minutes.
+- `--bind` accepts `localhost`, `[::1]` and any 127.x.x.x address as local.
+
+### Fixed
+- `edit_row`, `import_data` and `run_select` parameters work with `integer`, `smallint`, `real`, date, array and other column types. They failed on everything but `bigint`, `numeric` and text.
+- Masking follows `old`, `new` and the `RETURNING` of `MERGE`, `pii_columns` entries that name a view column, and the target of an `UPDATE` that shares its name with a `WITH` query.
+
+### Security
+- Column statistics, query lists and database errors no longer show values from masked columns.
+- `FETCH`, `EXECUTE` and `CALL` return a row count, because masking cannot follow their columns.
+
 ## [0.7.7] - Unreleased
 
 ### Security
