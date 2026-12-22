@@ -3,13 +3,13 @@
 
 //! Typed Postgres cell → JSON conversion shared by read and write tools.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use nexql_policy::{
-    CatalogColumn, ObjectRef, PII_REDACTED, PolicyFilter, UnresolvedRelation, ViewBody,
-    analyze_output_lineage_with_unmask, column_matches_pii_policy,
+    CatalogColumn, LineageCatalog, ObjectRef, PII_REDACTED, PolicyFilter, UnresolvedRelation,
+    ViewBody, analyze_output_lineage_with_catalog, column_matches_pii_policy,
     column_should_redact_with_unmask, is_sensitive_column_name,
 };
 use rust_decimal::Decimal;
@@ -316,6 +316,14 @@ WHERE c.relkind IN ('v', 'm')
   AND c.relname = ANY($1::text[])
 GROUP BY n.nspname, c.relname, c.oid";
 
+const ROW_FUNCTIONS_SQL: &str = "\
+SELECT DISTINCT p.proname::text
+FROM pg_proc p
+JOIN pg_type t ON t.oid = p.proargtypes[0]
+WHERE p.proname = ANY($1::text[])
+  AND p.pronargs - p.pronargdefaults <= 1
+  AND t.typtype IN ('c', 'p', 'd')";
+
 const SEARCH_PATH_SCHEMAS_SQL: &str = "\
 SELECT x.name, n.nspname::text
 FROM unnest($1::text[]) AS x(name)
@@ -346,26 +354,40 @@ pub async fn sensitive_output_names_with_unmask(
     filter: &PolicyFilter,
     unmask: &[String],
 ) -> Result<(Vec<String>, Vec<String>), crate::error::ToolError> {
-    let analyze = |known: &[CatalogColumn],
-                   schemas: &HashMap<String, String>,
-                   views: &HashMap<String, ViewBody>| {
-        analyze_output_lineage_with_unmask(sql, filter, unmask, known, schemas, views)
-            .map_err(|err| crate::error::ToolError::Execution(err.to_string()))
+    let views = load_view_bodies(client, sql).await?;
+    let row_functions = load_row_functions(client, sql).await?;
+    let analyze = |known: &[CatalogColumn], schemas: &HashMap<String, String>| {
+        analyze_output_lineage_with_catalog(
+            sql,
+            filter,
+            &LineageCatalog {
+                unmask,
+                known_columns: known,
+                schema_of: schemas,
+                views: &views,
+                row_functions: &row_functions,
+            },
+        )
+        .map_err(|err| crate::error::ToolError::Execution(err.to_string()))
     };
     let mut known = Vec::new();
     let mut schemas = HashMap::new();
-    let views = load_view_bodies(client, sql).await?;
-    let mut analysis = analyze(&known, &schemas, &views)?;
+    let mut analysis = analyze(&known, &schemas)?;
     if !analysis.lineage.unqualified_relations.is_empty() {
         schemas =
             resolve_search_path_schemas(client, &analysis.lineage.unqualified_relations).await;
         if !schemas.is_empty() {
-            analysis = analyze(&known, &schemas, &views)?;
+            analysis = analyze(&known, &schemas)?;
         }
     }
+    if !row_functions.is_empty() {
+        // `x.name` may be a column or a function. Column lists settle it.
+        known = load_relation_columns(client, &named_relations(sql, &views, &schemas)).await;
+        analysis = analyze(&known, &schemas)?;
+    }
     if !analysis.lineage.unresolved_whole_rows.is_empty() {
-        known = load_relation_columns(client, &analysis.lineage.unresolved_whole_rows).await;
-        analysis = analyze(&known, &schemas, &views)?;
+        known.extend(load_relation_columns(client, &analysis.lineage.unresolved_whole_rows).await);
+        analysis = analyze(&known, &schemas)?;
     }
     let unmasked = analysis.unmasked_names;
     let lineage = analysis.lineage;
@@ -386,6 +408,52 @@ pub async fn sensitive_output_names_with_unmask(
         )));
     }
     Ok((lineage.redact_names, unmasked))
+}
+
+/// Every relation `sql` and its views name. A `WITH` query in the list matches
+/// no table, or one whose columns are not used.
+fn named_relations(
+    sql: &str,
+    views: &HashMap<String, ViewBody>,
+    schemas: &HashMap<String, String>,
+) -> Vec<UnresolvedRelation> {
+    std::iter::once(sql)
+        .chain(views.values().map(|view| view.sql.as_str()))
+        .filter_map(|text| nexql_policy::sql::relation_refs(text).ok())
+        .flatten()
+        .map(|rel| UnresolvedRelation {
+            schema: rel.schema.unwrap_or_else(|| {
+                let found = schemas.get(&rel.name.to_ascii_lowercase());
+                found.cloned().unwrap_or_else(|| "public".into())
+            }),
+            name: rel.name,
+        })
+        .collect()
+}
+
+/// Names in `sql` written as a column (`x.name`) for which a function exists
+/// that takes a row. A catalog error fails closed.
+async fn load_row_functions(
+    client: &tokio_postgres::Client,
+    sql: &str,
+) -> Result<HashSet<String>, crate::error::ToolError> {
+    let names: Vec<String> = nexql_policy::sql::attribute_refs(sql)
+        .map_err(|err| crate::error::ToolError::Execution(err.to_string()))?
+        .into_iter()
+        .map(|attribute| attribute.name)
+        .collect();
+    if names.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let rows = client
+        .query(ROW_FUNCTIONS_SQL, &[&names])
+        .await
+        .map_err(|err| {
+            crate::error::ToolError::Execution(format!(
+                "could not look up functions ({err}); refusing"
+            ))
+        })?;
+    Ok(rows.into_iter().map(|row| row.get(0)).collect())
 }
 
 /// Views and matviews referenced by `sql`, including views nested in those

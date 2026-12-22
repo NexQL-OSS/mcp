@@ -29,9 +29,9 @@ pub use filter::{
     is_pii_column, is_sensitive_column_name, is_unmasked_column,
 };
 pub use lineage::{
-    CatalogColumn, OutputLineage, UnmaskedLineage, UnresolvedRelation, ViewBody,
-    analyze_output_lineage, analyze_output_lineage_resolved, analyze_output_lineage_with_unmask,
-    analyze_output_lineage_with_views,
+    CatalogColumn, LineageCatalog, OutputLineage, UnmaskedLineage, UnresolvedRelation, ViewBody,
+    analyze_output_lineage, analyze_output_lineage_resolved, analyze_output_lineage_with_catalog,
+    analyze_output_lineage_with_unmask, analyze_output_lineage_with_views,
 };
 pub use parse::parse_statement;
 pub use sql::{

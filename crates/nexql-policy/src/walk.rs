@@ -22,6 +22,11 @@ use crate::error::PolicyError;
 pub(crate) struct SqlFacts {
     /// Every function call, wherever it is written.
     pub functions: Vec<FunctionRef>,
+    /// Names written as a column of something: `x.name` or `(…).name`.
+    /// PostgreSQL also accepts these as a call, `name(x)`.
+    pub attributes: Vec<AttributeRef>,
+    /// `FROM f(…)` appears somewhere, so an alias can stand for a plain value.
+    pub from_function: bool,
     /// Every relation name, except `FOR UPDATE OF x`, where `x` can only name
     /// an item already in `FROM`.
     pub relations: Vec<RelationRef>,
@@ -41,6 +46,13 @@ pub(crate) struct FunctionRef {
     pub schema: Option<String>,
     pub name: String,
     pub arg_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AttributeRef {
+    pub name: String,
+    /// Written after an expression, `(…).name`, not after a table name.
+    pub of_expression: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +117,7 @@ struct Frame {
     ident: String,
     parts: Vec<String>,
     arg_count: usize,
+    has_star: bool,
     is_program: bool,
     has_filename: bool,
 }
@@ -197,11 +210,16 @@ impl Walker {
                     return Err(WalkError(format!("unexpected {name} in a function name")));
                 }
                 ("FuncCall", "args") => owner.arg_count += 1,
+                // `t.*` names no attribute.
+                ("ColumnRef", "fields") if name == "AStar" => owner.has_star = true,
                 _ => {}
             }
         }
         if is_root {
             self.facts.roots.push(name);
+        }
+        if name == "RangeFunction" {
+            self.facts.from_function = true;
         }
         if name == "IntoClause"
             && let Some(parent) = self.stack.last()
@@ -228,14 +246,33 @@ impl Walker {
             .ok_or_else(|| WalkError("unbalanced node".into()))?;
         match frame.name {
             "String" => {
-                if let Some(owner) = self.node_owner()
-                    && owner.name == "FuncCall"
-                    && owner.field == "funcname"
-                {
-                    if frame.ident.is_empty() {
+                let Some(owner) = self.node_owner() else {
+                    return Ok(());
+                };
+                match (owner.name, owner.field) {
+                    ("FuncCall", "funcname") if frame.ident.is_empty() => {
                         return Err(WalkError("function name is empty".into()));
                     }
-                    owner.parts.push(frame.ident);
+                    ("FuncCall", "funcname") | ("ColumnRef", "fields") => {
+                        owner.parts.push(frame.ident);
+                    }
+                    ("AIndirection", "indirection") => self.facts.attributes.push(AttributeRef {
+                        name: frame.ident,
+                        of_expression: true,
+                    }),
+                    _ => {}
+                }
+            }
+            "ColumnRef" => {
+                let mut parts = frame.parts;
+                if !frame.has_star
+                    && parts.len() > 1
+                    && let Some(name) = parts.pop()
+                {
+                    self.facts.attributes.push(AttributeRef {
+                        name,
+                        of_expression: false,
+                    });
                 }
             }
             "FuncCall" => {

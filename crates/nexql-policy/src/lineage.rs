@@ -9,7 +9,7 @@
 //! sensitive column name, and rejects whole-row constructs that would
 //! embed those columns inside one opaque value.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use pg_query::protobuf::node::Node as NodeEnum;
 use pg_query::protobuf::{
@@ -138,6 +138,50 @@ pub fn analyze_output_lineage_with_unmask(
     schema_of: &HashMap<String, String>,
     views: &HashMap<String, ViewBody>,
 ) -> Result<UnmaskedLineage, PolicyError> {
+    let row_functions = HashSet::new();
+    analyze_output_lineage_with_catalog(
+        sql,
+        filter,
+        &LineageCatalog {
+            unmask,
+            known_columns,
+            schema_of,
+            views,
+            row_functions: &row_functions,
+        },
+    )
+}
+
+/// What the caller read from the database catalog for
+/// [`analyze_output_lineage_with_catalog`].
+#[derive(Clone, Copy)]
+pub struct LineageCatalog<'a> {
+    /// `unmask_columns` entries of the profile.
+    pub unmask: &'a [String],
+    pub known_columns: &'a [CatalogColumn],
+    /// Schema an unqualified relation name resolves to.
+    pub schema_of: &'a HashMap<String, String>,
+    pub views: &'a HashMap<String, ViewBody>,
+    /// Names of functions that take a row as their only argument. PostgreSQL
+    /// reads `x.name` as `name(x)` when `x` has no column `name`, so such a
+    /// reference stands for the whole row.
+    pub row_functions: &'a HashSet<String>,
+}
+
+/// Like [`analyze_output_lineage_with_unmask`], with everything known about
+/// the database in one place.
+pub fn analyze_output_lineage_with_catalog(
+    sql: &str,
+    filter: &PolicyFilter,
+    catalog: &LineageCatalog<'_>,
+) -> Result<UnmaskedLineage, PolicyError> {
+    let LineageCatalog {
+        unmask,
+        known_columns,
+        schema_of,
+        views,
+        row_functions,
+    } = *catalog;
     let parsed = parse_statement(sql.trim())?;
     let mut analysis = Analysis {
         filter,
@@ -146,6 +190,7 @@ pub fn analyze_output_lineage_with_unmask(
         known: known_columns,
         schema_of,
         views,
+        row_functions,
         view_stack: Vec::new(),
         ctes: HashMap::new(),
         redact: Vec::new(),
@@ -264,6 +309,7 @@ struct Analysis<'a> {
     known: &'a [CatalogColumn],
     schema_of: &'a HashMap<String, String>,
     views: &'a HashMap<String, ViewBody>,
+    row_functions: &'a HashSet<String>,
     view_stack: Vec<String>,
     ctes: HashMap<String, Vec<DerivedCol>>,
     redact: Vec<String>,
@@ -274,6 +320,26 @@ struct Analysis<'a> {
 
 /// Label used in rejections for an opaque FROM item fed by sensitive data.
 const OPAQUE_SENSITIVE_COLUMNS: &str = "all columns (computed from sensitive input)";
+
+/// Built-in functions that `x.name` can call with the whole row of `x`.
+const BUILTIN_ROW_FUNCTIONS: &[&str] = &[
+    "any_value",
+    "array_agg",
+    "concat",
+    "json_agg",
+    "json_agg_strict",
+    "json_build_array",
+    "jsonb_agg",
+    "jsonb_agg_strict",
+    "jsonb_build_array",
+    "quote_literal",
+    "quote_nullable",
+    "record_out",
+    "record_send",
+    "row_to_json",
+    "to_json",
+    "to_jsonb",
+];
 
 const WHOLE_ROW_FUNCS: &[&str] = &[
     "row_to_json",
@@ -842,9 +908,9 @@ impl Analysis<'_> {
                     .unwrap_or(ExprKind::Value);
                 if let ExprKind::WholeRow(idx) = base
                     && let Some(field) = ind.indirection.iter().find_map(node_str)
-                    && let Some(rel) = scope.get(idx)
+                    && idx < scope.len()
                 {
-                    return self.sensitivity_of_column(rel, field);
+                    return self.column_of(scope, idx, field);
                 }
                 let extra = ind
                     .indirection
@@ -1152,11 +1218,10 @@ impl Analysis<'_> {
             }
             return ExprKind::Value;
         };
-        let rel = &scope[idx];
         if column == "*" {
             return ExprKind::Star(vec![idx]);
         }
-        self.sensitivity_of_column(rel, column)
+        self.column_of(scope, idx, column)
     }
 
     fn resolve_schema_column(
@@ -1169,7 +1234,22 @@ impl Analysis<'_> {
         let Some(idx) = find_qualified(scope, schema, rel_name) else {
             return ExprKind::Value;
         };
-        self.sensitivity_of_column(&scope[idx], column)
+        self.column_of(scope, idx, column)
+    }
+
+    /// `x.column`, or `column(x)` when `x` has no such column and a function
+    /// of that name takes a row.
+    fn column_of(&self, scope: &[Rel], idx: usize, column: &str) -> ExprKind {
+        let rel = &scope[idx];
+        let names_function =
+            self.row_functions.contains(column) || BUILTIN_ROW_FUNCTIONS.contains(&column);
+        if names_function
+            && !matches!(rel.kind, RelKind::Opaque { .. })
+            && matches!(self.lookup_column(rel, column), ColumnLookup::Unknown)
+        {
+            return ExprKind::WholeRow(idx);
+        }
+        self.sensitivity_of_column(rel, column)
     }
 
     fn sensitivity_of_column(&self, rel: &Rel, column: &str) -> ExprKind {

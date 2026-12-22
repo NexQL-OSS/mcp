@@ -335,6 +335,11 @@ pub(crate) fn enforce_dangerous_calls(
             return Err(PolicyError::SqlRejected(reason));
         }
     }
+    for attribute in &facts.attributes {
+        if let Some(reason) = denied_attribute(&attribute.name, allow_admin_ops) {
+            return Err(PolicyError::SqlRejected(reason));
+        }
+    }
     for copy in &facts.copies {
         if (copy.is_program || copy.has_filename) && !allow_admin_ops {
             let via = if copy.is_program { "PROGRAM" } else { "file" };
@@ -344,6 +349,34 @@ pub(crate) fn enforce_dangerous_calls(
         }
     }
     Ok(())
+}
+
+/// [`denied_function`] for a name written as a column (`x.name`). Columns are
+/// often called `lo_…`, so only the large-object functions themselves count.
+fn denied_attribute(name: &str, allow_admin_ops: bool) -> Option<String> {
+    const LARGE_OBJECT: &[&str] = &[
+        "lo_close",
+        "lo_creat",
+        "lo_create",
+        "lo_export",
+        "lo_from_bytea",
+        "lo_get",
+        "lo_import",
+        "lo_lseek",
+        "lo_lseek64",
+        "lo_open",
+        "lo_put",
+        "lo_tell",
+        "lo_tell64",
+        "lo_truncate",
+        "lo_truncate64",
+        "lo_unlink",
+    ];
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("lo_") && !LARGE_OBJECT.contains(&lower.as_str()) {
+        return None;
+    }
+    denied_function(name, allow_admin_ops)
 }
 
 /// `ts_rewrite(query, target, substitute)` only edits its arguments. The
@@ -425,6 +458,31 @@ pub fn routine_refs(sql: &str) -> Result<Vec<CatalogName>, PolicyError> {
         .map(|func| CatalogName {
             schema: func.schema,
             name: func.name,
+        })
+        .collect())
+}
+
+/// A name written as a column, which PostgreSQL also accepts as a call with
+/// one argument: `x.name` is `name(x)` when `x` has no such column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttributeName {
+    pub name: String,
+    /// `x` can be a plain value. Otherwise it is a row, and only a function
+    /// that takes a row can be meant.
+    pub any_type: bool,
+}
+
+/// Names in `sql` that are written as a column but could call a function.
+pub fn attribute_refs(sql: &str) -> Result<Vec<AttributeName>, PolicyError> {
+    let result = parse_sql(sql)?;
+    let facts = walk::facts(&result.protobuf)?;
+    let from_function = facts.from_function;
+    Ok(facts
+        .attributes
+        .into_iter()
+        .map(|attribute| AttributeName {
+            name: attribute.name,
+            any_type: attribute.of_expression || from_function,
         })
         .collect())
 }
@@ -539,12 +597,31 @@ fn skip_whitespace(chars: &[char], mut i: usize) -> usize {
 }
 
 /// Denied function a SQL/plpgsql body invokes, if any. A token scan cannot
-/// count arguments, so any `ts_rewrite` call is reported.
+/// count arguments, so any `ts_rewrite` call is reported. It cannot tell a
+/// call written as a column either, so a denied name counts wherever it is.
 pub fn source_mentions_denied_function(src: &str) -> Option<String> {
-    calls_in_source(src).into_iter().find_map(|call| {
-        let denied = denied_function_reason(&call.name).is_some()
-            || call.name.eq_ignore_ascii_case("ts_rewrite");
-        denied.then_some(call.name)
+    calls_in_source(src)
+        .into_iter()
+        .find_map(|call| {
+            let denied = denied_function_reason(&call.name).is_some()
+                || call.name.eq_ignore_ascii_case("ts_rewrite");
+            denied.then_some(call.name)
+        })
+        .or_else(|| identifiers(src).find(|name| denied_attribute(name, false).is_some()))
+}
+
+fn identifiers(src: &str) -> impl Iterator<Item = String> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while i < chars.len() {
+            if let Some((name, after)) = read_ident(&chars, i) {
+                i = after;
+                return Some(name);
+            }
+            i += 1;
+        }
+        None
     })
 }
 
