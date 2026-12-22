@@ -328,6 +328,8 @@ async fn an_approval_is_for_one_run_of_one_statement() {
     let again = http.modern("tools/call", answer);
     assert_eq!(again["result"]["resultType"], "input_required", "{again}");
     assert_eq!(env.value("other").await, 0);
+    let who = json!({"connection_id": "other", "sql": "SELECT current_user::text"});
+    assert_eq!(http.result("run_select", who)["rows"], json!([["someone"]]));
 
     // The token is checked before anything else.
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});

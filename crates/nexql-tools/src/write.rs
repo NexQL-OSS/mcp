@@ -1318,7 +1318,10 @@ mod tests {
         let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
             .await
             .expect_err("no live pool in for_tests()");
-        assert!(err.to_string().contains("no active pool"), "{err}");
+        assert!(
+            err.to_string().contains("no connection source resolved"),
+            "{err}"
+        );
     }
 
     #[tokio::test]
@@ -1355,7 +1358,10 @@ mod tests {
         let err = apply_ddl(&session, "DROP TABLE users", false, true, None)
             .await
             .expect_err("no live pool in for_tests()");
-        assert!(err.to_string().contains("no active pool"), "{err}");
+        assert!(
+            err.to_string().contains("no connection source resolved"),
+            "{err}"
+        );
     }
 
     /// The check_ddl_safety findings are in the approval message.
@@ -1381,7 +1387,10 @@ mod tests {
             let err = apply_ddl(&session, sql, false, true, None)
                 .await
                 .expect_err("no live pool in for_tests()");
-            assert!(err.to_string().contains("no active pool"), "{sql}: {err}");
+            assert!(
+                err.to_string().contains("no connection source resolved"),
+                "{sql}: {err}"
+            );
             let err = apply_ddl(&session, sql, true, false, None)
                 .await
                 .expect_err("cannot dry-run");
@@ -1405,7 +1414,10 @@ mod tests {
         let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
             .await
             .expect_err("no live pool in for_tests()");
-        assert!(err.to_string().contains("no active pool"), "{err}");
+        assert!(
+            err.to_string().contains("no connection source resolved"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1426,7 +1438,10 @@ mod tests {
         let err = apply_ddl(&session, "DROP TABLE users", true, false, None)
             .await
             .expect_err("no live pool in for_tests()");
-        assert!(err.to_string().contains("no active pool"), "{err}");
+        assert!(
+            err.to_string().contains("no connection source resolved"),
+            "{err}"
+        );
     }
 
     /// Low-risk DDL asks too: every DDL is a serious command.
@@ -1467,14 +1482,17 @@ mod tests {
     /// test proves the wiring: a raised `timeout_ms` is accepted and the
     /// call proceeds past validation to attempt the real DB checkout
     /// (`ToolSession::for_tests` has no live pool, so it still fails, but
-    /// with "no active pool", not an argument or validation error).
+    /// with "no connection source resolved", not an argument or validation error).
     #[tokio::test]
     async fn execute_sql_timeout_ms_raises_above_profile_default() {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
         let err = execute_sql(&session, "SELECT 1", true, false, Some(120_000), false)
             .await
             .expect_err("no live pool in for_tests()");
-        assert!(err.to_string().contains("no active pool"), "{err}");
+        assert!(
+            err.to_string().contains("no connection source resolved"),
+            "{err}"
+        );
     }
 
     /// A `timeout_ms` far beyond any sane bound must still be accepted here
@@ -1488,7 +1506,10 @@ mod tests {
         let err = execute_sql(&session, "SELECT 1", true, false, Some(u32::MAX), false)
             .await
             .expect_err("no live pool in for_tests()");
-        assert!(err.to_string().contains("no active pool"), "{err}");
+        assert!(
+            err.to_string().contains("no connection source resolved"),
+            "{err}"
+        );
     }
 
     /// `apply_ddl` accepts `timeout_ms` the same way `execute_sql` does —
@@ -1506,7 +1527,10 @@ mod tests {
         )
         .await
         .expect_err("no live pool in for_tests()");
-        assert!(err.to_string().contains("no active pool"), "{err}");
+        assert!(
+            err.to_string().contains("no connection source resolved"),
+            "{err}"
+        );
     }
 
     #[test]

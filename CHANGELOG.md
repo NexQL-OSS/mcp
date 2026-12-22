@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `nexql-proto` and `nexql-tools` types changed: `ConfirmationOutcome` has `Deferred`, and `ElicitationRequester`, `ToolBackend` and `McpHandler` have new methods. Pin a version if you build on the crates.
 
+### Fixed
+- After `save_profile` changed the server or login of a profile that was in use, calls kept using the old connections until a restart.
+- An approved statement does not run when the connection was switched, or its profile changed, while the prompt was open. The call has to be repeated.
+
 ## [0.8.0] - Unreleased
 
 ### Added

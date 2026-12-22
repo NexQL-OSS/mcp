@@ -4,6 +4,7 @@
 //! Session state: resolved profiles + active pool + optional schema index.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -119,7 +120,7 @@ pub struct ToolSession {
     /// Schema index root; `None` disables Phase 3 tools with an actionable error.
     pub index_store: Option<IndexStore>,
     inner: AsyncRwLock<SessionInner>,
-    /// Pools keyed by `connection_id\0database`, shared across client sessions.
+    /// Pools keyed by [`pool_key`], shared across client sessions.
     pools: Arc<AsyncRwLock<HashMap<String, Pool>>>,
     /// Set by the binary after the MCP transport is wired up (see
     /// `crate::elicitation`) — `None` until then, and always `None` in tests
@@ -208,8 +209,22 @@ fn url_without_secrets(url: &str) -> String {
     }
 }
 
-fn pool_key(connection_id: &str, database: &str) -> String {
+fn index_key(connection_id: &str, database: &str) -> String {
     format!("{connection_id}\0{database}")
+}
+
+/// `params` is part of it, so a profile that was saved with another server or
+/// login does not get the connections of the old one.
+fn pool_key(connection_id: &str, database: &str, params: &ConnectionParams) -> String {
+    let mut hash = std::hash::DefaultHasher::new();
+    let p = params_for_database(params, database);
+    (
+        (&p.url, &p.host, p.port, &p.dbname, &p.user, &p.password),
+        (&p.sslmode, &p.sslcert, &p.sslkey, &p.sslrootcert),
+    )
+        .hash(&mut hash);
+    let connection = index_key(connection_id, database);
+    format!("{connection}\0{:x}", hash.finish())
 }
 
 fn params_for_database(base: &ConnectionParams, database: &str) -> ConnectionParams {
@@ -290,21 +305,21 @@ impl ToolSession {
     }
 
     pub fn mark_index_stale(&self, connection_id: &str, database: &str) {
-        let key = pool_key(connection_id, database);
+        let key = index_key(connection_id, database);
         if let Ok(mut keys) = self.stale_index_keys.write() {
             keys.insert(key);
         }
     }
 
     pub fn clear_index_stale(&self, connection_id: &str, database: &str) {
-        let key = pool_key(connection_id, database);
+        let key = index_key(connection_id, database);
         if let Ok(mut keys) = self.stale_index_keys.write() {
             keys.remove(&key);
         }
     }
 
     pub fn is_index_stale(&self, connection_id: &str, database: &str) -> bool {
-        let key = pool_key(connection_id, database);
+        let key = index_key(connection_id, database);
         self.stale_index_keys
             .read()
             .map(|keys| keys.contains(&key))
@@ -385,7 +400,7 @@ impl ToolSession {
         for c in &connections {
             let database = c.database.as_deref().unwrap_or("postgres");
             let pool = create_pool(&c.params, &pool_opts).await?;
-            pools.insert(pool_key(&c.id, database), pool);
+            pools.insert(pool_key(&c.id, database, &c.params), pool);
         }
         let database = active_conn
             .database
@@ -646,16 +661,11 @@ impl ToolSession {
             .or_else(|| conn.database.clone())
             .unwrap_or_else(|| "postgres".into());
         self.apply_policy(&conn.policy);
-        let pool_opts = self.pool_opts();
-        let key = pool_key(connection_id, &target_db);
-        {
-            let mut pools = self.pools.write().await;
-            if let std::collections::hash_map::Entry::Vacant(e) = pools.entry(key) {
-                let params = params_for_database(&conn.params, &target_db);
-                let pool = create_pool(&params, &pool_opts).await?;
-                e.insert(pool);
-            }
-        }
+        self.pool_for(&ScopedContext {
+            connection_id: connection_id.to_string(),
+            database: target_db.clone(),
+        })
+        .await?;
         let mut g = self.inner.write().await;
         g.active_id = connection_id.to_string();
         g.database = target_db;
@@ -680,14 +690,12 @@ impl ToolSession {
                 NO_CONNECTION_MESSAGE.into(),
             ));
         }
-        let key = pool_key(&active_id, &database);
         let pool = self
-            .pools
-            .read()
-            .await
-            .get(&key)
-            .cloned()
-            .ok_or_else(|| ToolError::Execution("no active pool".into()))?;
+            .pool_for(&ScopedContext {
+                connection_id: active_id.clone(),
+                database: database.clone(),
+            })
+            .await?;
         let pool_opts = self.pool_opts();
         let params = self.target_params(&active_id, &database);
         crate::cancel::checkout(
@@ -784,7 +792,9 @@ impl ToolSession {
         }
     }
 
-    async fn ensure_pool_for(&self, ctx: &ScopedContext) -> Result<(), ToolError> {
+    /// The pool for `ctx`, made when there is none yet or the connection's
+    /// settings changed.
+    async fn pool_for(&self, ctx: &ScopedContext) -> Result<Pool, ToolError> {
         let conn = self
             .connections()
             .into_iter()
@@ -795,16 +805,21 @@ impl ToolSession {
                     ctx.connection_id
                 ))
             })?;
-        let pool_opts = self.pool_opts_for(&ctx.connection_id);
-        let key = pool_key(&ctx.connection_id, &ctx.database);
+        let key = pool_key(&ctx.connection_id, &ctx.database, &conn.params);
+        if let Some(pool) = self.pools.read().await.get(&key) {
+            return Ok(pool.clone());
+        }
         let mut pools = self.pools.write().await;
-        if pools.contains_key(&key) {
-            return Ok(());
+        if let Some(pool) = pools.get(&key) {
+            return Ok(pool.clone());
         }
         let params = params_for_database(&conn.params, &ctx.database);
-        let pool = create_pool(&params, &pool_opts).await?;
-        pools.insert(key, pool);
-        Ok(())
+        let pool = create_pool(&params, &self.pool_opts_for(&ctx.connection_id)).await?;
+        // Whatever still runs on the old pool keeps its connection.
+        let same_place = format!("{}\0", index_key(&ctx.connection_id, &ctx.database));
+        pools.retain(|key, _| !key.starts_with(&same_place));
+        pools.insert(key, pool.clone());
+        Ok(pool)
     }
 
     /// Checkout a client for the given target without changing active session context.
@@ -822,15 +837,7 @@ impl ToolSession {
                 Ok((self.checkout().await?, ctx))
             }
             CheckoutTarget::Scoped(ctx) => {
-                self.ensure_pool_for(ctx).await?;
-                let key = pool_key(&ctx.connection_id, &ctx.database);
-                let pool = {
-                    let pools = self.pools.read().await;
-                    pools
-                        .get(&key)
-                        .cloned()
-                        .ok_or_else(|| ToolError::Execution("no pool for scoped context".into()))?
-                };
+                let pool = self.pool_for(ctx).await?;
                 let pool_opts = self.pool_opts_for(&ctx.connection_id);
                 let params = self.target_params(&ctx.connection_id, &ctx.database);
                 let client = crate::cancel::checkout(
@@ -1051,6 +1058,39 @@ mod tests {
         let _ = session.checkout_for(CheckoutTarget::Scoped(&scoped)).await;
         let (active_id, _) = session.active_context().await;
         assert_eq!(active_id, "a");
+    }
+
+    #[tokio::test]
+    async fn a_changed_profile_gets_new_connections() {
+        let base = ToolSession::empty();
+        let profile = |host: &str| ProfileConfig {
+            host: Some(host.into()),
+            dbname: Some("app".into()),
+            ..Default::default()
+        };
+        let register = |host: &str| {
+            base.register_profile("p", &profile(host), AccessMode::Read, PolicyCaps::default())
+                .unwrap();
+        };
+        register("one");
+        let other_client = base.new_client_session().await;
+        base.switch("p", None).await.unwrap();
+        let keys = async || base.pools.read().await.keys().cloned().collect::<Vec<_>>();
+        let before = keys().await;
+        // The same settings: the pool stays, for every client.
+        register("one");
+        other_client.switch("p", None).await.unwrap();
+        assert_eq!(keys().await, before);
+        // Other settings: the next use replaces it.
+        register("two");
+        let context = other_client
+            .resolve_scoped_context(None, None)
+            .await
+            .unwrap();
+        base.pool_for(&context).await.unwrap();
+        let after = keys().await;
+        assert_eq!(after.len(), 1);
+        assert_ne!(after, before);
     }
 
     #[test]

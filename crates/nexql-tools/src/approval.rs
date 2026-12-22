@@ -211,6 +211,7 @@ async fn decide(
     if request.is_read() {
         return Ok(Approved::NotNeeded);
     }
+    let target = session.approval_target().await;
     let ceiling = session.access_mode();
     let within_ceiling = mode_covers(ceiling, request.needs_mode);
 
@@ -225,6 +226,18 @@ async fn decide(
     let (connection, database) = session.active_context().await;
     let prompt = prompt_text(request, &connection, &database, ceiling, within_ceiling);
     match session.elicit_confirmation(&prompt).await {
+        // Another call may have switched the connection, or saved its profile
+        // with another server, while the person was reading.
+        Some(Ok(ConfirmationOutcome::Confirmed)) if session.approval_target().await != target => {
+            Err(ToolError::Coded(
+                ErrorCode::ApprovalRequired,
+                format!(
+                    "The connection changed while the user was asked to {}. Nothing was run. \
+                     Call again.",
+                    request.action
+                ),
+            ))
+        }
         Some(Ok(ConfirmationOutcome::Confirmed)) => Ok(Approved::Prompt),
         Some(Ok(ConfirmationOutcome::Declined)) => Err(ToolError::Coded(
             ErrorCode::ApprovalDeclined,
@@ -549,6 +562,59 @@ mod tests {
         s.set_elicitation_backend(fake(true, Ok(ConfirmationOutcome::Declined)));
         let err = gate(&s, "DELETE FROM t", false).await.unwrap_err();
         assert!(err.to_string().contains("declined"), "{err}");
+    }
+
+    /// Says yes, after doing something else first.
+    struct Meanwhile<F>(F);
+
+    #[async_trait]
+    impl<F: Fn() -> Fut + Send + Sync, Fut: Future<Output = ()> + Send> ElicitationRequester
+        for Meanwhile<F>
+    {
+        fn supports_elicitation(&self) -> bool {
+            true
+        }
+        async fn request_confirmation(&self, _prompt: &str) -> Result<ConfirmationOutcome, String> {
+            (self.0)().await;
+            Ok(ConfirmationOutcome::Confirmed)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_yes_does_not_follow_the_connection_elsewhere() {
+        let s = session(AccessMode::Admin);
+        let register = |s: &ToolSession, name: &str, host: &str| {
+            let profile = nexql_conn::ProfileConfig {
+                host: Some(host.into()),
+                dbname: Some("appdb".into()),
+                ..Default::default()
+            };
+            let caps = nexql_policy::PolicyCaps::default();
+            s.register_profile(name, &profile, AccessMode::Admin, caps)
+                .unwrap();
+        };
+        register(&s, "conn-1", "one");
+        register(&s, "conn-2", "two");
+        s.switch("conn-1", None).await.unwrap();
+
+        let me = s.clone();
+        s.set_elicitation_backend(Arc::new(Meanwhile(move || {
+            let me = me.clone();
+            async move { me.switch("conn-2", None).await.unwrap() }
+        })));
+        let err = gate(&s, "DROP TABLE t", false).await.unwrap_err();
+        assert!(err.to_string().contains("connection changed"), "{err}");
+        // Already there: nothing moves, so the yes counts.
+        let approved = gate(&s, "DROP TABLE t", false).await.unwrap();
+        assert_eq!(approved, Approved::Prompt);
+
+        let me = s.clone();
+        s.set_elicitation_backend(Arc::new(Meanwhile(move || {
+            register(&me, "conn-2", "three");
+            async {}
+        })));
+        let err = gate(&s, "DROP TABLE t", false).await.unwrap_err();
+        assert!(err.to_string().contains("connection changed"), "{err}");
     }
 
     #[tokio::test]
