@@ -25,7 +25,7 @@ use tokio::sync::watch;
 use tokio_postgres::CancelToken;
 
 use crate::elicitation::ConfirmationOutcome;
-use crate::error::ToolError;
+use crate::error::{ErrorCode, ToolError};
 
 /// How often the cancel is repeated while the call still runs: one that
 /// arrives between two statements is ignored by the server.
@@ -191,7 +191,7 @@ pub(crate) async fn checkout<E: Into<ToolError>>(
             registered: None,
         });
     };
-    let cancelled = || ToolError::Execution(CANCELLED.into());
+    let cancelled = || ToolError::Coded(ErrorCode::Cancelled, CANCELLED.into());
     let client = tokio::select! {
         biased;
         () = call.cancelled() => return Err(cancelled()),

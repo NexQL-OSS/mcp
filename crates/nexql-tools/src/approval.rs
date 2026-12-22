@@ -36,7 +36,7 @@ use nexql_policy::{
 use serde_json::{Value, json};
 
 use crate::elicitation::ConfirmationOutcome;
-use crate::error::ToolError;
+use crate::error::{ErrorCode, ToolError};
 use crate::session::ToolSession;
 
 /// Environment variable read when a client session starts.
@@ -198,6 +198,16 @@ pub async fn require_approval(
     request: &ApprovalRequest,
     approved_by_user: bool,
 ) -> Result<Approved, ToolError> {
+    let approved = decide(session, request, approved_by_user).await?;
+    crate::audit::note_approval(approved);
+    Ok(approved)
+}
+
+async fn decide(
+    session: &ToolSession,
+    request: &ApprovalRequest,
+    approved_by_user: bool,
+) -> Result<Approved, ToolError> {
     if request.is_read() {
         return Ok(Approved::NotNeeded);
     }
@@ -216,27 +226,33 @@ pub async fn require_approval(
     let prompt = prompt_text(request, &connection, &database, ceiling, within_ceiling);
     match session.elicit_confirmation(&prompt).await {
         Some(Ok(ConfirmationOutcome::Confirmed)) => Ok(Approved::Prompt),
-        Some(Ok(ConfirmationOutcome::Declined)) => Err(ToolError::Execution(format!(
-            "The user declined to {}. Nothing was run.",
-            request.action
-        ))),
-        Some(Ok(ConfirmationOutcome::Unanswered)) => Err(ToolError::Execution(format!(
-            "Nobody answered the approval prompt to {} in time. Nothing was run. Ask the user, \
+        Some(Ok(ConfirmationOutcome::Declined)) => Err(ToolError::Coded(
+            ErrorCode::ApprovalDeclined,
+            format!("The user declined to {}. Nothing was run.", request.action),
+        )),
+        Some(Ok(ConfirmationOutcome::Unanswered)) => Err(ToolError::Coded(
+            ErrorCode::ApprovalDeclined,
+            format!(
+                "Nobody answered the approval prompt to {} in time. Nothing was run. Ask the user, \
              then call again.",
-            request.action
-        ))),
+                request.action
+            ),
+        )),
         Some(Err(_)) | None => {
             if within_ceiling && !request.critical {
                 if approved_by_user {
                     return Ok(Approved::Argument);
                 }
-                return Err(ToolError::Execution(format!(
-                    "Needs the user's approval: {} ({}). This client cannot show an approval \
+                return Err(ToolError::Coded(
+                    ErrorCode::ApprovalRequired,
+                    format!(
+                        "Needs the user's approval: {} ({}). This client cannot show an approval \
                      prompt. Show the user the SQL, ask them, and call again with \
                      approved_by_user: true only if they say yes. Nothing was run.",
-                    request.action,
-                    request.reasons.join("; ")
-                )));
+                        request.action,
+                        request.reasons.join("; ")
+                    ),
+                ));
             }
             let why = if request.critical {
                 "it reaches outside the database".to_owned()
@@ -247,14 +263,17 @@ pub async fn require_approval(
                     mode_name(ceiling)
                 )
             };
-            Err(ToolError::Execution(format!(
-                "Needs the user's approval in a prompt: {} ({}). It was not run because {why}, \
+            Err(ToolError::Coded(
+                ErrorCode::ApprovalRequired,
+                format!(
+                    "Needs the user's approval in a prompt: {} ({}). It was not run because {why}, \
                  and this client cannot show an approval prompt (MCP elicitation). Tell the \
                  user: they can run it themselves, use a client that supports approval \
                  prompts, or change the connection's access mode.",
-                request.action,
-                request.reasons.join("; ")
-            )))
+                    request.action,
+                    request.reasons.join("; ")
+                ),
+            ))
         }
     }
 }

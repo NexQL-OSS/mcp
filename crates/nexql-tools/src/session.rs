@@ -614,7 +614,10 @@ impl ToolSession {
     pub async fn checkout(&self) -> Result<PooledClient, ToolError> {
         let (active_id, database) = self.active_context().await;
         if active_id.is_empty() {
-            return Err(ToolError::Execution(NO_CONNECTION_MESSAGE.into()));
+            return Err(ToolError::Coded(
+                crate::error::ErrorCode::ConnectionFailed,
+                NO_CONNECTION_MESSAGE.into(),
+            ));
         }
         let key = pool_key(&active_id, &database);
         let pool = self

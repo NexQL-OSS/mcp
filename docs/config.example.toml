@@ -5,6 +5,11 @@
 default_profile = "local"
 # Stop the once-a-day check for a newer nexql-mcp release (default: on).
 # update_check = false
+# Keep a log of every tool call: time, tool, profile, verdict, approval, row
+# count, duration and the SQL with its values removed (default: no log). A name
+# is a file in ~/.local/share/nexql-mcp. One JSON object per line; at 10 MB a
+# new file is started and five old ones are kept.
+# audit_log = "audit.jsonl"
 
 [profiles.local]
 url = "postgres://dev@localhost:5432/appdb"

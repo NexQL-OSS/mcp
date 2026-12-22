@@ -437,3 +437,80 @@ async fn errors_about_the_statement_itself_stay_complete() {
         assert!(error.contains(want), "{sql}: {error}");
     }
 }
+
+#[tokio::test]
+async fn row_tools_and_parameters_work_for_common_types() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let setup = "CREATE TABLE t (id int PRIMARY KEY, s smallint, r real, n numeric, d date,
+        ts timestamptz, u uuid, j jsonb, a text[], b bool, v varchar(9));";
+    let router = open(&pg.url, setup, ProfileConfig::default(), AccessMode::Write).await;
+    router.session().set_elicitation_backend(Arc::new(SaysYes));
+    let row = json!({
+        "id": 1, "s": 2, "r": 0.5, "n": "1.25", "d": "2026-01-31",
+        "ts": "2026-01-31T10:00:00Z", "u": "7d444840-9dc0-11d1-b245-5ffdce74fad2",
+        "j": {"k": [1]}, "a": ["x y", null], "b": true, "v": null,
+    });
+    let mut second = row.clone();
+    second["id"] = json!(2);
+    for (tool, args) in [
+        (
+            "edit_row",
+            json!({"table": "public.t", "action": "insert", "values": row}),
+        ),
+        (
+            "edit_row",
+            json!({"table": "public.t", "action": "update", "pk": {"id": 1}, "values": {"s": 3}}),
+        ),
+        (
+            "import_data",
+            json!({"table": "public.t", "rows": [second]}),
+        ),
+        (
+            "edit_row",
+            json!({"table": "public.t", "action": "delete", "pk": {"id": 2}}),
+        ),
+    ] {
+        let out = router.call(tool, args.clone()).await;
+        assert!(!out.is_error, "{tool} {args}: {}", out.text);
+    }
+    let args = json!({
+        "sql": "SELECT s, a[1], j->'k' AS k FROM t WHERE id = $1 AND d = $2 AND n > $3",
+        "params": [1, "2026-01-31", 1],
+    });
+    let out = router.call("run_select", args).await;
+    assert_eq!(
+        out.structured.unwrap()["rows"],
+        json!([[3, "x y", [1]]]),
+        "{}",
+        out.text
+    );
+}
+
+#[tokio::test]
+async fn both_forms_of_a_large_result_stay_under_the_limit() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let router = open(&pg.url, "", ProfileConfig::default(), AccessMode::Read).await;
+    let limit = PolicyCaps::default().max_result_chars;
+    let many = "SELECT i, repeat('x', 500) AS t FROM generate_series(1, 200) i";
+    let one = "SELECT repeat('x', 100000) AS t";
+    for sql in [many, one] {
+        for format in ["compact", "json", "csv", "markdown"] {
+            let args = json!({ "sql": sql, "format": format, "limit": 200 });
+            let out = router.call("run_select", args).await;
+            assert!(!out.is_error, "{}", out.text);
+            let structured = out.structured.unwrap();
+            assert!(out.text.len() <= limit, "{format}: {}", out.text.len());
+            assert!(structured.to_string().len() <= limit, "{format}");
+            assert_eq!(structured["truncated"], true, "{format}");
+            assert!(structured["note"].is_string(), "{format}");
+        }
+    }
+    // The note's advice works.
+    let args = json!({ "sql": many, "format": "json" });
+    let out = router.call("export_query", args).await;
+    assert_eq!(out.structured.unwrap()["rowCount"], 200);
+}

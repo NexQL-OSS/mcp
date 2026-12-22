@@ -8,6 +8,7 @@
 
 mod add_database;
 pub mod approval;
+pub mod audit;
 pub mod cancel;
 pub mod catalog_guard;
 pub mod cell_json;
@@ -19,7 +20,9 @@ pub mod elicitation;
 pub mod error;
 pub mod exec;
 pub mod export;
+mod fit;
 pub mod format;
+mod params;
 pub mod password_page;
 pub mod plan;
 pub mod prompts;
@@ -35,7 +38,7 @@ pub mod write;
 pub use completions::{CompletionResult, CompletionsProvider};
 pub use detect::{ConnectionDetector, DetectedCandidate};
 pub use elicitation::{ConfirmationOutcome, ElicitationRequester};
-pub use error::ToolError;
+pub use error::{ErrorCode, ToolError};
 pub use exec::{ToolOutcome, ToolRouter};
 pub use password_page::{OpenedPage, PasswordForm, PasswordPage, SubmitPassword};
 pub use prompts::{PromptCatalog, PromptError, PromptGetResult, PromptInfo};

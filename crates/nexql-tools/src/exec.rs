@@ -23,7 +23,7 @@ use crate::cell_json::{
     rows_to_json_array, sensitive_output_names_with_unmask,
 };
 use crate::critique;
-use crate::error::{ErrorDetail, ToolError};
+use crate::error::{ErrorCode, ErrorDetail, ToolError};
 use crate::export::{ExportFormat, columns_from_rows, rows_to_csv, rows_to_sql_insert};
 use crate::format::rows_to_markdown;
 use crate::plan::{analyze_deep_plan, build_explain_sql, extract_plan_metrics};
@@ -135,6 +135,7 @@ pub struct ToolRouter {
     /// with every result so the model can explain a refused change.
     access_notices: std::collections::HashMap<String, String>,
     setups: crate::add_database::DatabaseSetups,
+    audit: Option<Arc<dyn crate::audit::AuditSink>>,
 }
 
 /// `approved_by_user`, or the older `confirm_destructive`, from tool args.
@@ -156,6 +157,7 @@ impl ToolRouter {
             managed_extension: false,
             access_notices: std::collections::HashMap::new(),
             setups: Default::default(),
+            audit: None,
         }
     }
 
@@ -170,6 +172,7 @@ impl ToolRouter {
             managed_extension: false,
             access_notices: std::collections::HashMap::new(),
             setups: Default::default(),
+            audit: None,
         }
     }
 
@@ -187,6 +190,7 @@ impl ToolRouter {
             managed_extension: self.managed_extension,
             access_notices: self.access_notices.clone(),
             setups: self.setups.clone(),
+            audit: self.audit.clone(),
         }
     }
 
@@ -345,24 +349,62 @@ impl ToolRouter {
         outcome
     }
 
+    /// Record every call with `sink`.
+    pub fn with_audit(mut self, sink: Arc<dyn crate::audit::AuditSink>) -> Self {
+        self.audit = Some(sink);
+        self
+    }
+
     pub async fn call(&self, name: &str, args: Value) -> ToolOutcome {
+        let Some(sink) = self.audit.clone() else {
+            return self.serve(name, args).await;
+        };
+        let (active, database) = self.session.active_context().await;
+        let named = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
+        let context = (
+            named("connectionId")
+                .filter(|id| self.session.connection_policy(id).is_some())
+                .unwrap_or(active),
+            database,
+        );
+        let call = Box::pin(self.serve(name, args.clone()));
+        crate::audit::recorded(sink, name, &args, context, call).await
+    }
+
+    async fn serve(&self, name: &str, args: Value) -> ToolOutcome {
         let sent = args.clone();
         let outcome = match self.call_inner(name, args).await {
             Ok(out) => out,
-            Err(ToolError::Postgres(e)) => {
-                let connection_id = self.connection_id_of(&sent).await;
+            Err(e) => {
+                let (code, sqlstate) = (e.code(), e.sqlstate());
+                let mut out = self.error_outcome(e, &sent).await;
+                if let Some(structured) = out.structured.as_mut() {
+                    structured["code"] = json!(code.as_str());
+                    if let Some(sqlstate) = sqlstate.filter(|s| !s.is_empty()) {
+                        structured["sqlstate"] = json!(sqlstate);
+                    }
+                }
+                out
+            }
+        };
+        let outcome = Self::columnarize_outcome(name, outcome);
+        self.tag_outcome_with_context(outcome).await
+    }
+
+    async fn error_outcome(&self, err: ToolError, sent: &Value) -> ToolOutcome {
+        match err {
+            ToolError::Postgres(e) => {
+                let connection_id = self.connection_id_of(sent).await;
                 let mut texts = Vec::new();
-                collect_strings(&sent, &mut texts);
+                collect_strings(sent, &mut texts);
                 let detail = ErrorDetail {
                     show_values: self.session.shows_diagnostic_values(&connection_id),
                     sent: &texts,
                 };
                 ToolOutcome::err(format!("postgres error: {}", detail.format(&e)))
             }
-            Err(e) => ToolOutcome::err(e.to_string()),
-        };
-        let outcome = Self::columnarize_outcome(name, outcome);
-        self.tag_outcome_with_context(outcome).await
+            e => ToolOutcome::err(e.to_string()),
+        }
     }
 
     /// Issue 5 (full scope): reshape every array of uniform row-objects
@@ -482,7 +524,10 @@ impl ToolRouter {
                 Err(e) => ToolError::Execution(format!(
                     "the saved connection could not be opened: {e}. Call switch_connection once it is fixed, or add_database for another."
                 )),
-                Ok(()) => ToolError::Execution(crate::session::NO_CONNECTION_MESSAGE.into()),
+                Ok(()) => ToolError::Coded(
+                    ErrorCode::ConnectionFailed,
+                    crate::session::NO_CONNECTION_MESSAGE.into(),
+                ),
             });
         }
         match tool {
@@ -1917,7 +1962,7 @@ impl ToolRouter {
     async fn ensure_index_warm_for(&self, ctx: &ScopedContext) -> Result<(), ToolError> {
         let store = self
             .index_store()
-            .ok_or_else(|| ToolError::Execution(NO_INDEX_HINT.into()))?;
+            .ok_or_else(|| ToolError::Coded(ErrorCode::IndexMissing, NO_INDEX_HINT.into()))?;
         let base = store.base_dir(&ctx.connection_id, &ctx.database);
         if store.read_manifest(&base)?.is_some() {
             return Ok(());
@@ -2035,7 +2080,7 @@ impl ToolRouter {
     ) -> Result<(&IndexStore, String, String), ToolError> {
         let store = self
             .index_store()
-            .ok_or_else(|| ToolError::Execution(NO_INDEX_HINT.into()))?;
+            .ok_or_else(|| ToolError::Coded(ErrorCode::IndexMissing, NO_INDEX_HINT.into()))?;
         let base = store.base_dir(&ctx.connection_id, &ctx.database);
         if store.read_manifest(&base)?.is_none() {
             self.ensure_index_warm_for(ctx).await?;
@@ -2046,7 +2091,7 @@ impl ToolRouter {
     async fn index_service(&self) -> Result<(&IndexStore, String, String), ToolError> {
         let store = self
             .index_store()
-            .ok_or_else(|| ToolError::Execution(NO_INDEX_HINT.into()))?;
+            .ok_or_else(|| ToolError::Coded(ErrorCode::IndexMissing, NO_INDEX_HINT.into()))?;
         let (connection_id, database) = self.session.active_context().await;
         let base = store.base_dir(&connection_id, &database);
         if store.read_manifest(&base)?.is_none() {
@@ -2285,7 +2330,10 @@ impl ToolRouter {
             .clamp(1, 50);
 
         if self.index_store().is_none() {
-            return Err(ToolError::Execution(NO_INDEX_HINT.into()));
+            return Err(ToolError::Coded(
+                ErrorCode::IndexMissing,
+                NO_INDEX_HINT.into(),
+            ));
         }
 
         let mut hits: Vec<Value> = Vec::new();
@@ -2768,7 +2816,8 @@ impl ToolRouter {
         match validate_readonly_sql(sql)? {
             SqlDecision::Allow => {}
             SqlDecision::Reject => {
-                return Err(ToolError::Execution(
+                return Err(ToolError::Coded(
+                    ErrorCode::SqlRejected,
                     "Security Error: Only read-only SELECT, WITH, EXPLAIN, or SHOW statements are permitted."
                         .into(),
                 ));
@@ -2893,7 +2942,7 @@ impl ToolRouter {
         let Some(structured) = outcome.structured.as_ref() else {
             return outcome;
         };
-        if structured.get("truncated_chars").is_some() {
+        if structured.get("truncated").is_some() {
             // Payload already had to be cut for size — not worth the extra
             // data-access round trip for a critique on top of that.
             return outcome;
@@ -3085,7 +3134,8 @@ impl ToolRouter {
         match validate_readonly_sql(sql)? {
             SqlDecision::Allow => {}
             SqlDecision::Reject => {
-                return Err(ToolError::Execution(
+                return Err(ToolError::Coded(
+                    ErrorCode::SqlRejected,
                     "Security Error: Only SELECT, WITH, or EXPLAIN statements can be analyzed."
                         .into(),
                 ));
@@ -3098,7 +3148,8 @@ impl ToolRouter {
             format!("EXPLAIN {sql}")
         };
         if validate_readonly_sql(&clean)? == SqlDecision::Reject {
-            return Err(ToolError::Execution(
+            return Err(ToolError::Coded(
+                ErrorCode::SqlRejected,
                 "Security Error: EXPLAIN target is not read-only.".into(),
             ));
         }
@@ -3692,8 +3743,10 @@ impl ToolRouter {
             .get("sql")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
-        let scope = self.execution_scope_from_args(args).await?;
+        let mut scope = self.execution_scope_from_args(args).await?;
         require_select_or_with(sql)?;
+        // The size limit is for results a model reads row by row.
+        scope.caps.max_result_chars = usize::MAX;
 
         let format = args
             .get("format")
@@ -3978,62 +4031,54 @@ impl ToolRouter {
             .await;
         }
 
-        if format == RunSelectFormat::Csv {
-            let row_objs = payload_to_row_objects(&payload);
-            let cols = ordered_columns(column_order, columns_from_rows(&row_objs));
-            let csv = rows_to_csv(&row_objs, &cols);
-            let mut out = json!({
-                "format": "csv",
-                "csv": csv,
-            });
-            carry_result_metadata(&payload, &mut out);
-            payload = out;
-        } else if format == RunSelectFormat::Markdown {
-            let row_objs = payload_to_row_objects(&payload);
-            let (cols, row_vecs) = if row_objs.is_empty() {
-                payload_to_columnar(&payload)
-            } else {
+        let payload = crate::fit::fit_rows(payload, scope.caps.max_result_chars, |mut payload| {
+            if format == RunSelectFormat::Csv {
+                let row_objs = payload_to_row_objects(&payload);
                 let cols = ordered_columns(column_order, columns_from_rows(&row_objs));
-                let row_vecs = row_objs
-                    .iter()
-                    .map(|row| {
-                        cols.iter()
-                            .map(|c| row.get(c).cloned().unwrap_or(Value::Null))
-                            .collect()
-                    })
-                    .collect();
-                (cols, row_vecs)
-            };
-            let md = rows_to_markdown(&cols, &row_vecs);
-            let mut out = json!({
-                "format": "markdown",
-                "markdown": md,
-                "columns": cols,
-                "rows": row_vecs,
-            });
-            carry_result_metadata(&payload, &mut out);
-            payload = out;
-        } else if columnar {
-            payload = columnarize_read_payload(payload);
-        }
-
-        let text = if matches!(format, RunSelectFormat::Compact | RunSelectFormat::Csv) {
-            serde_json::to_string(&payload)
-        } else {
-            serde_json::to_string_pretty(&payload)
-        }
-        .map_err(|e| ToolError::Execution(e.to_string()))?;
-        let (trunc, text) = scope.caps.truncate_chars(&text);
-        let structured = if trunc {
-            json!({ "truncated_chars": true, "data": payload })
-        } else {
+                let csv = rows_to_csv(&row_objs, &cols);
+                let mut out = json!({
+                    "format": "csv",
+                    "csv": csv,
+                });
+                carry_result_metadata(&payload, &mut out);
+                payload = out;
+            } else if format == RunSelectFormat::Markdown {
+                let row_objs = payload_to_row_objects(&payload);
+                let (cols, row_vecs) = if row_objs.is_empty() {
+                    payload_to_columnar(&payload)
+                } else {
+                    let cols = ordered_columns(column_order, columns_from_rows(&row_objs));
+                    let row_vecs = row_objs
+                        .iter()
+                        .map(|row| {
+                            cols.iter()
+                                .map(|c| row.get(c).cloned().unwrap_or(Value::Null))
+                                .collect()
+                        })
+                        .collect();
+                    (cols, row_vecs)
+                };
+                let md = rows_to_markdown(&cols, &row_vecs);
+                let mut out = json!({
+                    "format": "markdown",
+                    "markdown": md,
+                    "columns": cols,
+                    "rows": row_vecs,
+                });
+                carry_result_metadata(&payload, &mut out);
+                payload = out;
+            } else if columnar {
+                payload = columnarize_read_payload(payload);
+            }
             payload
-        };
+        });
+        let text =
+            serde_json::to_string(&payload).map_err(|e| ToolError::Execution(e.to_string()))?;
         Ok(Self::scope_tag(
             scope,
             ToolOutcome {
-                text: text.to_string(),
-                structured: Some(structured),
+                text,
+                structured: Some(payload),
                 is_error: false,
             },
         ))
@@ -4165,7 +4210,12 @@ impl ToolRouter {
             .map_err(|err| ToolError::Execution(err.to_string()))?;
         let result = match client.query(sql, params).await {
             Ok(rows) => Ok(rows),
-            Err(e) if is_statement_timeout(&e) => Err(ToolError::Execution(
+            Err(e) if is_statement_timeout(&e) => Err(ToolError::Coded(
+                if crate::cancel::is_cancelled() {
+                    ErrorCode::Cancelled
+                } else {
+                    ErrorCode::Timeout
+                },
                 serde_json::to_string(&json!({
                     "error": "statement_timeout",
                     "timeout_ms": timeout_ms,
@@ -4179,7 +4229,10 @@ impl ToolRouter {
                     show_values,
                     sent: &[sql],
                 };
-                Err(ToolError::Execution(self.enrich_query_error(&e, detail).await))
+                Err(ToolError::Query {
+                    sqlstate: e.code().map(|c| c.code().to_owned()).unwrap_or_default(),
+                    message: self.enrich_query_error(&e, detail).await,
+                })
             }
         };
         let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
@@ -4433,13 +4486,15 @@ fn require_select_or_with(sql: &str) -> Result<(), ToolError> {
     match validate_readonly_sql(sql)? {
         SqlDecision::Allow => {}
         SqlDecision::Reject => {
-            return Err(ToolError::Execution(
+            return Err(ToolError::Coded(
+                ErrorCode::SqlRejected,
                 "Security Error: Only SELECT or WITH statements can be analyzed.".into(),
             ));
         }
     }
     if !nexql_policy::is_subquery(sql)? {
-        return Err(ToolError::Execution(
+        return Err(ToolError::Coded(
+            ErrorCode::SqlRejected,
             "Security Error: Only SELECT or WITH statements can be analyzed.".into(),
         ));
     }
@@ -4590,30 +4645,8 @@ fn sql_param_boxes(
 ) -> Result<Vec<Box<dyn tokio_postgres::types::ToSql + Sync + Send>>, ToolError> {
     params
         .iter()
-        .map(json_to_sql_param)
-        .collect::<Result<Vec<_>, _>>()
-}
-
-fn json_to_sql_param(
-    v: &Value,
-) -> Result<Box<dyn tokio_postgres::types::ToSql + Sync + Send>, ToolError> {
-    match v {
-        Value::Null => Ok(Box::new(None::<String>)),
-        Value::Bool(b) => Ok(Box::new(*b)),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Ok(Box::new(i))
-            } else if let Some(f) = n.as_f64() {
-                Ok(Box::new(f))
-            } else {
-                Err(ToolError::InvalidArgs("invalid numeric param".into()))
-            }
-        }
-        Value::String(s) => Ok(Box::new(s.clone())),
-        _ => Err(ToolError::InvalidArgs(
-            "params must be string, number, boolean, or null".into(),
-        )),
-    }
+        .map(|value| Ok(Box::new(crate::params::SqlParam::query(value)) as _))
+        .collect()
 }
 
 #[cfg(test)]

@@ -15,6 +15,10 @@ pub struct ConfigFile {
     pub default_profile: Option<String>,
     /// `false` stops the once-a-day check for a newer nexql-mcp release.
     pub update_check: Option<bool>,
+    /// File for the audit log: absolute, under `~/`, or a name in the data
+    /// folder. Unset (the default) keeps no log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_log: Option<String>,
     #[serde(default)]
     pub profiles: HashMap<String, ProfileConfig>,
 }
@@ -236,6 +240,7 @@ const PROJECT_FORBIDDEN_KEYS: &[&str] = &[
     // Loosening settings: a project config may only tighten policy.
     "allow_functions",
     "show_diagnostic_values",
+    "audit_log",
     "unmask_columns",
     "personal_data_heuristics",
     "sensitive_name_heuristics",

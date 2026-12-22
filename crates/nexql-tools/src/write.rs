@@ -6,16 +6,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use deadpool_postgres::Object;
 use nexql_conn::begin_read_only;
 use nexql_policy::{AccessMode, ObjectRef, column_should_redact, select_table_refs};
 use pg_query::protobuf::node::Node as NodeEnum;
-use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
 use tokio_postgres::SimpleQueryMessage;
-use tokio_postgres::types::{Json, ToSql};
-use uuid::Uuid;
+use tokio_postgres::types::ToSql;
 
 use crate::approval::{self, ApprovalRequest, require_approval};
 use crate::catalog_guard::{self, Reach, enforce_table_policy};
@@ -25,6 +22,7 @@ use crate::cell_json::{
 };
 use crate::error::ToolError;
 use crate::exec::ToolOutcome;
+use crate::params::SqlParam;
 use crate::session::ToolSession;
 use crate::sql::{is_safe_ident, parse_ref, quote_ident, quote_ref};
 
@@ -208,7 +206,7 @@ async fn check_routines(
             Reach::Data => (AccessMode::Write, false, refusal.message),
         },
         Err(ToolError::Policy(err)) => (AccessMode::Admin, true, err.to_string()),
-        Err(ToolError::Execution(msg)) => (AccessMode::Admin, true, msg),
+        Err(ToolError::Execution(msg) | ToolError::Coded(_, msg)) => (AccessMode::Admin, true, msg),
         Err(err) => return Err(err),
     };
     request.critical |= critical;
@@ -334,9 +332,10 @@ pub async fn edit_row(session: &Arc<ToolSession>, args: &Value) -> Result<ToolOu
 
     let (schema, table) = parse_ref(table_ref).map_err(ToolError::InvalidArgs)?;
     if !session.filter().allows_table(&schema, &table) {
-        return Err(ToolError::Execution(format!(
-            "Table \"{schema}.{table}\" is denied by policy filter."
-        )));
+        return Err(ToolError::Coded(
+            crate::error::ErrorCode::AccessDenied,
+            format!("Table \"{schema}.{table}\" is denied by policy filter."),
+        ));
     }
     if !dry_run || !session.access_mode().allows_writes() {
         approve_row_change(
@@ -406,16 +405,12 @@ async fn edit_row_insert(
             "values must contain at least one column".into(),
         ));
     }
-    let column_types = load_column_types(client, schema, table).await?;
     let mut columns = Vec::new();
     let mut params: Vec<Box<dyn ToSql + Sync + Send>> = Vec::new();
     for (col, val) in values {
         validate_column_name(col)?;
         columns.push(quote_ident(col));
-        params.push(json_to_sql_param(
-            column_types.get(col).map(String::as_str),
-            val,
-        )?);
+        params.push(Box::new(SqlParam::column(val)));
     }
     let placeholders: Vec<String> = (1..=params.len()).map(|i| format!("${i}")).collect();
     let sql = format!(
@@ -476,8 +471,7 @@ async fn edit_row_update(
         ));
     }
 
-    let column_types = load_column_types(client, schema, table).await?;
-    let (where_sql, pk_params) = pk_where_clause(pk, &column_types)?;
+    let (where_sql, pk_params) = pk_where_clause(pk)?;
     if include_diff {
         ensure_pk_row_cap(client, schema, table, &where_sql, &pk_params).await?;
     }
@@ -493,10 +487,7 @@ async fn edit_row_update(
         validate_column_name(col)?;
         let idx = params.len() + 1;
         set_cols.push(format!("{} = ${idx}", quote_ident(col)));
-        params.push(json_to_sql_param(
-            column_types.get(col).map(String::as_str),
-            val,
-        )?);
+        params.push(Box::new(SqlParam::column(val)));
     }
     let pk_offset = params.len();
     let mut where_cols = Vec::new();
@@ -504,10 +495,7 @@ async fn edit_row_update(
         validate_column_name(col)?;
         let idx = params.len() + 1;
         where_cols.push(format!("{} = ${idx}", quote_ident(col)));
-        params.push(json_to_sql_param(
-            column_types.get(col).map(String::as_str),
-            val,
-        )?);
+        params.push(Box::new(SqlParam::column(val)));
     }
     let _ = pk_offset;
     let sql = format!(
@@ -560,8 +548,7 @@ async fn edit_row_delete(
             "pk must contain at least one primary-key column".into(),
         ));
     }
-    let column_types = load_column_types(client, schema, table).await?;
-    let (where_sql, params) = pk_where_clause(pk, &column_types)?;
+    let (where_sql, params) = pk_where_clause(pk)?;
     if include_diff {
         ensure_pk_row_cap(client, schema, table, &where_sql, &params).await?;
     }
@@ -625,9 +612,10 @@ pub async fn import_data(
 
     let (schema, table) = parse_ref(table_ref).map_err(ToolError::InvalidArgs)?;
     if !session.filter().allows_table(&schema, &table) {
-        return Err(ToolError::Execution(format!(
-            "Table \"{schema}.{table}\" is denied by policy filter."
-        )));
+        return Err(ToolError::Coded(
+            crate::error::ErrorCode::AccessDenied,
+            format!("Table \"{schema}.{table}\" is denied by policy filter."),
+        ));
     }
 
     let columns: Vec<String> = if let Some(cols) = args.get("columns").and_then(|v| v.as_array()) {
@@ -719,7 +707,7 @@ fn build_batch_insert(
             let val = obj.get(col).unwrap_or(&Value::Null);
             let idx = params.len() + 1;
             placeholders.push(format!("${idx}"));
-            params.push(json_to_sql_param(None, val)?);
+            params.push(Box::new(SqlParam::column(val)));
         }
         value_groups.push(format!("({})", placeholders.join(", ")));
     }
@@ -1055,7 +1043,6 @@ fn assert_ddl_statement(sql: &str) -> Result<(), ToolError> {
 
 fn pk_where_clause(
     pk: &Map<String, Value>,
-    column_types: &HashMap<String, String>,
 ) -> Result<(String, Vec<Box<dyn ToSql + Sync + Send>>), ToolError> {
     let mut where_cols = Vec::new();
     let mut params: Vec<Box<dyn ToSql + Sync + Send>> = Vec::new();
@@ -1063,10 +1050,7 @@ fn pk_where_clause(
         validate_column_name(col)?;
         let idx = params.len() + 1;
         where_cols.push(format!("{} = ${idx}", quote_ident(col)));
-        params.push(json_to_sql_param(
-            column_types.get(col).map(String::as_str),
-            val,
-        )?);
+        params.push(Box::new(SqlParam::column(val)));
     }
     Ok((where_cols.join(" AND "), params))
 }
@@ -1144,99 +1128,6 @@ fn validate_column_name(col: &str) -> Result<(), ToolError> {
         )));
     }
     Ok(())
-}
-
-fn json_to_sql_param(
-    pg_type: Option<&str>,
-    val: &Value,
-) -> Result<Box<dyn ToSql + Sync + Send>, ToolError> {
-    let typ = pg_type.unwrap_or("text").to_ascii_lowercase();
-    match val {
-        Value::Null => Ok(Box::new(None::<String>)),
-        Value::Bool(b) => Ok(Box::new(*b)),
-        Value::String(s) => {
-            if typ.contains("json") {
-                return Ok(Box::new(Json(val.clone())));
-            }
-            if typ.contains("uuid") {
-                let parsed = Uuid::parse_str(s)
-                    .map_err(|e| ToolError::InvalidArgs(format!("invalid uuid for column: {e}")))?;
-                return Ok(Box::new(parsed));
-            }
-            if typ.contains("int") || typ == "bigint" || typ == "smallint" {
-                let n: i64 = s.parse().map_err(|e| {
-                    ToolError::InvalidArgs(format!("invalid integer for column: {e}"))
-                })?;
-                return Ok(Box::new(n));
-            }
-            if typ.contains("numeric") || typ.contains("decimal") {
-                let d = Decimal::from_str_exact(s)
-                    .or_else(|_| s.parse::<Decimal>())
-                    .map_err(|e| {
-                        ToolError::InvalidArgs(format!("invalid numeric for column: {e}"))
-                    })?;
-                return Ok(Box::new(d));
-            }
-            if typ.contains("timestamp") {
-                if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-                    return Ok(Box::new(dt));
-                }
-                if let Ok(dt) = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f") {
-                    return Ok(Box::new(dt));
-                }
-            }
-            if typ == "date" {
-                let d = NaiveDate::parse_from_str(s, "%Y-%m-%d")
-                    .map_err(|e| ToolError::InvalidArgs(format!("invalid date for column: {e}")))?;
-                return Ok(Box::new(d));
-            }
-            Ok(Box::new(s.clone()))
-        }
-        Value::Number(n) => {
-            if typ.contains("json") {
-                return Ok(Box::new(Json(val.clone())));
-            }
-            if typ.contains("int") || typ == "bigint" || typ == "smallint" {
-                let i = n
-                    .as_i64()
-                    .ok_or_else(|| ToolError::InvalidArgs("integer out of range".into()))?;
-                return Ok(Box::new(i));
-            }
-            if typ.contains("numeric") || typ.contains("decimal") {
-                let d = Decimal::from_str_exact(&n.to_string()).map_err(|e| {
-                    ToolError::InvalidArgs(format!("invalid numeric for column: {e}"))
-                })?;
-                return Ok(Box::new(d));
-            }
-            if let Some(f) = n.as_f64() {
-                return Ok(Box::new(f));
-            }
-            Ok(Box::new(n.to_string()))
-        }
-        Value::Array(_) | Value::Object(_) => Ok(Box::new(Json(val.clone()))),
-    }
-}
-
-async fn load_column_types(
-    client: &Object,
-    schema: &str,
-    table: &str,
-) -> Result<HashMap<String, String>, ToolError> {
-    let rows = client
-        .query(
-            r#"SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS typ
-               FROM pg_attribute a
-               JOIN pg_class c ON c.oid = a.attrelid
-               JOIN pg_namespace n ON n.oid = c.relnamespace
-               WHERE n.nspname = $1 AND c.relname = $2
-                 AND a.attnum > 0 AND NOT a.attisdropped"#,
-            &[&schema, &table],
-        )
-        .await?;
-    Ok(rows
-        .iter()
-        .map(|r| (r.get::<_, String>("name"), r.get::<_, String>("typ")))
-        .collect())
 }
 
 async fn run_simple_query(

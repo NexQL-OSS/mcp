@@ -111,3 +111,12 @@ Values of masked columns also stay out of the places PostgreSQL copies them to:
 - Rows of `FETCH`, `EXECUTE` and `CALL` are not returned.
 
 `show_diagnostic_values = true` on the profile turns this off, for debugging. Like `unmask_columns`, only the user's own `config.toml` can set it.
+
+## Audit log
+
+`audit_log = "audit.jsonl"` at the top of the user's `config.toml` keeps a local file with one JSON object per tool call an agent makes, refused ones included: time, tool, profile, database, verdict (`ok`, `refused`, `error`, `cancelled`), error code, how it was approved, row count, duration and the SQL. It is off by default.
+
+- Strings and numbers in the SQL are replaced by `?`. Parameters, results and error texts are not recorded. Table, column and alias names are.
+- The file is created with mode `0600` and is not sent anywhere. Anyone who can write as your user can change it, so it is a record for you, not proof against an attacker on the machine.
+- If a line cannot be written (a full disk), the server says so once on stderr and goes on. `nexql-mcp doctor` shows the path and whether it can be written.
+- `nexql-mcp query` and other commands a person runs are not recorded.

@@ -4,6 +4,7 @@
 //! CLI entrypoint for the standalone NexQL Postgres MCP server.
 
 mod agent_note;
+mod audit_log;
 mod client_targets;
 mod http_token;
 mod hub_attach;
@@ -1420,6 +1421,12 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
     if let Some((connection_id, notice)) = access_notice {
         router = router.with_access_notice(connection_id, notice);
     }
+    if let Some(log) = configured_audit_log(cli)? {
+        if let Err(e) = log.check() {
+            eprintln!("warning: cannot write the audit log ({e}); calls are not recorded");
+        }
+        router = router.with_audit(Arc::new(log));
+    }
 
     let (update_line, update) = if update_check_enabled(cli) {
         let remote = cli.transport.http && !is_loopback_bind(&cli.transport.bind);
@@ -1682,6 +1689,24 @@ fn update_check_enabled(cli: &Cli) -> bool {
         .and_then(|c| c.update_check)
         == Some(false);
     update_check::enabled(cli.no_update_check, config_off)
+}
+
+/// The audit log the user's config asks for. A setting that cannot be used is
+/// an error: a log someone relies on must not be missing without notice.
+fn configured_audit_log(cli: &Cli) -> Result<Option<audit_log::AuditLog>, String> {
+    let setting = profile_config_path(cli)
+        .ok()
+        .and_then(|p| ConfigFile::load_path(&p).ok())
+        .and_then(|c| c.audit_log);
+    let Some(setting) = setting else {
+        return Ok(None);
+    };
+    let home = std::env::home_dir();
+    audit_log::resolve(&setting, home.as_deref(), http_token::data_dir().as_deref())
+        .map(|path| Some(audit_log::AuditLog::new(path)))
+        .ok_or_else(|| {
+            format!("audit_log = {setting:?} in the config names no file. Use an absolute path")
+        })
 }
 
 fn is_loopback_bind(bind: &str) -> bool {
@@ -2665,6 +2690,15 @@ async fn run_doctor(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", update_check::doctor_line().await);
     } else {
         println!("update: check disabled");
+    }
+    if let Some(log) = configured_audit_log(cli)? {
+        match log.check() {
+            Ok(()) => println!("audit log: {}", log.path().display()),
+            Err(e) => eprintln!(
+                "warning: cannot write the audit log {}: {e}",
+                log.path().display()
+            ),
+        }
     }
     let mode = cli_access_mode(&cli.access)?;
     let resolved = resolve(&resolve_inputs(cli))?;

@@ -22,7 +22,7 @@ use nexql_policy::{
     PolicyFilter, enforce_table_policy_in, is_allowed_by_user, is_known_read_function,
 };
 
-use crate::error::ToolError;
+use crate::error::{ErrorCode, ToolError};
 
 const MAX_DEPTH: u32 = 6;
 
@@ -213,10 +213,11 @@ pub async fn enforce_read_functions(
 
 fn refuse(outcome: Result<(), Refusal>) -> Result<(), ToolError> {
     outcome.map_err(|refusal| {
-        ToolError::Execution(match refusal.advice {
+        let message = match refusal.advice {
             Some(advice) => format!("{}. {advice}", refusal.message),
             None => refusal.message,
-        })
+        };
+        ToolError::Coded(ErrorCode::SqlRejected, message)
     })
 }
 
@@ -360,7 +361,7 @@ async fn view_bodies(
 }
 
 fn unreadable(err: nexql_policy::PolicyError) -> ToolError {
-    ToolError::Execution(err.to_string())
+    ToolError::Coded(ErrorCode::SqlRejected, err.to_string())
 }
 
 fn lookup_failed(err: tokio_postgres::Error) -> ToolError {
