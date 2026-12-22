@@ -14,8 +14,8 @@ use std::collections::{HashMap, HashSet};
 use pg_query::protobuf::node::Node as NodeEnum;
 use pg_query::protobuf::{
     AExprKind, Alias, CaseExpr, CaseWhen, ColumnRef, CommonTableExpr, FuncCall, JsonExprOp,
-    MinMaxOp, Node, RangeFunction, RangeSubselect, RangeVar, ResTarget, RowExpr, SelectStmt,
-    SubLink, SubLinkType, XmlExprOp,
+    MinMaxOp, Node, RangeFunction, RangeSubselect, RangeVar, ResTarget, ReturningClause, RowExpr,
+    SelectStmt, SubLink, SubLinkType, XmlExprOp,
 };
 
 use crate::error::PolicyError;
@@ -219,19 +219,28 @@ pub fn analyze_output_lineage_with_catalog(
                 stmt.with_clause.as_ref(),
                 stmt.relation.as_ref(),
                 &[],
-                &stmt.returning_list,
+                stmt.returning_clause.as_ref(),
             ),
             NodeEnum::UpdateStmt(stmt) => analysis.analyze_returning(
                 stmt.with_clause.as_ref(),
                 stmt.relation.as_ref(),
                 &stmt.from_clause,
-                &stmt.returning_list,
+                stmt.returning_clause.as_ref(),
             ),
             NodeEnum::DeleteStmt(stmt) => analysis.analyze_returning(
                 stmt.with_clause.as_ref(),
                 stmt.relation.as_ref(),
                 &stmt.using_clause,
-                &stmt.returning_list,
+                stmt.returning_clause.as_ref(),
+            ),
+            NodeEnum::MergeStmt(stmt) => analysis.analyze_returning(
+                stmt.with_clause.as_ref(),
+                stmt.relation.as_ref(),
+                stmt.source_relation
+                    .as_deref()
+                    .map(std::slice::from_ref)
+                    .unwrap_or_default(),
+                stmt.returning_clause.as_ref(),
             ),
             _ => {}
         }
@@ -432,11 +441,11 @@ impl Analysis<'_> {
         with: Option<&pg_query::protobuf::WithClause>,
         relation: Option<&RangeVar>,
         extra_from: &[Node],
-        returning: &[Node],
+        returning: Option<&ReturningClause>,
     ) {
-        if returning.is_empty() {
+        let Some(returning) = returning else {
             return;
-        }
+        };
         let saved = self.ctes.clone();
         if let Some(with) = with {
             for cte in &with.ctes {
@@ -445,10 +454,27 @@ impl Analysis<'_> {
         }
         let mut scope = Vec::new();
         if let Some(rv) = relation {
-            scope.push(self.rel_from_range(rv));
+            scope.push(self.target_rel(rv));
         }
         self.bind_from(extra_from, &mut scope);
-        for target in returning {
+        // `old` and `new` are the target's row before and after the change.
+        // `RETURNING WITH (OLD AS o)` renames them. They come last: a table
+        // in `FROM` with the same name wins.
+        if let Some(rv) = relation {
+            let renamed = returning
+                .options
+                .iter()
+                .filter_map(|n| match n.node.as_ref() {
+                    Some(NodeEnum::ReturningOption(option)) => Some(option.value.as_str()),
+                    _ => None,
+                });
+            for alias in ["old", "new"].into_iter().chain(renamed) {
+                let mut rel = self.target_rel(rv);
+                rel.alias = alias.to_owned();
+                scope.push(rel);
+            }
+        }
+        for target in &returning.exprs {
             let Some(NodeEnum::ResTarget(rt)) = target.node.as_ref() else {
                 continue;
             };
@@ -672,6 +698,15 @@ impl Analysis<'_> {
         !matches!(rel.kind, RelKind::Table)
             || self.known_columns(rel).is_some()
             || (self.filter.pii_columns.is_empty() && !self.filter.name_heuristics_enabled())
+    }
+
+    /// The table a command changes. PostgreSQL does not look for it among the
+    /// `WITH` queries.
+    fn target_rel(&mut self, rv: &RangeVar) -> Rel {
+        let ctes = std::mem::take(&mut self.ctes);
+        let rel = self.rel_from_range(rv);
+        self.ctes = ctes;
+        rel
     }
 
     fn rel_from_range(&mut self, rv: &RangeVar) -> Rel {
@@ -2144,6 +2179,34 @@ mod tests {
             let l = lineage(sql);
             assert!(l.redact_names.iter().any(|n| n == "e"), "{sql}: {l:?}");
         }
+    }
+
+    #[test]
+    fn old_and_new_rows_in_returning_stay_masked() {
+        for returning in [
+            "old.email AS x",
+            "new.email AS x",
+            "WITH (OLD AS o, NEW AS n) o.email AS x, n.id",
+            "WITH (OLD AS o) lower(o.email) AS x",
+        ] {
+            for sql in [
+                format!("UPDATE users SET id = 2 RETURNING {returning}"),
+                format!("DELETE FROM users RETURNING {returning}"),
+                format!(
+                    "MERGE INTO users USING t ON t.id = users.id \
+                     WHEN MATCHED THEN DELETE RETURNING {returning}"
+                ),
+            ] {
+                assert_eq!(redact(&sql), ["x"], "{sql}");
+            }
+        }
+        assert!(redact("UPDATE users SET id = 2 RETURNING old.id AS x").is_empty());
+    }
+
+    #[test]
+    fn the_target_of_a_command_is_never_a_with_query() {
+        let sql = "WITH users AS (SELECT 1 AS id) UPDATE users SET id = 2 RETURNING email AS x";
+        assert_eq!(redact(sql), ["x"]);
     }
 
     #[test]

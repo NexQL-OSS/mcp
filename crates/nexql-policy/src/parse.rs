@@ -7,8 +7,8 @@
 //! upper bound on the nesting, which sizes the stack of the thread the parser
 //! runs on.
 
-use pg_query::ParseResult;
 use pg_query::protobuf::Token;
+use pg_query::{ParseResult, ParserOptions};
 
 use crate::error::PolicyError;
 
@@ -39,7 +39,7 @@ pub fn parse_statement(sql: &str) -> Result<ParseResult, PolicyError> {
 }
 
 fn parse(sql: &str) -> Result<ParseResult, PolicyError> {
-    pg_query::parse(sql).map_err(|err| match err {
+    pg_query::parse(sql, ParserOptions::default()).map_err(|err| match err {
         // The grammar accepted it, but its tree is past the decoder's limit.
         pg_query::Error::Decode(_) => too_deep(),
         err => PolicyError::SqlParse(err.to_string()),

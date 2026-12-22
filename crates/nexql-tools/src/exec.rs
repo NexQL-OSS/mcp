@@ -2650,13 +2650,12 @@ impl ToolRouter {
             SqlDecision::Allow => {}
             SqlDecision::Reject => {
                 return Err(ToolError::Execution(
-                    "Security Error: Only read-only SELECT, WITH, or EXPLAIN statements are permitted."
+                    "Security Error: Only read-only SELECT, WITH, EXPLAIN, or SHOW statements are permitted."
                         .into(),
                 ));
             }
         }
         enforce_read_table_policy(&scope.filter, sql)?;
-        let trimmed = sql.trim().to_ascii_lowercase();
         let params = parse_sql_params(args);
         let limit = args
             .get("limit")
@@ -2682,7 +2681,7 @@ impl ToolRouter {
             .unwrap_or(false);
         let count_total = args.get("count").and_then(|v| v.as_bool()).unwrap_or(false);
         let columnar = matches!(format, RunSelectFormat::Compact);
-        let outcome = if trimmed.starts_with("explain") {
+        let outcome = if !nexql_policy::is_subquery(sql)? {
             self.run_select_internal(
                 sql,
                 None,
@@ -2975,7 +2974,8 @@ impl ToolRouter {
             }
         }
         enforce_read_table_policy(&scope.filter, sql)?;
-        let clean = if sql.trim().to_ascii_lowercase().starts_with("explain") {
+        let is_explain = nexql_policy::assess_sql(sql)?.statement_types == ["ExplainStmt"];
+        let clean = if is_explain {
             sql.to_string()
         } else {
             format!("EXPLAIN {sql}")
@@ -4300,8 +4300,7 @@ fn require_select_or_with(filter: &PolicyFilter, sql: &str) -> Result<(), ToolEr
         }
     }
     enforce_read_table_policy(filter, sql)?;
-    let trimmed = sql.trim().to_ascii_lowercase();
-    if !(trimmed.starts_with("select") || trimmed.starts_with("with")) {
+    if !nexql_policy::is_subquery(sql)? {
         return Err(ToolError::Execution(
             "Security Error: Only SELECT or WITH statements can be analyzed.".into(),
         ));

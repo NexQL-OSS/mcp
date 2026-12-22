@@ -35,7 +35,7 @@ pub fn validate_write_sql(mode: AccessMode, sql: &str) -> Result<SqlDecision, Po
     }
 }
 
-/// Validate that `sql` is a single read-only statement (SELECT / WITH-select / EXPLAIN of those).
+/// Validate that `sql` is a single read-only statement (SELECT / WITH-select / EXPLAIN of those / SHOW).
 ///
 /// `Ok(SqlDecision::Reject)` is **not** an error: a caller that only checks
 /// for `Err` lets `DELETE` or `DROP TABLE` through. Embedders that want a
@@ -61,7 +61,7 @@ pub fn validate_readonly_sql(sql: &str) -> Result<SqlDecision, PolicyError> {
 }
 
 /// Statement nodes that may appear anywhere in a read-mode statement.
-const READ_STATEMENTS: &[&str] = &["SelectStmt", "ExplainStmt"];
+const READ_STATEMENTS: &[&str] = &["SelectStmt", "ExplainStmt", "VariableShowStmt"];
 
 /// True when every statement node in the tree, nested ones included, is in
 /// `allowed`. A statement type this list does not know is refused.
@@ -76,7 +76,7 @@ pub fn ensure_readonly_sql(sql: &str) -> Result<(), PolicyError> {
     match validate_readonly_sql(sql)? {
         SqlDecision::Allow => Ok(()),
         SqlDecision::Reject => Err(PolicyError::SqlRejected(
-            "only a single read-only statement (SELECT, WITH … SELECT, or EXPLAIN of one) is allowed in read mode".into(),
+            "only a single read-only statement (SELECT, WITH … SELECT, EXPLAIN of one, or SHOW) is allowed in read mode".into(),
         )),
     }
 }
@@ -101,6 +101,14 @@ fn mode_label(mode: AccessMode) -> &'static str {
         AccessMode::Write => "write",
         AccessMode::Admin => "admin",
     }
+}
+
+/// True for a statement that can stand in `FROM ( … )`: one `SELECT`, `WITH …
+/// SELECT` or `VALUES`. `EXPLAIN` and `SHOW` cannot.
+pub fn is_subquery(sql: &str) -> Result<bool, PolicyError> {
+    let result = parse_sql(sql)?;
+    Ok(result.protobuf.stmts.len() == 1
+        && matches!(root_node(&result), Some(NodeEnum::SelectStmt(_))))
 }
 
 /// Reject read queries that touch schema/table refs denied by [`PolicyFilter`].
@@ -179,6 +187,7 @@ impl SqlModePolicy for WritePolicy {
         "UpdateStmt",
         "DeleteStmt",
         "ExplainStmt",
+        "VariableShowStmt",
     ];
 
     fn allows_admin_server_ops() -> bool {
@@ -192,7 +201,10 @@ impl SqlModePolicy for WritePolicy {
     fn is_allowed_root(node: &NodeEnum) -> bool {
         match node {
             NodeEnum::SelectStmt(sel) => sel.into_clause.is_none(),
-            NodeEnum::InsertStmt(_) | NodeEnum::UpdateStmt(_) | NodeEnum::DeleteStmt(_) => true,
+            NodeEnum::InsertStmt(_)
+            | NodeEnum::UpdateStmt(_)
+            | NodeEnum::DeleteStmt(_)
+            | NodeEnum::VariableShowStmt(_) => true,
             NodeEnum::ExplainStmt(explain) => explain
                 .query
                 .as_ref()
@@ -210,6 +222,7 @@ impl SqlModePolicy for AdminPolicy {
         "UpdateStmt",
         "DeleteStmt",
         "ExplainStmt",
+        "VariableShowStmt",
         "CreateStmt",
         "AlterTableStmt",
         "DropStmt",
@@ -254,7 +267,8 @@ impl SqlModePolicy for AdminPolicy {
             | NodeEnum::VacuumStmt(_)
             | NodeEnum::ReindexStmt(_)
             | NodeEnum::ClusterStmt(_)
-            | NodeEnum::CopyStmt(_) => true,
+            | NodeEnum::CopyStmt(_)
+            | NodeEnum::VariableShowStmt(_) => true,
             NodeEnum::ExplainStmt(explain) => explain
                 .query
                 .as_ref()
@@ -310,6 +324,7 @@ fn root_node(result: &ParseResult) -> Option<&NodeEnum> {
 fn is_readonly_root(node: &NodeEnum) -> bool {
     match node {
         NodeEnum::SelectStmt(sel) => sel.into_clause.is_none(),
+        NodeEnum::VariableShowStmt(_) => true,
         NodeEnum::ExplainStmt(explain) => {
             let Some(inner) = explain.query.as_ref().and_then(|n| n.node.as_ref()) else {
                 return false;
@@ -1028,5 +1043,60 @@ mod tests {
                 (None, "a1"),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod postgres_18_tests {
+    use super::*;
+
+    #[test]
+    fn postgres_18_syntax_is_understood() {
+        ensure_write_sql(
+            AccessMode::Write,
+            "UPDATE t SET a = 1 RETURNING WITH (OLD AS o, NEW AS n) o.a, n.a",
+        )
+        .unwrap();
+        let facts = |sql: &str| crate::walk::facts(&parse_sql(sql).unwrap().protobuf).unwrap();
+        for sql in [
+            "CREATE TABLE t (a int, b int GENERATED ALWAYS AS (abs(a)) VIRTUAL)",
+            "CREATE TABLE t (a int, d daterange, PRIMARY KEY (a, d WITHOUT OVERLAPS))",
+            "ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0) NOT ENFORCED",
+        ] {
+            facts(sql);
+        }
+        let update = facts("UPDATE t SET a = 1 RETURNING WITH (OLD AS o) abs(o.a)");
+        assert_eq!(update.functions[0].name, "abs");
+    }
+
+    #[test]
+    fn show_reads_and_set_does_not() {
+        for sql in ["SHOW work_mem", "show all", "/* c */ SHOW search_path"] {
+            ensure_readonly_sql(sql).unwrap();
+            ensure_write_sql(AccessMode::Write, sql).unwrap();
+            ensure_write_sql(AccessMode::Admin, sql).unwrap();
+        }
+        for sql in [
+            "SET work_mem = '1GB'",
+            "RESET ALL",
+            "SHOW work_mem; SHOW all",
+        ] {
+            assert!(ensure_readonly_sql(sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn only_select_can_be_a_subquery() {
+        for sql in [
+            "SELECT 1",
+            "WITH x AS (SELECT 1) SELECT * FROM x",
+            "(SELECT 1)",
+            "VALUES (1)",
+        ] {
+            assert!(is_subquery(sql).unwrap(), "{sql}");
+        }
+        for sql in ["-- plan\nEXPLAIN SELECT 1", "SHOW work_mem"] {
+            assert!(!is_subquery(sql).unwrap(), "{sql}");
+        }
     }
 }

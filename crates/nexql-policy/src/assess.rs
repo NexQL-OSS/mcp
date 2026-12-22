@@ -173,7 +173,7 @@ fn assess_one(text: &str, out: &mut SqlAssessment) {
     if text.trim().is_empty() {
         return;
     }
-    if is_show(text) || matches!(validate_readonly_sql(text), Ok(SqlDecision::Allow)) {
+    if matches!(validate_readonly_sql(text), Ok(SqlDecision::Allow)) {
         return;
     }
     if matches!(
@@ -184,19 +184,6 @@ fn assess_one(text: &str, out: &mut SqlAssessment) {
         return;
     }
     out.raise(SqlRisk::Serious, AccessMode::Admin);
-}
-
-fn is_show(text: &str) -> bool {
-    parse_sql(text).is_ok_and(|r| {
-        r.protobuf.stmts.len() == 1
-            && matches!(
-                r.protobuf.stmts[0]
-                    .stmt
-                    .as_ref()
-                    .and_then(|n| n.node.as_ref()),
-                Some(NodeEnum::VariableShowStmt(_))
-            )
-    })
 }
 
 fn statement_text(sql: &str, location: i32, len: i32) -> &str {

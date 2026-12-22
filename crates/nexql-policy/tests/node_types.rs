@@ -203,6 +203,7 @@ node_types! {
         CurrentOfExpr,
         NextValueExpr,
         InferenceElem,
+        ReturningExpr,
         TargetEntry,
         RangeTblRef,
         JoinExpr,
@@ -240,7 +241,6 @@ node_types! {
         PartitionSpec,
         PartitionBoundSpec,
         PartitionRangeDatum,
-        SinglePartitionSpec,
         PartitionCmd,
         RangeTblEntry,
         RtepermissionInfo,
@@ -258,6 +258,8 @@ node_types! {
         CtecycleClause,
         CommonTableExpr,
         MergeWhenClause,
+        ReturningOption,
+        ReturningClause,
         TriggerTransition,
         JsonOutput,
         JsonArgument,
@@ -276,6 +278,7 @@ node_types! {
         JsonObjectAgg,
         JsonArrayAgg,
         AlterTableCmd,
+        AtalterConstraint,
         ObjectWithArgs,
         AccessPriv,
         Constraint,
@@ -307,7 +310,7 @@ fn statements_are_the_types_named_stmt() {
     for name in OTHERS {
         assert!(!name.ends_with("Stmt"), "{name} looks like a statement");
     }
-    let parsed = pg_query::parse("SELECT 1").unwrap();
+    let parsed = pg_query::parse("SELECT 1", 0).unwrap();
     let root = parsed.protobuf.stmts[0].stmt.as_ref().unwrap();
     assert!(is_statement(root.node.as_ref().unwrap()));
 }

@@ -35,6 +35,6 @@ pub use lineage::{
 };
 pub use parse::parse_statement;
 pub use sql::{
-    SqlDecision, enforce_read_table_policy, ensure_readonly_sql, ensure_write_sql,
+    SqlDecision, enforce_read_table_policy, ensure_readonly_sql, ensure_write_sql, is_subquery,
     select_table_refs, validate_readonly_sql, validate_write_sql,
 };
