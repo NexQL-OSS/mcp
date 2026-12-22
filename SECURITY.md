@@ -64,6 +64,20 @@ On a loopback `--bind` with the stored token, the `401` reply names the token fi
 
 Over `--http`, each `Mcp-Session-Id` has its own active connection, policy, elicitation channel and approval mode. The connection registry is shared: a connection added mid-chat (`add_database`, `save_profile`) is visible to every session. That fits one user on loopback. Do not expose one HTTP server to several users until registries are per session.
 
+## Approvals without a session
+
+With `--protocol-preview`, a client on MCP 2026-07-28 gets the approval question as the result of its call, with a signed `requestState`, and repeats the call with the user's answer. The server accepts the answer only if all of this holds:
+
+- The signature is from this server process. The key is random and never stored, so a restart cancels open questions.
+- It is the same caller (the holder of the HTTP token, or without a token the client address), the same tool and exactly the same arguments.
+- The question would still be the same: the SQL, the reasons, the profile, the server, database and login it leads to, and the access mode. Otherwise the server asks again.
+- It is less than 5 minutes old and was not used before.
+- The answer is `accept` with `confirm: true`.
+
+The state is signed, not encrypted. It holds digests and earlier answers, no SQL and no secrets.
+
+As in the older versions, the client shows the prompt and reports the answer, so a dishonest client can approve for the user. Everyone who holds the HTTP token counts as one caller. `auto` mode cannot be confirmed once per session here: a client that can show prompts is asked about every statement, and for one that cannot, `NEXQL_MCP_APPROVAL=auto` set at launch applies.
+
 ## Query guards
 
 Read-mode statements run inside `BEGIN READ ONLY`. A second `BEGIN` is only a warning; it still flips an open read-write transaction to read-only, so the server's later `COMMIT` would commit work it did not start. An open transaction is detected in the same round trip by comparing `transaction_timestamp()` with `statement_timestamp()` (they are equal only during a transaction's first command), rolled back, and the call is refused. The probe raises no server-side error, so it does not add an `ERROR` line to the Postgres log for every query. That rollback is intentional: a connection returned to the pool must not stay in a transaction the next caller did not open.

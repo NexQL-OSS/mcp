@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - Unreleased
+
+### Added
+- **Preview:** `--protocol-preview` (`NEXQL_MCP_PROTOCOL_PREVIEW`) also serves MCP 2026-07-28, on stdio and HTTP. Clients on 2024-11-05, 2025-03-26 and 2025-06-18 see no change, with or without it.
+- In the preview, approval prompts also work over HTTP. The question comes back as the result of the call, and the client repeats the call with the answer. An answer runs one statement, on one connection, once, within 5 minutes.
+- In the preview there is no current connection: pass `connection_id` and `database` with each call. A call that changes data must name its connection when more than one is configured. `switch_connection` and `resolve_target` return the values to pass.
+- In the preview, a client that closes its HTTP request cancels the query, and HTTP clients get progress messages.
+
+### Changed
+- `nexql-proto` and `nexql-tools` types changed: `ConfirmationOutcome` has `Deferred`, and `ElicitationRequester`, `ToolBackend` and `McpHandler` have new methods. Pin a version if you build on the crates.
+
 ## [0.8.0] - Unreleased
 
 ### Added

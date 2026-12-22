@@ -204,6 +204,12 @@ nexql-mcp --http          # http://127.0.0.1:8899/mcp
 
 Every request needs `Authorization: Bearer <token>`. Without `--http-token` (or `NEXQL_MCP_HTTP_TOKEN`), the token is made on first start, kept in `~/.local/share/nexql-mcp/http-token` and reused; the server prints that path and a client entry, never the token. `--http-no-auth` turns the token off, on a loopback `--bind` only. A `--bind` other machines can reach needs `--http-token`. See [SECURITY.md](SECURITY.md#http-server).
 
+### Protocol versions
+
+nexql-mcp speaks MCP 2025-06-18, 2025-03-26 and 2024-11-05. `--protocol-preview` (or `NEXQL_MCP_PROTOCOL_PREVIEW=1`) adds 2026-07-28 for clients that ask for it, on stdio and HTTP. The older versions work the same with it.
+
+In 2026-07-28 the server remembers no current connection. Calls take `connection_id` and `database`, and use the connection the server was started with when they name none. Approvals work over HTTP too. It is a preview: details can change before 1.0.
+
 ## Use with the NexQL VS Code extension
 
 If you already use [`ric-v.postgres-explorer`](https://marketplace.visualstudio.com/items?itemName=ric-v.postgres-explorer) (+ NexQL Pro), you don't need any of the above — the extension can spawn this binary itself and reuse your existing saved connections instead of a separate `config.toml`.

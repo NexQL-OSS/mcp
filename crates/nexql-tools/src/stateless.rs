@@ -114,6 +114,11 @@ fn stateless_spec(spec: &ToolSpec) -> Option<ToolSpec> {
     Some(spec)
 }
 
+/// `specs` as clients without a session see them.
+pub fn stateless_specs(specs: &[ToolSpec]) -> Vec<ToolSpec> {
+    specs.iter().filter_map(stateless_spec).collect()
+}
+
 /// Add the values to pass on to a result that names a connection.
 pub(crate) fn attach_context(tool: ToolName, outcome: &mut ToolOutcome) {
     if !returns_context(tool) {
@@ -141,7 +146,7 @@ fn take_text(args: &mut Value, key: &str) -> Result<Option<String>, ToolError> {
 impl ToolRouter {
     /// The tool list for clients without a session.
     pub fn stateless_specs(&self) -> Vec<ToolSpec> {
-        self.specs().iter().filter_map(stateless_spec).collect()
+        stateless_specs(self.specs())
     }
 
     /// [`Self::call`] for a client without a session: `connection_id` and

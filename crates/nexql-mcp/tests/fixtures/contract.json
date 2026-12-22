@@ -411,6 +411,20 @@
         "takes_value": true,
         "value_delimiter": null
       },
+      "protocol_preview": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_PROTOCOL_PREVIEW",
+        "hidden": false,
+        "long": "protocol-preview",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
       "schemas": {
         "action": "Append",
         "aliases": [],
@@ -1554,6 +1568,7 @@
     "NEXQL_MCP_NO_AGENT_NOTE",
     "NEXQL_MCP_NO_UPDATE_CHECK",
     "NEXQL_MCP_OPEN_BROWSER",
+    "NEXQL_MCP_PROTOCOL_PREVIEW",
     "NEXQL_MCP_SCHEMAS",
     "NEXQL_MCP_TOOLS",
     "NEXQL_MCP_WORKSPACE_ROOT",
@@ -1561,12 +1576,15 @@
   ],
   "error_codes": {
     "json_rpc": {
+      "HEADER_MISMATCH": -32020,
       "INTERNAL": -32603,
       "INVALID_PARAMS": -32602,
       "INVALID_REQUEST": -32600,
       "METHOD_NOT_FOUND": -32601,
+      "MISSING_CLIENT_CAPABILITY": -32021,
       "PARSE": -32700,
-      "RESOURCE_NOT_FOUND": -32002
+      "RESOURCE_NOT_FOUND": -32002,
+      "UNSUPPORTED_PROTOCOL_VERSION": -32022
     },
     "tool": [
       "access_denied",
@@ -1677,7 +1695,17 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "dbname",
+        "host",
+        "name",
+        "port",
+        "setupId",
+        "sslmode",
+        "url",
+        "user"
+      ]
     },
     "apply_ddl": {
       "deprecated": false,
@@ -1775,6 +1803,15 @@
       },
       "required": [
         "sql"
+      ],
+      "stateless_arguments": [
+        "approved_by_user",
+        "confirm_destructive",
+        "connection_id",
+        "database",
+        "dry_run",
+        "sql",
+        "timeout_ms"
       ]
     },
     "auto_tune_query": {
@@ -1845,6 +1882,11 @@
         "type": "object"
       },
       "required": [
+        "sql"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
         "sql"
       ]
     },
@@ -1933,7 +1975,12 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "limit"
+      ]
     },
     "check_ddl_safety": {
       "deprecated": false,
@@ -2036,6 +2083,11 @@
       },
       "required": [
         "ddl"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "ddl"
       ]
     },
     "create_index_concurrently": {
@@ -2110,6 +2162,12 @@
       },
       "required": [
         "sql"
+      ],
+      "stateless_arguments": [
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "sql"
       ]
     },
     "db_dashboard": {
@@ -2172,7 +2230,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
     },
     "db_health_check": {
       "deprecated": false,
@@ -2271,7 +2333,12 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "detail"
+      ]
     },
     "deep_plan_analysis": {
       "deprecated": true,
@@ -2337,6 +2404,12 @@
         "type": "object"
       },
       "required": [
+        "sql"
+      ],
+      "stateless_arguments": [
+        "analyze",
+        "connection_id",
+        "database",
         "sql"
       ]
     },
@@ -2441,6 +2514,13 @@
       },
       "required": [
         "table"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "resolve_refs",
+        "resolve_refs_limit",
+        "table"
       ]
     },
     "discover_tools": {
@@ -2532,7 +2612,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "category",
+        "query"
+      ]
     },
     "edit_row": {
       "deprecated": false,
@@ -2739,6 +2823,17 @@
       "required": [
         "action",
         "table"
+      ],
+      "stateless_arguments": [
+        "action",
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "dry_run",
+        "include_diff",
+        "pk",
+        "table",
+        "values"
       ]
     },
     "execute_sql": {
@@ -2901,6 +2996,15 @@
       },
       "required": [
         "sql"
+      ],
+      "stateless_arguments": [
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "dry_run",
+        "include_diff",
+        "sql",
+        "timeout_ms"
       ]
     },
     "explain_query": {
@@ -3027,6 +3131,13 @@
       },
       "required": [
         "sql"
+      ],
+      "stateless_arguments": [
+        "analyze",
+        "connection_id",
+        "database",
+        "deep",
+        "sql"
       ]
     },
     "export_profile": {
@@ -3090,7 +3201,10 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "format"
+      ]
     },
     "export_query": {
       "deprecated": false,
@@ -3176,6 +3290,13 @@
       },
       "required": [
         "sql"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "format",
+        "sql",
+        "table"
       ]
     },
     "find_blocking_locks": {
@@ -3258,7 +3379,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
     },
     "find_missing_fks": {
       "deprecated": false,
@@ -3345,7 +3470,12 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "limit"
+      ]
     },
     "find_unused_indexes": {
       "deprecated": true,
@@ -3434,7 +3564,12 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "limit"
+      ]
     },
     "generate_migration": {
       "deprecated": true,
@@ -3511,6 +3646,12 @@
       "required": [
         "sourceSchema",
         "targetSchema"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "sourceSchema",
+        "targetSchema"
       ]
     },
     "get_current_context": {
@@ -3580,7 +3721,8 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": []
     },
     "get_ddl": {
       "deprecated": false,
@@ -3780,6 +3922,12 @@
       },
       "required": [
         "object"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "kind",
+        "object"
       ]
     },
     "get_index_status": {
@@ -3851,7 +3999,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
     },
     "get_join_path": {
       "deprecated": false,
@@ -3916,6 +4068,12 @@
         "type": "object"
       },
       "required": [
+        "from",
+        "to"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
         "from",
         "to"
       ]
@@ -4006,6 +4164,14 @@
       "required": [
         "rows",
         "table"
+      ],
+      "stateless_arguments": [
+        "approved_by_user",
+        "columns",
+        "connection_id",
+        "database",
+        "rows",
+        "table"
       ]
     },
     "import_profile": {
@@ -4082,7 +4248,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "content",
+        "path"
+      ]
     },
     "index_usage": {
       "deprecated": false,
@@ -4207,7 +4377,14 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "limit",
+        "table",
+        "unused_only"
+      ]
     },
     "inspect_or_search": {
       "deprecated": false,
@@ -4304,6 +4481,13 @@
       },
       "required": [
         "query"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "include_columns",
+        "limit_objects",
+        "query"
       ]
     },
     "list_connections": {
@@ -4361,7 +4545,8 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": []
     },
     "list_databases": {
       "deprecated": false,
@@ -4425,7 +4610,10 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id"
+      ]
     },
     "list_extensions": {
       "deprecated": true,
@@ -4485,7 +4673,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
     },
     "list_objects": {
       "deprecated": false,
@@ -4561,7 +4753,14 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "include_partitions",
+        "kind",
+        "schema"
+      ]
     },
     "list_roles": {
       "deprecated": false,
@@ -4751,7 +4950,12 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "role"
+      ]
     },
     "list_running_queries": {
       "deprecated": false,
@@ -4811,7 +5015,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
     },
     "list_schemas": {
       "deprecated": false,
@@ -4871,7 +5079,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
     },
     "orient": {
       "deprecated": false,
@@ -4947,7 +5159,12 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "focus"
+      ]
     },
     "rebuild_index": {
       "deprecated": true,
@@ -5015,7 +5232,12 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "depth"
+      ]
     },
     "refresh_index": {
       "deprecated": false,
@@ -5086,7 +5308,13 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "depth",
+        "full"
+      ]
     },
     "resolve_target": {
       "deprecated": false,
@@ -5213,7 +5441,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "hint",
+        "objectHint"
+      ]
     },
     "run_doctor": {
       "deprecated": false,
@@ -5307,7 +5539,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
     },
     "run_maintenance": {
       "deprecated": false,
@@ -5393,6 +5629,14 @@
       },
       "required": [
         "action"
+      ],
+      "stateless_arguments": [
+        "action",
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "full",
+        "table"
       ]
     },
     "run_select": {
@@ -5596,6 +5840,17 @@
       },
       "required": [
         "sql"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "count",
+        "database",
+        "format",
+        "limit",
+        "params",
+        "resolve_fks",
+        "sql",
+        "timeout_ms"
       ]
     },
     "sample_values": {
@@ -5668,6 +5923,12 @@
       },
       "required": [
         "column",
+        "table"
+      ],
+      "stateless_arguments": [
+        "column",
+        "connection_id",
+        "database",
         "table"
       ]
     },
@@ -5773,6 +6034,20 @@
       },
       "required": [
         "name"
+      ],
+      "stateless_arguments": [
+        "access_mode",
+        "confirm_elevated_access",
+        "dbname",
+        "host",
+        "max_rows",
+        "name",
+        "password",
+        "port",
+        "replace",
+        "sslmode",
+        "url",
+        "user"
       ]
     },
     "schema_diff": {
@@ -5914,6 +6189,13 @@
         "type": "object"
       },
       "required": [
+        "sourceSchema",
+        "targetSchema"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "output",
         "sourceSchema",
         "targetSchema"
       ]
@@ -6085,6 +6367,11 @@
       },
       "required": [
         "query"
+      ],
+      "stateless_arguments": [
+        "limit_connections",
+        "limit_per_database",
+        "query"
       ]
     },
     "search_schema": {
@@ -6152,6 +6439,11 @@
         "type": "object"
       },
       "required": [
+        "query"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
         "query"
       ]
     },
@@ -6257,7 +6549,12 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "include"
+      ]
     },
     "set_approval_mode": {
       "deprecated": false,
@@ -6314,7 +6611,8 @@
       },
       "required": [
         "mode"
-      ]
+      ],
+      "stateless_arguments": null
     },
     "setup_connection": {
       "deprecated": true,
@@ -6439,7 +6737,18 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "dbname",
+        "host",
+        "interactive",
+        "name",
+        "password",
+        "port",
+        "sslmode",
+        "url",
+        "user"
+      ]
     },
     "slow_queries": {
       "deprecated": false,
@@ -6525,7 +6834,12 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "limit"
+      ]
     },
     "suggest_indexes": {
       "deprecated": false,
@@ -6621,7 +6935,14 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "analyze",
+        "connection_id",
+        "database",
+        "limit",
+        "sql"
+      ]
     },
     "switch_connection": {
       "deprecated": false,
@@ -6696,7 +7017,11 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
     },
     "table_stats": {
       "deprecated": false,
@@ -6803,6 +7128,11 @@
       },
       "required": [
         "table"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "table"
       ]
     },
     "terminate_query": {
@@ -6876,6 +7206,13 @@
         "type": "object"
       },
       "required": [
+        "pid"
+      ],
+      "stateless_arguments": [
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "force",
         "pid"
       ]
     },
@@ -6959,7 +7296,17 @@
         ],
         "type": "object"
       },
-      "required": []
+      "required": [],
+      "stateless_arguments": [
+        "dbname",
+        "host",
+        "name",
+        "password",
+        "port",
+        "sslmode",
+        "url",
+        "user"
+      ]
     }
   }
 }

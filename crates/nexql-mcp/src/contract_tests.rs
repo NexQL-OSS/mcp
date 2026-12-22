@@ -77,9 +77,20 @@ fn sorted(value: &Value) -> Value {
 
 fn tools() -> Value {
     let specs = tools_for_profile(ToolProfile::Full);
+    let stateless = nexql_tools::stateless_specs(&specs);
     let entries: Map<String, Value> = specs
         .iter()
-        .map(|spec| (spec.name.as_str().to_owned(), tool_entry(spec)))
+        .map(|spec| {
+            let mut entry = tool_entry(spec);
+            // What clients without a session (MCP 2026-07-28) pass instead;
+            // null for a tool they do not get.
+            entry["stateless_arguments"] = stateless
+                .iter()
+                .find(|s| s.name == spec.name)
+                .and_then(|s| s.input_schema["properties"].as_object())
+                .map_or(Value::Null, |p| json!(p.keys().collect::<BTreeSet<_>>()));
+            (spec.name.as_str().to_owned(), entry)
+        })
         .collect();
     assert_eq!(
         entries.len(),
