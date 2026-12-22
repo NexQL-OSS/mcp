@@ -592,7 +592,8 @@ fn short_diff(want: &str, got: &str) -> String {
 }
 
 /// Compare the current binary, started with `extra_args`, to the recordings.
-fn replay(url: &str, extra_args: &[&str]) {
+/// `except`: exchanges that name this method are not compared.
+fn replay(url: &str, extra_args: &[&str], except: Option<&str>) {
     let binary = Path::new(env!("CARGO_BIN_EXE_nexql-mcp"));
     let mut failures = Vec::new();
     for (name, got) in sessions(binary, url, extra_args) {
@@ -601,6 +602,7 @@ fn replay(url: &str, extra_args: &[&str]) {
             .replace("\r\n", "\n");
         let want: Vec<&str> = text.lines().collect();
         let differs = (0..want.len().max(got.len()))
+            .filter(|&i| !except.is_some_and(|e| want.get(i).is_some_and(|w| w.contains(e))))
             .find(|&i| want.get(i).copied() != got.get(i).map(String::as_str));
         if let Some(i) = differs {
             let want = want.get(i).copied().unwrap_or("<no exchange>");
@@ -638,6 +640,11 @@ fn older_protocol_clients_see_no_change() {
                 std::fs::write(fixtures().join(name), lines.join("\n") + "\n").unwrap();
             }
         }
-        None => replay(&pg.url, &[]),
+        None => {
+            replay(&pg.url, &[], None);
+            // Older clients do not send this method; with the preview it is
+            // answered.
+            replay(&pg.url, &["--protocol-preview"], Some("server/discover"));
+        }
     }
 }

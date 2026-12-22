@@ -22,6 +22,8 @@ pub mod types;
 
 #[cfg(test)]
 mod cancel_tests;
+#[cfg(test)]
+mod modern_tests;
 
 pub use backend::{
     ClientCapabilities, ClientRequester, CompletionBackend, PromptBackend, ResourceBackend,
