@@ -62,11 +62,11 @@ pub(crate) struct Modern {
 
 /// True for a request that is not for the `initialize`-based versions.
 pub(crate) fn is_modern(req: &JsonRpcRequest) -> bool {
-    let method = req.method.as_deref();
-    // `initialize` starts a session whatever its `_meta` says.
-    method != Some("initialize")
-        && (body_version(req).is_some()
-            || matches!(method, Some("server/discover" | "subscriptions/listen")))
+    body_version(req).is_some()
+        || matches!(
+            req.method.as_deref(),
+            Some("server/discover" | "subscriptions/listen")
+        )
 }
 
 /// The version the request's `_meta` names, whatever its type.
