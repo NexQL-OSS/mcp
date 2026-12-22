@@ -8,9 +8,15 @@ use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#;
+
+/// Held while a port is picked and a server is spawned. A child spawned by
+/// another test would otherwise hold the picking socket open until it execs,
+/// and a client could connect to that instead of its server.
+static SPAWNING: Mutex<()> = Mutex::new(());
 
 struct Server {
     child: Child,
@@ -38,6 +44,7 @@ fn command(home: &Path, args: &[&str]) -> Command {
 
 impl Server {
     fn start(home: &Path, bind: &str, extra: &[&str]) -> Self {
+        let spawning = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -48,6 +55,7 @@ impl Server {
         args.extend(["--http-port", &port_arg]);
         args.extend(extra);
         let mut child = command(home, &args).spawn().unwrap();
+        drop(spawning);
         let address = if bind == "localhost" {
             "127.0.0.1"
         } else {
@@ -154,7 +162,9 @@ fn settings_that_do_not_fit_together_are_errors() {
         command.args(args);
         command.envs(env);
         // A server that wrongly starts must not hang the test.
+        let spawning = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = command.spawn().unwrap();
+        drop(spawning);
         let deadline = Instant::now() + Duration::from_secs(30);
         while child.try_wait().unwrap().is_none() {
             if Instant::now() > deadline {

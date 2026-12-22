@@ -198,7 +198,10 @@ impl ToolRouter {
                 Some(id) => id,
                 None => session.active_context().await.0,
             };
-            session.switch(&connection, database).await?;
+            // Still none: the call itself says what to do about it.
+            if !connection.is_empty() {
+                session.switch(&connection, database).await?;
+            }
         }
         // The tools that take these themselves get the settled values.
         let (connection, database) = session.active_context().await;
@@ -209,5 +212,38 @@ impl ToolRouter {
             args.insert(DATABASE.into(), json!(database));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::ToolSession;
+
+    #[tokio::test]
+    async fn without_any_connection_the_call_says_what_to_do() {
+        let base = ToolSession::empty();
+        for args in [json!({}), json!({"database": "app"})] {
+            let router = ToolRouter::new(base.new_request_session().await);
+            let out = router.call_stateless("list_schemas", args).await;
+            assert!(out.is_error);
+            assert!(out.text.contains("add_database"), "{}", out.text);
+        }
+    }
+
+    #[test]
+    fn every_listed_tool_can_be_told_where_to_run() {
+        let specs = stateless_specs(&crate::schema::active_tools());
+        for spec in &specs {
+            let properties = spec.input_schema["properties"].as_object().unwrap();
+            let named = properties.contains_key(CONNECTION);
+            assert_eq!(named, takes_connection(spec.name), "{}", spec.name.as_str());
+            assert!(!properties.contains_key(CONNECTION_NATIVE));
+            // Whatever changes a database takes part.
+            let hints = spec.name.hints();
+            if hints.destructive && !spec.name.works_without_connection() {
+                assert!(must_name_connection(spec.name), "{}", spec.name.as_str());
+            }
+        }
     }
 }

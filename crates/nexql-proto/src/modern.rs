@@ -141,6 +141,10 @@ pub(crate) fn check_envelope(
 
 impl McpHandler {
     /// Also serve MCP 2026-07-28, each request with a handler from `factory`.
+    ///
+    /// Over a stream such as stdio or a socket, give each client its own
+    /// handler: the answers and subscriptions of one handler belong to one
+    /// client. [`crate::HttpServer`] tells its clients apart by token.
     pub fn with_modern(mut self, factory: RequestFactory) -> Result<Self, ProtoError> {
         self.modern = Some(Arc::new(Modern {
             factory,
