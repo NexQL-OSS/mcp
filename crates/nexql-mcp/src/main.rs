@@ -2717,6 +2717,12 @@ async fn run_doctor(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(e) => eprintln!("warning: could not list masked columns ({e})"),
     }
+    if !policy.allow_functions.is_empty() {
+        println!(
+            "extra functions read tools may call (allow_functions): {}",
+            policy.allow_functions.join(", ")
+        );
+    }
 
     // Best-effort pg_stat_statements presence (non-fatal).
     match client

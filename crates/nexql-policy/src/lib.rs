@@ -8,6 +8,7 @@ pub mod assess;
 pub mod caps;
 pub mod error;
 pub mod filter;
+pub mod functions;
 pub mod lineage;
 mod parse;
 pub mod sql;
@@ -28,6 +29,7 @@ pub use filter::{
     column_should_redact_with_unmask, configured_pii_names, is_personal_data_column_name,
     is_pii_column, is_sensitive_column_name, is_unmasked_column,
 };
+pub use functions::{is_allowed_by_user, is_known_read_function};
 pub use lineage::{
     CatalogColumn, LineageCatalog, OutputLineage, UnmaskedLineage, UnresolvedRelation, ViewBody,
     analyze_output_lineage, analyze_output_lineage_resolved, analyze_output_lineage_with_catalog,

@@ -76,6 +76,11 @@ pub struct ConnectionPolicy {
     /// heuristics (profile `unmask_columns`). See
     /// [`nexql_policy::is_unmasked_column`] for what they never exempt.
     pub unmask_columns: Vec<String>,
+    /// Extra functions read tools may call (profile `allow_functions`).
+    pub allow_functions: Vec<String>,
+    /// Show values in statistics, query lists and database errors (profile
+    /// `show_diagnostic_values`).
+    pub show_diagnostic_values: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +169,12 @@ pub fn policy_from_profile(
         unmask_columns: profile
             .map(|p| p.unmask_columns.clone())
             .unwrap_or_default(),
+        allow_functions: profile
+            .map(|p| p.allow_functions.clone())
+            .unwrap_or_default(),
+        show_diagnostic_values: profile
+            .and_then(|p| p.show_diagnostic_values)
+            .unwrap_or(false),
     }
 }
 
@@ -402,6 +413,8 @@ impl ToolSession {
             filter: PolicyFilter::default(),
             environment: None,
             unmask_columns: Vec::new(),
+            allow_functions: Vec::new(),
+            show_diagnostic_values: false,
         };
         Self::assemble(
             Vec::new(),
@@ -625,6 +638,19 @@ impl ToolSession {
             .unwrap_or_default()
     }
 
+    /// `allow_functions` for `connection_id` (empty when unknown).
+    pub fn allowed_functions_for(&self, connection_id: &str) -> Vec<String> {
+        self.connection_policy(connection_id)
+            .map(|p| p.allow_functions)
+            .unwrap_or_default()
+    }
+
+    /// `show_diagnostic_values` for `connection_id` (off when unknown).
+    pub fn shows_diagnostic_values(&self, connection_id: &str) -> bool {
+        self.connection_policy(connection_id)
+            .is_some_and(|p| p.show_diagnostic_values)
+    }
+
     pub fn filter_for(&self, connection_id: &str) -> PolicyFilter {
         self.connection_policy(connection_id)
             .map(|p| p.filter)
@@ -768,6 +794,8 @@ impl ToolSession {
             filter,
             environment: None,
             unmask_columns: Vec::new(),
+            allow_functions: Vec::new(),
+            show_diagnostic_values: false,
         };
         Arc::new(Self {
             connections: Arc::new(RwLock::new(connections)),

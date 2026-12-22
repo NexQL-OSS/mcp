@@ -61,6 +61,16 @@ pub struct ProfileConfig {
     /// user's own config may set it; a project config cannot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmask_columns: Vec<String>,
+    /// Functions read tools may call besides the ones known to change nothing:
+    /// `schema.name`, `schema.*`, or a built-in by its name. Only the user's
+    /// own config may set it; a project config cannot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_functions: Vec<String>,
+    /// `None` (the default) keeps values out of statistics, query lists and
+    /// database errors. `true` shows them, which can include masked data.
+    /// Only the user's own config may set it; a project config cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_diagnostic_values: Option<bool>,
     /// Where the profile is filed in a connection list: a slash-separated path
     /// such as `prod/eu`. Only for display (NexQL Desktop groups connections
     /// by it); it never affects how or where the server connects. Not written
@@ -80,7 +90,7 @@ impl ProfileConfig {
     /// the fields it names instead of wiping the rest.
     ///
     /// `Vec` fields (`schemas`, `deny_schemas`, `deny_tables`, `pii_columns`,
-    /// `unmask_columns`, `tags`)
+    /// `unmask_columns`, `allow_functions`, `tags`)
     /// are inherited wholesale from `other` when `self`'s is empty, not
     /// merged element-by-element: a call that omits `deny_schemas` keeps the
     /// existing list, and a call that supplies `deny_schemas: []` explicitly
@@ -140,6 +150,12 @@ impl ProfileConfig {
         }
         if self.unmask_columns.is_empty() {
             self.unmask_columns = other.unmask_columns.clone();
+        }
+        if self.allow_functions.is_empty() {
+            self.allow_functions = other.allow_functions.clone();
+        }
+        if self.show_diagnostic_values.is_none() {
+            self.show_diagnostic_values = other.show_diagnostic_values;
         }
         if self.max_rows.is_none() {
             self.max_rows = other.max_rows;
@@ -217,7 +233,9 @@ const PROJECT_FORBIDDEN_KEYS: &[&str] = &[
     "sslkey",
     "sslrootcert",
     "credential_provider",
-    // Loosening masking settings: a project config may only tighten policy.
+    // Loosening settings: a project config may only tighten policy.
+    "allow_functions",
+    "show_diagnostic_values",
     "unmask_columns",
     "personal_data_heuristics",
     "sensitive_name_heuristics",
@@ -956,6 +974,8 @@ default_profile = "staging"
 pii_columns = ["crm.users.notes"]
 unmask_columns = ["crm.users.email"]
 personal_data_heuristics = false
+allow_functions = ["crm.*"]
+show_diagnostic_values = true
 "#,
         )
         .unwrap();
@@ -963,7 +983,12 @@ personal_data_heuristics = false
         let (cfg, warnings) = load_project_config(&path).unwrap();
         // Tightening keys still load.
         assert_eq!(cfg.pii_columns, vec!["crm.users.notes"]);
-        for key in ["unmask_columns", "personal_data_heuristics"] {
+        for key in [
+            "unmask_columns",
+            "personal_data_heuristics",
+            "allow_functions",
+            "show_diagnostic_values",
+        ] {
             assert!(
                 warnings
                     .iter()
@@ -975,6 +1000,19 @@ personal_data_heuristics = false
         let round_trip = toml::to_string(&cfg).unwrap();
         assert!(!round_trip.contains("unmask"), "{round_trip}");
         assert!(!round_trip.contains("personal_data"), "{round_trip}");
+    }
+
+    #[test]
+    fn merge_from_inherits_read_tool_settings() {
+        let existing = ProfileConfig {
+            allow_functions: vec!["app.total".into()],
+            show_diagnostic_values: Some(true),
+            ..Default::default()
+        };
+        let mut call = ProfileConfig::default();
+        call.merge_from(&existing);
+        assert_eq!(call.allow_functions, ["app.total"]);
+        assert_eq!(call.show_diagnostic_values, Some(true));
     }
 
     #[test]

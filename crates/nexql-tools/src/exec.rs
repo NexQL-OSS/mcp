@@ -16,7 +16,7 @@ use nexql_policy::{
 };
 use serde_json::{Value, json};
 
-use crate::catalog_guard::enforce_routine_guards;
+use crate::catalog_guard::enforce_read_functions;
 use crate::cell_json::{
     columnarize_read_payload, columnarize_row_arrays, ensure_redaction_names_present,
     heuristic_output_names, metadata_output_hits, redact_named_columns_in_payload,
@@ -77,6 +77,8 @@ struct ExecutionScope {
     caps: PolicyCaps,
     /// Profile `unmask_columns` for this connection.
     unmask: Vec<String>,
+    /// Profile `allow_functions` for this connection.
+    allow_functions: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -271,6 +273,7 @@ impl ToolRouter {
             filter: self.session.filter_for(&ctx.connection_id),
             caps: self.session.caps_for(&ctx.connection_id),
             unmask: self.session.unmask_for(&ctx.connection_id),
+            allow_functions: self.session.allowed_functions_for(&ctx.connection_id),
             ctx,
         })
     }
@@ -2746,7 +2749,13 @@ impl ToolRouter {
             strip_trailing_semicolons(sql)
         );
         let rows = self
-            .query_with_hints(&client, &count_sql, &pg_param_refs, timeout_ms)
+            .query_with_hints(
+                &client,
+                &count_sql,
+                &pg_param_refs,
+                timeout_ms,
+                &scope.allow_functions,
+            )
             .await?;
         if let Some(total) = rows.first().and_then(|r| r.try_get::<_, i64>(0).ok()) {
             obj.insert("total_count".into(), json!(total));
@@ -3217,7 +3226,9 @@ impl ToolRouter {
         client
             .batch_execute("SET statement_timeout = '30s'")
             .await?;
-        enforce_routine_guards(&client, explain_sql).await?;
+        let (connection_id, _) = self.session.active_context().await;
+        let allowed = self.session.allowed_functions_for(&connection_id);
+        enforce_read_functions(&client, explain_sql, &allowed).await?;
         nexql_conn::begin_read_only(&client)
             .await
             .map_err(|err| ToolError::Execution(err.to_string()))?;
@@ -3944,7 +3955,13 @@ impl ToolRouter {
 
         let Some(max_rows) = max_rows else {
             let rows = self
-                .query_with_hints(&client, sql, &pg_param_refs, timeout_ms)
+                .query_with_hints(
+                    &client,
+                    sql,
+                    &pg_param_refs,
+                    timeout_ms,
+                    &scope.allow_functions,
+                )
                 .await?;
             let values = rows_to_json(&rows);
             let payload = self
@@ -3980,7 +3997,13 @@ impl ToolRouter {
             max_rows + 1
         );
         let rows = self
-            .query_with_hints(&client, &wrapped, &pg_param_refs, timeout_ms)
+            .query_with_hints(
+                &client,
+                &wrapped,
+                &pg_param_refs,
+                timeout_ms,
+                &scope.allow_functions,
+            )
             .await?;
         let has_more = rows.len() as u32 > max_rows;
         let keep_len = if has_more {
@@ -4024,8 +4047,9 @@ impl ToolRouter {
         sql: &str,
         params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
         timeout_ms: u32,
+        allow_functions: &[String],
     ) -> Result<Vec<tokio_postgres::Row>, ToolError> {
-        enforce_routine_guards(client, sql).await?;
+        enforce_read_functions(client, sql, allow_functions).await?;
         // On every profile: these tools only read.
         nexql_conn::begin_read_only(client)
             .await
@@ -4501,6 +4525,8 @@ mod tests {
                 filter: PolicyFilter::default(),
                 environment: None,
                 unmask_columns: Vec::new(),
+                allow_functions: Vec::new(),
+                show_diagnostic_values: false,
             },
         }
     }

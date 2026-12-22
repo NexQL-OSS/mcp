@@ -33,6 +33,12 @@ pii_columns = ["public.users.ssn", "public.users.email"]
 # *token*, secret, ssn). Only this file can set it; a project's
 # .nexql/config.toml cannot.
 # unmask_columns = ["public.users.email"]
+# Read tools refuse functions PostgreSQL marks VOLATILE, unless they are known
+# to change nothing (random(), pg_total_relation_size(), ...), and SECURITY
+# DEFINER functions. Name your own here when they only read: `schema.name`,
+# `schema.*`, or a built-in by its name. Functions that read server files or
+# run SQL from a string stay blocked. Only this file can set it.
+# allow_functions = ["reporting.monthly_total"]
 max_rows = 200
 # Display only, never used to connect: where connection lists (NexQL Desktop)
 # file this profile, as a slash-separated path, and labels to filter by

@@ -25,6 +25,10 @@ pub(crate) struct SqlFacts {
     /// Names written as a column of something: `x.name` or `(…).name`.
     /// PostgreSQL also accepts these as a call, `name(x)`.
     pub attributes: Vec<AttributeRef>,
+    /// Every operator, by name. Each one calls a function.
+    pub operators: BTreeSet<String>,
+    /// Every type, by name. A cast can call a function.
+    pub types: BTreeSet<String>,
     /// `FROM f(…)` appears somewhere, so an alias can stand for a plain value.
     pub from_function: bool,
     /// Every relation name, except `FOR UPDATE OF x`, where `x` can only name
@@ -255,6 +259,12 @@ impl Walker {
                     }
                     ("FuncCall", "funcname") | ("ColumnRef", "fields") => {
                         owner.parts.push(frame.ident);
+                    }
+                    ("AExpr", "name") | ("SubLink", "oper_name") | ("SortBy", "use_op") => {
+                        self.facts.operators.insert(frame.ident);
+                    }
+                    ("TypeName", "names") => {
+                        self.facts.types.insert(frame.ident);
                     }
                     ("AIndirection", "indirection") => self.facts.attributes.push(AttributeRef {
                         name: frame.ident,

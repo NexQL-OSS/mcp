@@ -457,6 +457,8 @@ mod tests {
                 filter: PolicyFilter::default(),
                 environment: None,
                 unmask_columns: Vec::new(),
+                allow_functions: Vec::new(),
+                show_diagnostic_values: false,
             },
         };
         let s = ToolSession::for_tests(vec![conn], PolicyFilter::default(), None);

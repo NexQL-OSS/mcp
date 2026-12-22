@@ -20,7 +20,7 @@ use tokio_postgres::types::{Json, ToSql};
 use uuid::Uuid;
 
 use crate::approval::{self, ApprovalRequest, require_approval};
-use crate::catalog_guard::enforce_routine_guards;
+use crate::catalog_guard::{self, Reach};
 use crate::cell_json::{
     ensure_redaction_names_present, redact_named_columns_in_payload, rows_to_json_vec,
     sensitive_output_names,
@@ -50,7 +50,7 @@ pub async fn execute_sql(
     let assessment = nexql_policy::assess_sql(sql)?;
     let client = session.checkout().await?;
     let mut request = ApprovalRequest::from_assessment("run SQL", sql, &assessment);
-    let guarded = check_routines(&client, sql, &assessment, &mut request).await?;
+    let guarded = check_routines(session, &client, sql, &assessment, &mut request).await?;
     let read = approval::is_read(&assessment) && !guarded;
     let mut approved = approval::Approved::NotNeeded;
     if read {
@@ -152,8 +152,10 @@ pub async fn execute_sql(
 
 /// Add a catalog-guard finding (a SECURITY DEFINER wrapper, a function that
 /// calls a server-file function, …) to `request`. Such SQL asks every time
-/// instead of being refused. Returns whether there was one.
+/// instead of being refused. A read that calls a function which may change
+/// something asks as a change would. Returns whether there was a finding.
 async fn check_routines(
+    session: &ToolSession,
     client: &Object,
     sql: &str,
     assessment: &nexql_policy::SqlAssessment,
@@ -162,14 +164,22 @@ async fn check_routines(
     if assessment.is_unchecked() {
         return Ok(false); // Already critical, and there are no calls to look up.
     }
-    let issue = match enforce_routine_guards(client, sql).await {
-        Ok(()) => return Ok(false),
-        Err(ToolError::Policy(err)) => err.to_string(),
-        Err(ToolError::Execution(msg)) => msg,
+    let (connection_id, _) = session.active_context().await;
+    let allowed = session.allowed_functions_for(&connection_id);
+    let rules = approval::is_read(assessment).then_some(allowed.as_slice());
+    let (needs_mode, critical, issue) = match catalog_guard::check(client, sql, rules).await {
+        Ok(Ok(())) => return Ok(false),
+        Ok(Err(refusal)) => match refusal.reach {
+            Reach::Blocked => (AccessMode::Admin, true, refusal.message),
+            Reach::Server => (AccessMode::Admin, false, refusal.message),
+            Reach::Data => (AccessMode::Write, false, refusal.message),
+        },
+        Err(ToolError::Policy(err)) => (AccessMode::Admin, true, err.to_string()),
+        Err(ToolError::Execution(msg)) => (AccessMode::Admin, true, msg),
         Err(err) => return Err(err),
     };
-    request.critical = true;
-    request.needs_mode = AccessMode::Admin;
+    request.critical |= critical;
+    request.needs_mode = needs_mode;
     request.reasons.push(issue);
     Ok(true)
 }
@@ -738,7 +748,7 @@ pub async fn apply_ddl(
 
     let client = session.checkout().await?;
     // A finding from the catalog was not in the first prompt, so ask with it.
-    if check_routines(&client, sql, &assessment, &mut request).await? {
+    if check_routines(session, &client, sql, &assessment, &mut request).await? {
         approved = require_approval(session, &request, approved_by_user).await?;
     }
     // See `execute_sql`'s identical comment: may raise above the profile
@@ -788,7 +798,7 @@ pub async fn create_index_concurrently(
     require_approval(session, &request, approved_by_user).await?;
 
     let client = session.checkout().await?;
-    if check_routines(&client, sql, &assessment, &mut request).await? {
+    if check_routines(session, &client, sql, &assessment, &mut request).await? {
         require_approval(session, &request, approved_by_user).await?;
     }
 
@@ -1303,6 +1313,8 @@ mod tests {
                 filter: PolicyFilter::default(),
                 environment: None,
                 unmask_columns: Vec::new(),
+                allow_functions: Vec::new(),
+                show_diagnostic_values: false,
             },
         }
     }

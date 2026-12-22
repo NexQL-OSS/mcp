@@ -477,6 +477,24 @@ pub fn routine_refs(sql: &str) -> Result<Vec<CatalogName>, PolicyError> {
         .collect())
 }
 
+/// Names of the operators and types in `sql`. An operator always calls a
+/// function, and a cast to a type can.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImplicitCalls {
+    pub operators: Vec<String>,
+    pub types: Vec<String>,
+}
+
+/// Operators and types used in `sql`, for looking up the functions behind them.
+pub fn implicit_calls(sql: &str) -> Result<ImplicitCalls, PolicyError> {
+    let result = parse_sql(sql)?;
+    let facts = walk::facts(&result.protobuf)?;
+    Ok(ImplicitCalls {
+        operators: facts.operators.into_iter().collect(),
+        types: facts.types.into_iter().collect(),
+    })
+}
+
 /// A name written as a column, which PostgreSQL also accepts as a call with
 /// one argument: `x.name` is `name(x)` when `x` has no such column.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -124,6 +124,11 @@ pub struct SanitizedProfile {
     /// wizard save does not drop entries set in `config.toml`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmask_columns: Vec<String>,
+    /// Kept for the same reason. The setup page does not edit these two.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_functions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_diagnostic_values: Option<bool>,
     /// Display-only folder path (`prod/eu`), kept so a wizard save does not
     /// drop it. The setup page does not edit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,6 +165,8 @@ impl From<&ProfileConfig> for SanitizedProfile {
             sensitive_name_heuristics: p.sensitive_name_heuristics,
             personal_data_heuristics: p.personal_data_heuristics,
             unmask_columns: p.unmask_columns.clone(),
+            allow_functions: p.allow_functions.clone(),
+            show_diagnostic_values: p.show_diagnostic_values,
             folder: p.folder.clone(),
             tags: p.tags.clone(),
             password_stored: matches!(
@@ -197,6 +204,8 @@ impl From<SanitizedProfile> for ProfileConfig {
             sensitive_name_heuristics: s.sensitive_name_heuristics,
             personal_data_heuristics: s.personal_data_heuristics,
             unmask_columns: s.unmask_columns,
+            allow_functions: s.allow_functions,
+            show_diagnostic_values: s.show_diagnostic_values,
             folder: s.folder,
             tags: s.tags,
         }
