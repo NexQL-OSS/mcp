@@ -591,7 +591,7 @@ async fn every_result_shape_fits_its_output_schema() {
             "refresh_index",
             json!({ "full": true, "depth": "profiles" }),
         ),
-        ("suggest_indexes", json!({ "sql": two, "analyze": false })),
+        ("suggest_indexes", json!({ "sql": two, "analyze": true })),
         ("suggest_indexes", json!({ "sql": two })),
         (
             "schema_diff",

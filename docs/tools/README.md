@@ -47,7 +47,7 @@ sentence with the new call.
 | `find_unused_indexes` | `index_usage` with `unused_only: true` (`table` optional) |
 | `db_dashboard` | `db_health_check` with `detail: "full"` |
 | `deep_plan_analysis` | `explain_query` with `deep: true`, and `analyze: true` to run the query |
-| `auto_tune_query` | `suggest_indexes` with `sql` (runs the query unless `analyze: false`) |
+| `auto_tune_query` | `suggest_indexes` with `sql` and `analyze: true` |
 | `generate_migration` | `schema_diff` with `output: "migration"` |
 | `list_extensions` | `server_settings` with `include: ["extensions"]` |
 | `rebuild_index` | `refresh_index` with `full: true`, `depth` |
@@ -94,6 +94,24 @@ When masking cannot follow an approved statement, it runs but the answer has the
 Approved SQL runs in one read-write transaction (`dry_run` rolls back). Statements that cannot run in a transaction (VACUUM, `CONCURRENTLY`, CREATE/DROP DATABASE, ALTER SYSTEM, tablespaces, or SQL with its own BEGIN/COMMIT) run in autocommit, like `psql`, and cannot be dry-run. After a write the pooled connection is reset (`DISCARD ALL`), so `SET`, temp tables and the like do not carry into later calls.
 
 A prompt left unanswered for 5 minutes counts as no: nothing is run, and `approved_by_user` does not override it.
+
+## Errors and size
+
+A failed call has `isError: true` and, in `structuredContent`, `error` (for people; the wording can change) and `code`:
+
+| `code` | Meaning |
+|---|---|
+| `unknown_tool`, `invalid_arguments` | The call itself is wrong |
+| `sql_rejected` | A kind of statement, or a function, this tool does not run |
+| `access_denied` | A schema or table the profile denies |
+| `approval_required` | Needs a person's approval, and this client could not ask for it |
+| `approval_declined` | The person said no, or did not answer |
+| `connection_failed`, `index_missing` | No database, or no schema index yet |
+| `postgres_error` | PostgreSQL reported it; `sqlstate` has its code |
+| `timeout`, `cancelled` | Stopped by the time limit, or by the client |
+| `execution_failed` | Anything else |
+
+A `run_select` or `explain_query` result over 20,000 characters has rows left out: `truncated: true`, `rows_shown`, and a `note` on how to get the rest. `export_query` with `format: "json"` returns every row up to `max_rows`.
 
 ## Cancel and progress
 

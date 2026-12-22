@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cancelling a request cancels the query in PostgreSQL. A request with a progress token gets progress while the schema index is built.
 - `completion/complete`, the method name in the MCP specification. The old spelling still works. Values are plain strings now.
 - Failed tool calls have a `code`, and a `sqlstate` when PostgreSQL reported the error.
+- Every tool has a title and an output schema. `--tools core` lists 13 tools, for small contexts.
+- `nexql-mcp profile readonly-role --create` makes a read-only login with an admin connection you use once, and saves a profile for it. PostgreSQL 14 or newer.
+- `nexql-mcp profile export` and `profile import`.
+- `doctor` and the server warn when a connection to another machine is not encrypted because `sslmode` is unset or `prefer`.
 - `--http-no-auth` turns the HTTP token off, on a loopback address only.
 
 ### Changed
@@ -26,7 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An approval prompt without an answer counts as no after 5 minutes.
 - `--bind` accepts `localhost`, `[::1]` and any 127.x.x.x address as local.
 
+### Deprecated
+- Twelve tool names have replacements and leave the tool list in 1.0. They still work, and their results name the new call. See [docs/tools/README.md](docs/tools/README.md).
+
 ### Fixed
+- `terminate_query` failed on every server version.
+- `--sslmode require` or `PGSSLMODE=require` beside a URL without `sslmode` could connect without TLS when the server declined it. It is enforced now.
 - `edit_row`, `import_data` and `run_select` parameters work with `integer`, `smallint`, `real`, date, array and other column types. They failed on everything but `bigint`, `numeric` and text.
 - Masking follows `old`, `new` and the `RETURNING` of `MERGE`, `pii_columns` entries that name a view column, and the target of an `UPDATE` that shares its name with a `WITH` query.
 

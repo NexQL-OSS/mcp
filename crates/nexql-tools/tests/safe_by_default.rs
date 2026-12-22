@@ -536,3 +536,43 @@ async fn pii_columns_can_name_a_view_column() {
         assert!(!rows.to_lowercase().contains("zqxsecret"), "{sql}: {rows}");
     }
 }
+
+#[tokio::test]
+async fn terminate_query_ends_an_ordinary_backend() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let setup = "CREATE ROLE plain LOGIN;";
+    let router = open(&pg.url, setup, ProfileConfig::default(), AccessMode::Admin).await;
+    router.session().set_elicitation_backend(Arc::new(SaysYes));
+    let url = pg.url.replace("spike@", "plain@");
+    let other = nexql_conn::connect_once(&params_from_url(&url).unwrap())
+        .await
+        .unwrap();
+    let sql = format!("SELECT pg_backend_pid(), '{VALUE}'");
+    let row = other.query_one(&sql, &[]).await;
+    let pid: i32 = row.unwrap().get(0);
+    let args = json!({ "pid": pid, "force": true });
+    let out = router.call("terminate_query", args).await;
+    assert!(!out.is_error, "{}", out.text);
+    assert!(out.text.contains("SELECT pg_backend_pid()"), "{}", out.text);
+    assert!(!out.text.contains(VALUE), "{}", out.text);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(other.simple_query("SELECT 1").await.is_err());
+}
+
+#[tokio::test]
+async fn suggest_indexes_runs_the_query_only_when_asked() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let router = open(&pg.url, "", ProfileConfig::default(), AccessMode::Read).await;
+    for (args, analyzed) in [
+        (json!({"sql": "SELECT 1"}), false),
+        (json!({"sql": "SELECT 1", "analyze": true}), true),
+    ] {
+        let out = router.call("suggest_indexes", args).await;
+        let plan = &out.structured.unwrap()["deep_plan_analysis"];
+        assert_eq!(plan["analyzed"], analyzed, "{}", out.text);
+    }
+}

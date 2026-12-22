@@ -201,7 +201,7 @@ async fn auto_tune_query_matches_suggest_indexes_with_sql() {
     let (old, new) = pair(
         &env,
         ("auto_tune_query", json!({ "sql": sql })),
-        ("suggest_indexes", json!({ "sql": sql })),
+        ("suggest_indexes", json!({ "sql": sql, "analyze": true })),
     )
     .await;
     assert_eq!(new["target_query"], old["target_query"]);

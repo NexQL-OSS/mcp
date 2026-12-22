@@ -628,7 +628,9 @@ impl ToolName {
             Self::DeepPlanAnalysis => {
                 "deep_plan_analysis is deprecated: call explain_query with deep: true (and analyze: true to run the query, which this tool does by default)."
             }
-            Self::AutoTuneQuery => "auto_tune_query is deprecated: call suggest_indexes with sql.",
+            Self::AutoTuneQuery => {
+                "auto_tune_query is deprecated: call suggest_indexes with sql (and analyze: true to run the query, which this tool does)."
+            }
             Self::GenerateMigration => {
                 "generate_migration is deprecated: call schema_diff with output: \"migration\" and the same arguments."
             }

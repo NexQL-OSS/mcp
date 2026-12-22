@@ -112,7 +112,7 @@ struct Cli {
         default_value_t = CliToolProfile::Query,
         env = "NEXQL_MCP_TOOLS",
         long_help = format!(
-            "Tool surface profile: core (small contexts, {} tools), query (query/discovery, {} tools), dba (monitoring/admin), meta (discovery + discover_tools), full (all {} tools).\nIt limits what is listed, not what a connection's access mode allows.\nEnv: `NEXQL_MCP_TOOLS=core|query|dba|meta|full` (default query).",
+            "Tool surface profile: core (small contexts, {} tools), query (query/discovery, {} tools), dba (monitoring/admin), meta (discovery + discover_tools), full (all {} tools).\nWrite and admin tools are listed in any access mode; a call beyond the connection's mode asks you first.\nEnv: `NEXQL_MCP_TOOLS=core|query|dba|meta|full` (default query).",
             nexql_tools::ToolName::CORE_PROFILE.len(),
             nexql_tools::ToolName::QUERY_PROFILE.len(),
             nexql_tools::ToolName::ACTIVE.len(),

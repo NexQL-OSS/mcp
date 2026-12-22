@@ -3550,7 +3550,7 @@ impl ToolRouter {
 
     /// Database-wide suggestions; with `sql`, that query's analysis as well.
     async fn suggest_indexes(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        let analyze = optional_bool(args, "analyze")?.unwrap_or(true);
+        let analyze = optional_bool(args, "analyze")?.unwrap_or(false);
         let report = self.index_report(args).await?;
         let Some(sql) = args.get("sql").and_then(Value::as_str) else {
             return Ok(report);

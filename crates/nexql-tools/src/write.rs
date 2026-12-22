@@ -924,7 +924,9 @@ pub async fn terminate_query(
 
     let target = client
         .query_opt(
-            "SELECT pid, usename, state, query, usesuper FROM pg_stat_activity WHERE pid = $1",
+            "SELECT a.usename, a.state, a.query, COALESCE(r.rolsuper, false) AS usesuper
+             FROM pg_stat_activity a LEFT JOIN pg_roles r ON r.oid = a.usesysid
+             WHERE a.pid = $1",
             &[&(pid as i32)],
         )
         .await?;
@@ -990,7 +992,7 @@ pub async fn terminate_query(
         "target": {
             "usename": row.get::<_, Option<String>>("usename"),
             "state": row.get::<_, Option<String>>("state"),
-            "query": row.get::<_, Option<String>>("query"),
+            "query": query,
         },
     })))
 }

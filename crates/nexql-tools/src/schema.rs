@@ -847,7 +847,7 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
         },
         Def {
             name: ToolName::SuggestIndexes,
-            description: "Suggest indexes from high sequential-scan tables, unindexed FK columns and pg_stat_statements. With sql, also tune that query: returns its plan analysis and a summary, executing it read-only (EXPLAIN ANALYZE) unless analyze: false.",
+            description: "Suggest indexes from high sequential-scan tables, unindexed FK columns and pg_stat_statements. With sql, also tune that query: returns its plan analysis and a summary; analyze: true runs it read-only (EXPLAIN ANALYZE) for actual timings.",
             input_schema: object_schema(&[
                 (
                     "limit",
@@ -865,7 +865,7 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                     "analyze",
                     "boolean",
                     false,
-                    "With sql, execute it (read-only, rolled back) for actual timings. Default true.",
+                    "With sql, execute it (read-only, rolled back) for actual timings. Default false.",
                 ),
             ]),
         },
@@ -1006,7 +1006,7 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
         },
         Def {
             name: ToolName::AutoTuneQuery,
-            description: "Deprecated: use suggest_indexes with sql. Runs EXPLAIN ANALYZE on the query and returns the plan, index suggestions and a summary.",
+            description: "Deprecated: use suggest_indexes with sql and analyze: true. Runs EXPLAIN ANALYZE on the query and returns the plan, index suggestions and a summary.",
             input_schema: object_schema(&[(
                 "sql",
                 "string",
