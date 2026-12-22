@@ -218,3 +218,222 @@ async fn sql_a_person_wrote_keeps_its_rules() {
     let definer = "SELECT app.owner_rights()";
     assert!(enforce_routine_guards(&client, definer).await.is_err());
 }
+
+#[tokio::test]
+async fn a_bare_name_is_checked_as_the_table_postgres_opens() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let setup = "CREATE SCHEMA hr;
+        CREATE TABLE hr.pay (n int); INSERT INTO hr.pay VALUES (7);
+        CREATE TABLE public.pay (n int); INSERT INTO public.pay VALUES (1);
+        CREATE TABLE hr.staff (n int); INSERT INTO hr.staff VALUES (8);
+        ALTER ROLE spike SET search_path = hr, public;";
+    let deny = |entries: &[&str]| ProfileConfig {
+        deny_tables: entries.iter().map(|e| e.to_string()).collect(),
+        ..Default::default()
+    };
+    // The whole schema is denied, and nothing in the statement says `hr`.
+    let router = open(&pg.url, setup, deny(&["hr.*"]), AccessMode::Read).await;
+    for sql in ["SELECT n FROM staff", "SELECT n FROM pay"] {
+        for tool in ["run_select", "explain_query", "export_query", "execute_sql"] {
+            let out = router.call(tool, json!({ "sql": sql })).await;
+            assert!(out.is_error, "{tool} {sql}: {}", out.text);
+            assert!(out.text.contains("denied"), "{tool} {sql}: {}", out.text);
+        }
+    }
+    let rows = select(&router, "SELECT n FROM public.pay").await.unwrap();
+    assert_eq!(rows["rows"], json!([[1]]));
+
+    // A denied table of the same name elsewhere does not get in the way.
+    let router = open(&pg.url, "", deny(&["public.pay"]), AccessMode::Read).await;
+    let rows = select(&router, "SELECT n FROM pay").await.unwrap();
+    assert_eq!(rows["rows"], json!([[7]]));
+    assert!(select(&router, "SELECT n FROM public.pay").await.is_err());
+}
+
+/// Every tool that could repeat a value from the masked column `email`, or
+/// from SQL that another session ran.
+const LEAKS: &str = "
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+CREATE TABLE public.people (id int PRIMARY KEY, email text NOT NULL UNIQUE, kind text);
+INSERT INTO public.people SELECT i, CASE WHEN i % 2 = 0 THEN 'zqxsecret@x.co' || i ELSE 'b' || i END,
+  CASE WHEN i % 2 = 0 THEN 'alpha' ELSE 'beta' END FROM generate_series(1, 20) i;
+CREATE TABLE public.notes (id int, email text, kind text);
+INSERT INTO public.notes SELECT i, 'zqxsecret@x.co', 'alpha' FROM generate_series(1, 50) i;
+CREATE INDEX notes_lower ON public.notes (lower(email));
+CREATE MATERIALIZED VIEW public.contacts AS SELECT id, email AS contact, kind FROM public.notes;
+CREATE VIEW public.contact_view AS SELECT email AS contact FROM public.notes;
+CREATE FUNCTION public.shout(t text) RETURNS int LANGUAGE plpgsql STABLE AS
+  'BEGIN RAISE EXCEPTION ''bad value: %'', t; END';
+ANALYZE;
+";
+
+const VALUE: &str = "zqxsecret";
+
+#[tokio::test]
+async fn masked_values_do_not_come_back_another_way() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let other = nexql_conn::connect_once(&params_from_url(&pg.url).unwrap())
+        .await
+        .unwrap();
+    let router = open(&pg.url, LEAKS, ProfileConfig::default(), AccessMode::Read).await;
+    other
+        .batch_execute(&format!("SELECT '{VALUE}' AS a"))
+        .await
+        .unwrap();
+    // A held lock and a waiter, so that the lock tools have rows.
+    let blocker = nexql_conn::connect_once(&params_from_url(&pg.url).unwrap())
+        .await
+        .unwrap();
+    blocker
+        .batch_execute(&format!(
+            "BEGIN; UPDATE public.notes SET kind = 'x' WHERE email = '{VALUE}@x.co'"
+        ))
+        .await
+        .unwrap();
+    let url = pg.url.clone();
+    let waiter = tokio::spawn(async move {
+        let waiter = nexql_conn::connect_once(&params_from_url(&url).unwrap())
+            .await
+            .unwrap();
+        let _ = waiter
+            .batch_execute(&format!(
+                "UPDATE public.notes SET kind = 'y' WHERE email = '{VALUE}@x.co'"
+            ))
+            .await;
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    let selects = [
+        "SELECT * FROM pg_stats WHERE tablename = 'notes'",
+        "SELECT most_common_vals::text AS v FROM pg_stats WHERE tablename = 'notes'",
+        "SELECT most_common_vals::text AS v FROM pg_catalog.pg_stats",
+        "SELECT stavalues1::text AS v FROM pg_statistic",
+        "SELECT query AS q, pid FROM pg_stat_activity",
+        "SELECT lower(a.query) AS q FROM pg_stat_activity a",
+        "SELECT f AS q FROM pg_stat_get_activity(NULL) AS s(a, b, c, d, e, f)",
+        "SELECT (pg_stat_get_activity(NULL)).query AS q",
+        "SELECT pg_stat_get_backend_activity(i) AS q FROM generate_series(1, 50) i",
+        "SELECT email::int AS v FROM public.notes",
+        "SELECT email::regclass AS v FROM public.notes",
+        "SELECT email::date AS v FROM public.notes",
+        "SELECT ('{' || email)::jsonb AS v FROM public.notes",
+        "SELECT current_setting(email) AS v FROM public.notes",
+        "SELECT public.shout(email) AS v FROM public.notes",
+        "SELECT contact FROM public.contacts",
+        "SELECT contact AS v FROM public.contact_view",
+    ];
+    for sql in selects {
+        let out = router.call("run_select", json!({ "sql": sql })).await;
+        let shown = format!("{} {:?}", out.text, out.structured);
+        assert!(!shown.contains(VALUE), "{sql}: {shown}");
+    }
+    let out = select(&router, "SELECT pid, state FROM pg_stat_activity").await;
+    assert!(!out.unwrap().to_string().contains("redacted"));
+    for (tool, args) in [
+        ("table_stats", json!({"table": "public.notes"})),
+        ("table_stats", json!({"table": "public.notes_lower"})),
+        ("table_stats", json!({"table": "public.contacts"})),
+        (
+            "sample_values",
+            json!({"table": "public.contacts", "column": "contact"}),
+        ),
+        (
+            "sample_values",
+            json!({"table": "public.contact_view", "column": "contact"}),
+        ),
+        ("list_running_queries", json!({})),
+        ("find_blocking_locks", json!({})),
+        ("slow_queries", json!({})),
+        ("db_health_check", json!({})),
+        ("db_dashboard", json!({})),
+        ("suggest_indexes", json!({})),
+    ] {
+        let out = router.call(tool, args.clone()).await;
+        let shown = format!("{} {:?}", out.text, out.structured);
+        assert!(!shown.contains(VALUE), "{tool} {args}: {shown}");
+    }
+    // What is not masked stays.
+    let stats = router
+        .call("table_stats", json!({"table": "public.notes"}))
+        .await;
+    assert!(stats.text.contains("alpha"), "{}", stats.text);
+    let locks = router.call("find_blocking_locks", json!({})).await;
+    assert!(locks.text.contains("UPDATE public.notes"), "{}", locks.text);
+    blocker.batch_execute("ROLLBACK").await.unwrap();
+    waiter.await.unwrap();
+
+    // Errors of the write tools, which a person approved.
+    router.session().set_elicitation_backend(Arc::new(SaysYes));
+    for (tool, args) in [
+        (
+            "execute_sql",
+            json!({"sql": "UPDATE public.notes SET id = email::int"}),
+        ),
+        (
+            "execute_sql",
+            json!({"sql": "ALTER TABLE public.notes ALTER kind TYPE int USING email::int"}),
+        ),
+        (
+            "execute_sql",
+            json!({"sql": "MERGE INTO public.notes n USING (SELECT 1 AS i) s ON n.id = s.i
+                WHEN MATCHED THEN UPDATE SET kind = 'z'"}),
+        ),
+        (
+            "execute_sql",
+            json!({"sql": "BEGIN; DECLARE c CURSOR FOR SELECT email AS v FROM public.notes; FETCH c; COMMIT"}),
+        ),
+        (
+            "apply_ddl",
+            json!({"sql": "ALTER TABLE public.notes ADD CONSTRAINT one UNIQUE (email)"}),
+        ),
+    ] {
+        let out = router.call(tool, args.clone()).await;
+        let shown = format!("{} {:?}", out.text, out.structured);
+        assert!(!shown.contains(VALUE), "{tool} {args}: {shown}");
+    }
+}
+
+#[tokio::test]
+async fn show_diagnostic_values_brings_the_values_back() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let profile = ProfileConfig {
+        show_diagnostic_values: Some(true),
+        ..Default::default()
+    };
+    let router = open(&pg.url, LEAKS, profile, AccessMode::Read).await;
+    let sql = "SELECT most_common_vals::text AS v FROM pg_stats WHERE tablename = 'notes'";
+    let rows = select(&router, sql).await.unwrap();
+    assert!(rows.to_string().contains(VALUE));
+    let stats = router
+        .call("table_stats", json!({"table": "public.notes"}))
+        .await;
+    assert!(stats.text.contains(VALUE));
+    let error = select(&router, "SELECT email::int AS v FROM public.notes").await;
+    assert!(error.unwrap_err().contains(VALUE));
+}
+
+#[tokio::test]
+async fn errors_about_the_statement_itself_stay_complete() {
+    let Some(pg) = common::start_temp_pg() else {
+        return;
+    };
+    let router = open(&pg.url, LEAKS, ProfileConfig::default(), AccessMode::Read).await;
+    for (sql, want) in [
+        ("SELECT emial FROM public.notes", "\"notes.email\""),
+        ("SELECT 1 FROM public.missing", "\"public.missing\""),
+        ("SELECT 'abc'::int", "\"abc\""),
+        (
+            "SELECT id::text || 5 / (id - id) FROM public.notes",
+            "division by zero",
+        ),
+    ] {
+        let error = select(&router, sql).await.unwrap_err();
+        assert!(error.contains(want), "{sql}: {error}");
+    }
+}

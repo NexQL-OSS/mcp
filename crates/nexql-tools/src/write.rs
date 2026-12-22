@@ -9,9 +9,7 @@ use std::sync::Arc;
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use deadpool_postgres::Object;
 use nexql_conn::begin_read_only;
-use nexql_policy::{
-    AccessMode, ObjectRef, column_should_redact, enforce_read_table_policy, select_table_refs,
-};
+use nexql_policy::{AccessMode, ObjectRef, column_should_redact, select_table_refs};
 use pg_query::protobuf::node::Node as NodeEnum;
 use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
@@ -20,7 +18,7 @@ use tokio_postgres::types::{Json, ToSql};
 use uuid::Uuid;
 
 use crate::approval::{self, ApprovalRequest, require_approval};
-use crate::catalog_guard::{self, Reach};
+use crate::catalog_guard::{self, Reach, enforce_table_policy};
 use crate::cell_json::{
     ensure_redaction_names_present, redact_named_columns_in_payload, rows_to_json_vec,
     sensitive_output_names,
@@ -54,9 +52,9 @@ pub async fn execute_sql(
     let read = approval::is_read(&assessment) && !guarded;
     let mut approved = approval::Approved::NotNeeded;
     if read {
-        enforce_read_table_policy(&session.filter(), sql)?;
+        enforce_table_policy(&client, &session.filter(), sql).await?;
     } else {
-        request.check_tables(&session.filter());
+        request.check_tables(&session.filter(), &resolve_or_none(&client, sql).await);
         if dry_run && assessment.needs_autocommit {
             return Err(ToolError::InvalidArgs(format!(
                 "dry_run is not possible here: {}. Run it without dry_run.",
@@ -83,7 +81,7 @@ pub async fn execute_sql(
     {
         ToolSession::set_statement_timeout(&client, ms).await?;
     }
-    let mut rows_withheld = None;
+    let mut rows_withheld = rows_from_elsewhere(&assessment, &session.filter());
     let lineage_names = match sensitive_output_names(&client, sql, &session.filter()).await {
         Ok(names) => names,
         // The user approved the statement, not showing columns that masking
@@ -147,6 +145,41 @@ pub async fn execute_sql(
             Ok(ToolOutcome::ok_json(payload))
         }
         Err(e) => Err(append_constraint_hint(e)),
+    }
+}
+
+/// `FETCH`, `EXECUTE` and `CALL` return rows of a query written elsewhere, so
+/// masking cannot follow their columns.
+fn rows_from_elsewhere(
+    assessment: &nexql_policy::SqlAssessment,
+    filter: &nexql_policy::PolicyFilter,
+) -> Option<String> {
+    let masks = filter.name_heuristics_enabled() || !filter.pii_columns.is_empty();
+    let kind = assessment
+        .statement_types
+        .iter()
+        .find(|kind| matches!(kind.as_str(), "FetchStmt" | "ExecuteStmt" | "CallStmt"))?;
+    masks.then(|| {
+        format!(
+            "rows are not returned because masking cannot follow {}. Run the query itself with run_select",
+            kind.trim_end_matches("Stmt").to_uppercase()
+        )
+    })
+}
+
+/// Schemas of the tables `sql` names without one. SQL that cannot be read, or
+/// a failed lookup, leaves them out, and then the stricter check applies.
+async fn resolve_or_none(client: &Object, sql: &str) -> HashMap<String, String> {
+    catalog_guard::resolve_schemas(client, sql)
+        .await
+        .unwrap_or_default()
+}
+
+/// [`resolve_or_none`] on a connection of its own.
+pub(crate) async fn schemas_on(session: &ToolSession, sql: &str) -> HashMap<String, String> {
+    match session.checkout().await {
+        Ok(client) => resolve_or_none(&client, sql).await,
+        Err(_) => HashMap::new(),
     }
 }
 
@@ -710,7 +743,7 @@ pub async fn apply_ddl(
     assert_ddl_statement(sql)?;
     let assessment = nexql_policy::assess_sql(sql)?;
     let mut request = ApprovalRequest::from_assessment("apply DDL", sql, &assessment);
-    request.check_tables(&session.filter());
+    request.check_tables(&session.filter(), &schemas_on(session, sql).await);
     // `check_ddl_safety`'s findings go into the prompt so the user sees why
     // a statement is risky (table rewrite, data loss, long lock, …).
     let report = crate::dba_guard::analyze_ddl_safety(sql);
@@ -794,7 +827,7 @@ pub async fn create_index_concurrently(
     let assessment = nexql_policy::assess_sql(sql)?;
     let mut request =
         ApprovalRequest::from_assessment("create an index concurrently", sql, &assessment);
-    request.check_tables(&session.filter());
+    request.check_tables(&session.filter(), &schemas_on(session, sql).await);
     require_approval(session, &request, approved_by_user).await?;
 
     let client = session.checkout().await?;
@@ -914,6 +947,12 @@ pub async fn terminate_query(
     };
     let user: Option<String> = row.get("usename");
     let query: Option<String> = row.get("query");
+    let (connection_id, _) = session.active_context().await;
+    let query = if session.shows_diagnostic_values(&connection_id) {
+        query
+    } else {
+        query.map(|text| nexql_policy::hide_literals(&text))
+    };
     let mut reasons = vec![format!(
         "backend {pid} of {} running: {}",
         user.as_deref().unwrap_or("?"),

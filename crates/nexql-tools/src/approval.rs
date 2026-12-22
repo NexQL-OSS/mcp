@@ -27,9 +27,11 @@
 //! the database. Anything beyond that cannot be approved without a prompt, so
 //! a `read` connection stays read-only for such clients.
 
+use std::collections::HashMap;
+
 use nexql_policy::{
     AccessMode, PolicyError, PolicyFilter, SqlAssessment, SqlRisk, assess_sql,
-    enforce_read_table_policy, mode_covers,
+    enforce_table_policy_in, mode_covers,
 };
 use serde_json::{Value, json};
 
@@ -142,9 +144,10 @@ impl ApprovalRequest {
     }
 
     /// Ask every time when the SQL names a table the policy denies.
-    pub fn check_tables(&mut self, filter: &PolicyFilter) {
+    /// `schema_of`: where the connection finds names written without a schema.
+    pub fn check_tables(&mut self, filter: &PolicyFilter, schema_of: &HashMap<String, String>) {
         let Some(sql) = &self.sql else { return };
-        if let Err(err @ PolicyError::Denied(_)) = enforce_read_table_policy(filter, sql) {
+        if let Err(err @ PolicyError::Denied(_)) = enforce_table_policy_in(filter, sql, schema_of) {
             self.critical = true;
             self.needs_mode = AccessMode::Admin;
             self.reasons.push(err.to_string());
@@ -181,7 +184,10 @@ pub async fn approve_sql(
     let assessment = assess_sql(sql)?;
     let mut request = ApprovalRequest::from_assessment(action, sql, &assessment);
     request.reasons.extend(extra_reasons);
-    request.check_tables(&session.filter());
+    request.check_tables(
+        &session.filter(),
+        &crate::write::schemas_on(session, sql).await,
+    );
     let approved = require_approval(session, &request, approved_by_user).await?;
     Ok((assessment, approved))
 }

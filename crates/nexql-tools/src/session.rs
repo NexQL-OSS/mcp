@@ -160,7 +160,13 @@ pub fn policy_from_profile(
     if let Some(ms) = profile.and_then(|p| p.statement_timeout_ms) {
         caps = caps.with_statement_timeout_ms(ms);
     }
-    let filter = profile.map(filter_from_profile).unwrap_or_default();
+    let mut filter = profile.map(filter_from_profile).unwrap_or_default();
+    let show_diagnostic_values = profile
+        .and_then(|p| p.show_diagnostic_values)
+        .unwrap_or(false);
+    if !show_diagnostic_values {
+        filter.hide_diagnostic_values();
+    }
     ConnectionPolicy {
         access_mode,
         caps,
@@ -172,9 +178,7 @@ pub fn policy_from_profile(
         allow_functions: profile
             .map(|p| p.allow_functions.clone())
             .unwrap_or_default(),
-        show_diagnostic_values: profile
-            .and_then(|p| p.show_diagnostic_values)
-            .unwrap_or(false),
+        show_diagnostic_values,
     }
 }
 

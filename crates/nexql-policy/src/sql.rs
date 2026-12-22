@@ -5,7 +5,7 @@
 //!
 //! Replaces the TS prefix check at `ToolExecutor.ts:218`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use pg_query::ParseResult;
 use pg_query::protobuf::node::Node as NodeEnum;
@@ -117,6 +117,18 @@ pub fn is_subquery(sql: &str) -> Result<bool, PolicyError> {
 /// `search_path`, which this check cannot see. It is refused when an entry in
 /// `deny_tables` names a table called the same in any schema.
 pub fn enforce_read_table_policy(filter: &PolicyFilter, sql: &str) -> Result<(), PolicyError> {
+    enforce_table_policy_in(filter, sql, &HashMap::new())
+}
+
+/// [`enforce_read_table_policy`] with the schemas PostgreSQL finds names in.
+/// `schema_of` maps a name written without a schema to the schema it resolves
+/// to on the connection that runs `sql`. A name missing there gets the
+/// stricter check.
+pub fn enforce_table_policy_in(
+    filter: &PolicyFilter,
+    sql: &str,
+    schema_of: &HashMap<String, String>,
+) -> Result<(), PolicyError> {
     let result = parse_sql(sql)?;
     let facts = walk::facts(&result.protobuf)?;
     for name in &facts.cte_names {
@@ -129,6 +141,9 @@ pub fn enforce_read_table_policy(filter: &PolicyFilter, sql: &str) -> Result<(),
     for rel in facts.relations.iter().filter(|rel| !rel.is_cte) {
         match &rel.schema {
             Some(schema) => filter.require_table(schema, &rel.name)?,
+            None if schema_of.contains_key(&rel.name) => {
+                filter.require_table(&schema_of[&rel.name], &rel.name)?;
+            }
             None => {
                 if filter.denies_bare_name(&rel.name) {
                     return Err(PolicyError::Denied(format!(

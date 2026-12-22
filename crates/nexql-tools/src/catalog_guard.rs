@@ -12,13 +12,15 @@
 //! wrote. [`enforce_read_functions`] is for read tools an agent calls: it also
 //! refuses functions that may change something, wherever they are reached from.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use nexql_policy::sql::{
     attribute_refs, calls_in_source, denied_function_reason, implicit_calls, relation_refs,
     routine_refs, source_mentions_denied_function,
 };
-use nexql_policy::{is_allowed_by_user, is_known_read_function};
+use nexql_policy::{
+    PolicyFilter, enforce_table_policy_in, is_allowed_by_user, is_known_read_function,
+};
 
 use crate::error::ToolError;
 
@@ -98,6 +100,49 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
        OR (x.schema_name = '' AND n.nspname = ANY (current_schemas(true))))
   AND NOT EXISTS (SELECT 1 FROM pg_depend d
     WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')";
+
+/// The schema PostgreSQL finds each name in, on this connection.
+const LOOKUP_SCHEMAS: &str = "\
+SELECT x.name, n.nspname::text
+FROM unnest($1::text[]) AS x(name)
+JOIN pg_class c ON c.oid = to_regclass(quote_ident(x.name))
+JOIN pg_namespace n ON n.oid = c.relnamespace";
+
+/// Check the tables `sql` names against the profile's schema and table rules.
+/// A name without a schema is checked as the table PostgreSQL opens for it.
+pub async fn enforce_table_policy(
+    client: &tokio_postgres::Client,
+    filter: &PolicyFilter,
+    sql: &str,
+) -> Result<(), ToolError> {
+    let schemas = resolve_schemas(client, sql).await?;
+    Ok(enforce_table_policy_in(filter, sql, &schemas)?)
+}
+
+/// Schemas of the tables `sql` names without one. Tables that do not exist
+/// are left out.
+pub(crate) async fn resolve_schemas(
+    client: &tokio_postgres::Client,
+    sql: &str,
+) -> Result<HashMap<String, String>, ToolError> {
+    let names: Vec<String> = relation_refs(sql)?
+        .into_iter()
+        .filter(|rel| rel.schema.is_none())
+        .map(|rel| rel.name)
+        .collect();
+    if names.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = client
+        .query(LOOKUP_SCHEMAS, &[&names])
+        .await
+        .map_err(|err| {
+            ToolError::Execution(format!(
+                "could not look up tables on the search_path ({err}); refusing"
+            ))
+        })?;
+    Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
+}
 
 /// Why a statement was refused, and how far it reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

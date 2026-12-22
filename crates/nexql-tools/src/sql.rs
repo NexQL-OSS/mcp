@@ -100,6 +100,17 @@ ORDER BY attname
     .to_owned()
 }
 
+/// Whether `$1.$2` is a relation with columns of its own (not an index), and
+/// their names. One row, also when there is no such relation.
+pub fn relation_columns() -> &'static str {
+    "SELECT bool_or(c.relkind IN ('r', 'p', 'v', 'm', 'f')),
+            COALESCE(array_agg(a.attname::text) FILTER (WHERE a.attnum > 0), '{}'::text[])
+     FROM pg_class c
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped
+     WHERE n.nspname = $1 AND c.relname = $2"
+}
+
 pub fn column_details(schema: &str, table: &str) -> String {
     let reg = regclass_literal(schema, table);
     format!(
@@ -858,6 +869,7 @@ fn levenshtein(a: String, b: String) -> usize {
 
 /// Map tokio-postgres errors from `pg_stat_statements` queries to actionable guidance.
 pub fn map_stat_statements_error(e: &tokio_postgres::Error) -> Option<String> {
+    // The name of the missing view is all this looks for.
     let message = nexql_conn::format_postgres_error(e);
     if is_pg_stat_statements_error_message(&message) {
         Some(

@@ -10,6 +10,7 @@ pub mod error;
 pub mod filter;
 pub mod functions;
 pub mod lineage;
+pub mod literals;
 mod parse;
 pub mod sql;
 mod walk;
@@ -25,9 +26,9 @@ pub use caps::{
 };
 pub use error::PolicyError;
 pub use filter::{
-    ObjectRef, PII_REDACTED, PolicyFilter, column_matches_pii_policy, column_should_redact,
-    column_should_redact_with_unmask, configured_pii_names, is_personal_data_column_name,
-    is_pii_column, is_sensitive_column_name, is_unmasked_column,
+    DIAGNOSTIC_COLUMNS, ObjectRef, PII_REDACTED, PolicyFilter, column_matches_pii_policy,
+    column_should_redact, column_should_redact_with_unmask, configured_pii_names,
+    is_personal_data_column_name, is_pii_column, is_sensitive_column_name, is_unmasked_column,
 };
 pub use functions::{is_allowed_by_user, is_known_read_function};
 pub use lineage::{
@@ -35,8 +36,9 @@ pub use lineage::{
     analyze_output_lineage, analyze_output_lineage_resolved, analyze_output_lineage_with_catalog,
     analyze_output_lineage_with_unmask, analyze_output_lineage_with_views,
 };
+pub use literals::hide_literals;
 pub use parse::parse_statement;
 pub use sql::{
-    SqlDecision, enforce_read_table_policy, ensure_readonly_sql, ensure_write_sql, is_subquery,
-    select_table_refs, validate_readonly_sql, validate_write_sql,
+    SqlDecision, enforce_read_table_policy, enforce_table_policy_in, ensure_readonly_sql,
+    ensure_write_sql, is_subquery, select_table_refs, validate_readonly_sql, validate_write_sql,
 };

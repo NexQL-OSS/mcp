@@ -12,18 +12,18 @@ use nexql_index::{
 };
 use nexql_policy::{
     ObjectRef, PolicyCaps, PolicyFilter, SqlDecision, column_should_redact,
-    enforce_read_table_policy, is_sensitive_column_name, select_table_refs, validate_readonly_sql,
+    is_sensitive_column_name, select_table_refs, validate_readonly_sql,
 };
 use serde_json::{Value, json};
 
-use crate::catalog_guard::enforce_read_functions;
+use crate::catalog_guard::{enforce_read_functions, enforce_table_policy};
 use crate::cell_json::{
     columnarize_read_payload, columnarize_row_arrays, ensure_redaction_names_present,
     heuristic_output_names, metadata_output_hits, redact_named_columns_in_payload,
     rows_to_json_array, sensitive_output_names_with_unmask,
 };
 use crate::critique;
-use crate::error::ToolError;
+use crate::error::{ErrorDetail, ToolError};
 use crate::export::{ExportFormat, columns_from_rows, rows_to_csv, rows_to_sql_insert};
 use crate::format::rows_to_markdown;
 use crate::plan::{analyze_deep_plan, build_explain_sql, extract_plan_metrics};
@@ -261,6 +261,65 @@ impl ToolRouter {
         policy_to_query_filter(&self.session.filter_for(connection_id))
     }
 
+    /// The connection a call is for: its `connectionId`, else the active one.
+    async fn connection_id_of(&self, args: &Value) -> String {
+        match args.get("connectionId").and_then(Value::as_str) {
+            Some(id) => id.to_owned(),
+            None => self.session.active_context().await.0,
+        }
+    }
+
+    /// Whether query text and statistics may show values on the active
+    /// connection.
+    async fn shows_values(&self) -> bool {
+        let (connection_id, _) = self.session.active_context().await;
+        self.session.shows_diagnostic_values(&connection_id)
+    }
+
+    /// Rows from a query list, with the values taken out of the SQL text.
+    async fn query_list(&self, rows: &[tokio_postgres::Row]) -> Value {
+        let mut value = rows_to_json(rows);
+        if !self.shows_values().await {
+            hide_query_values(&mut value);
+        }
+        value
+    }
+
+    /// Names of the columns of `schema.table` that are masked in query
+    /// results. `None`: not known, so treat all of them as masked.
+    async fn masked_columns(
+        &self,
+        client: &deadpool_postgres::Object,
+        connection_id: &str,
+        schema: &str,
+        table: &str,
+    ) -> Option<Vec<String>> {
+        // Statistics of an index are about an expression, not a column.
+        let row = client
+            .query_one(sql::relation_columns(), &[&schema, &table])
+            .await
+            .ok()?;
+        let is_table: Option<bool> = row.get(0);
+        let columns: Vec<String> = row.get(1);
+        if is_table != Some(true) {
+            return None;
+        }
+        let filter = self.session.filter_for(connection_id);
+        let unmask = self.session.unmask_for(connection_id);
+        let all = format!("SELECT * FROM {}", sql::quote_ref(schema, table));
+        // A view's columns are masked by where they come from.
+        let (mut masked, waived) =
+            sensitive_output_names_with_unmask(client, &all, &filter, &unmask)
+                .await
+                .ok()?;
+        let tables = [ObjectRef::new(schema, table)];
+        masked.extend(columns.into_iter().filter(|column| {
+            nexql_policy::column_should_redact_with_unmask(&filter, &unmask, &tables, column)
+                && !waived.contains(column)
+        }));
+        Some(masked)
+    }
+
     async fn execution_scope_from_args(&self, args: &Value) -> Result<ExecutionScope, ToolError> {
         let ctx = self
             .session
@@ -287,8 +346,19 @@ impl ToolRouter {
     }
 
     pub async fn call(&self, name: &str, args: Value) -> ToolOutcome {
+        let sent = args.clone();
         let outcome = match self.call_inner(name, args).await {
             Ok(out) => out,
+            Err(ToolError::Postgres(e)) => {
+                let connection_id = self.connection_id_of(&sent).await;
+                let mut texts = Vec::new();
+                collect_strings(&sent, &mut texts);
+                let detail = ErrorDetail {
+                    show_values: self.session.shows_diagnostic_values(&connection_id),
+                    sent: &texts,
+                };
+                ToolOutcome::err(format!("postgres error: {}", detail.format(&e)))
+            }
             Err(e) => ToolOutcome::err(e.to_string()),
         };
         let outcome = Self::columnarize_outcome(name, outcome);
@@ -1975,8 +2045,12 @@ impl ToolRouter {
         Vec::new()
     }
 
-    async fn enrich_query_error(&self, pg_err: &tokio_postgres::Error) -> String {
-        let base = nexql_conn::format_postgres_error(pg_err);
+    async fn enrich_query_error(
+        &self,
+        pg_err: &tokio_postgres::Error,
+        detail: ErrorDetail<'_>,
+    ) -> String {
+        let base = detail.format(pg_err);
         let refs = self.collect_index_refs().await;
         sql::enhance_sql_error(&base, &refs)
     }
@@ -2380,6 +2454,18 @@ impl ToolRouter {
         if values.is_empty()
             && let Ok(client) = self.session.checkout().await
         {
+            let masked = self
+                .masked_columns(&client, &connection_id, schema, table)
+                .await;
+            if masked.is_none_or(|masked| masked.iter().any(|m| m.eq_ignore_ascii_case(col))) {
+                return Ok(ToolOutcome::ok_json(json!({
+                    "values": [],
+                    "piiRedactedColumns": [col],
+                    "message": format!(
+                        "column {schema}.{table}.{col} is treated as sensitive and was not sampled"
+                    ),
+                })));
+            }
             let parts: Vec<&str> = ref_.split('.').collect();
             let (schema, table) = match parts.as_slice() {
                 [s, t] => (*s, *t),
@@ -2658,7 +2744,6 @@ impl ToolRouter {
                 ));
             }
         }
-        enforce_read_table_policy(&scope.filter, sql)?;
         let params = parse_sql_params(args);
         let limit = args
             .get("limit")
@@ -2749,13 +2834,7 @@ impl ToolRouter {
             strip_trailing_semicolons(sql)
         );
         let rows = self
-            .query_with_hints(
-                &client,
-                &count_sql,
-                &pg_param_refs,
-                timeout_ms,
-                &scope.allow_functions,
-            )
+            .query_with_hints(&client, &count_sql, &pg_param_refs, timeout_ms, scope)
             .await?;
         if let Some(total) = rows.first().and_then(|r| r.try_get::<_, i64>(0).ok()) {
             obj.insert("total_count".into(), json!(total));
@@ -2982,7 +3061,6 @@ impl ToolRouter {
                 ));
             }
         }
-        enforce_read_table_policy(&scope.filter, sql)?;
         let is_explain = nexql_policy::assess_sql(sql)?.statement_types == ["ExplainStmt"];
         let clean = if is_explain {
             sql.to_string()
@@ -3106,6 +3184,16 @@ impl ToolRouter {
         let columns = client
             .query(&sql::column_stats(&schema, &name), &[])
             .await?;
+        let mut columns = rows_to_json(&columns);
+        if !self
+            .session
+            .shows_diagnostic_values(&scope.ctx.connection_id)
+        {
+            let masked = self
+                .masked_columns(&client, &scope.ctx.connection_id, &schema, &name)
+                .await;
+            hide_common_values(&mut columns, masked.as_deref());
+        }
         let size = rows_to_json(&stats)
             .as_array()
             .and_then(|a| a.first())
@@ -3121,7 +3209,7 @@ impl ToolRouter {
             ToolOutcome::ok_json(json!({
                 "size": size,
                 "activity": activity,
-                "columns": rows_to_json(&columns),
+                "columns": columns,
             })),
         ))
     }
@@ -3137,13 +3225,13 @@ impl ToolRouter {
     async fn list_running_queries(&self) -> Result<ToolOutcome, ToolError> {
         let client = self.session.checkout().await?;
         let rows = client.query(sql::running_queries(), &[]).await?;
-        Ok(ToolOutcome::ok_json(rows_to_json(&rows)))
+        Ok(ToolOutcome::ok_json(self.query_list(&rows).await))
     }
 
     async fn find_blocking_locks(&self) -> Result<ToolOutcome, ToolError> {
         let client = self.session.checkout().await?;
         let rows = client.query(sql::blocking_locks(), &[]).await?;
-        let values = rows_to_json(&rows);
+        let values = self.query_list(&rows).await;
         if values.as_array().map(|a| a.is_empty()).unwrap_or(true) {
             return Ok(ToolOutcome::ok_json(json!({
                 "message": "No blocking locks found.",
@@ -3161,7 +3249,7 @@ impl ToolRouter {
             .unwrap_or(SLOW_QUERIES_DEFAULT);
         let client = self.session.checkout().await?;
         match client.query(&sql::slow_queries(limit), &[]).await {
-            Ok(rows) => Ok(ToolOutcome::ok_json(rows_to_json(&rows))),
+            Ok(rows) => Ok(ToolOutcome::ok_json(self.query_list(&rows).await)),
             Err(e) => {
                 if let Some(message) = sql::map_stat_statements_error(&e) {
                     Ok(ToolOutcome::ok_json(json!({
@@ -3188,7 +3276,7 @@ impl ToolRouter {
         for (key, q) in sections {
             match client.query(*q, &[]).await {
                 Ok(rows) => {
-                    report.insert((*key).into(), rows_to_json(&rows));
+                    report.insert((*key).into(), self.query_list(&rows).await);
                 }
                 Err(e) => {
                     report.insert((*key).into(), json!({ "error": e.to_string() }));
@@ -3228,6 +3316,7 @@ impl ToolRouter {
             .await?;
         let (connection_id, _) = self.session.active_context().await;
         let allowed = self.session.allowed_functions_for(&connection_id);
+        enforce_table_policy(&client, &self.session.filter(), explain_sql).await?;
         enforce_read_functions(&client, explain_sql, &allowed).await?;
         nexql_conn::begin_read_only(&client)
             .await
@@ -3321,7 +3410,7 @@ impl ToolRouter {
             Err(e) => {
                 query_errors.insert(
                     "high_seq_scan_tables".into(),
-                    json!(nexql_conn::format_postgres_error(&e)),
+                    json!(ToolError::from(e).to_string()),
                 );
                 Value::Null
             }
@@ -3332,7 +3421,7 @@ impl ToolRouter {
             Err(e) => {
                 query_errors.insert(
                     "unindexed_fk_columns".into(),
-                    json!(nexql_conn::format_postgres_error(&e)),
+                    json!(ToolError::from(e).to_string()),
                 );
                 Value::Null
             }
@@ -3350,17 +3439,15 @@ impl ToolRouter {
                 if let Some(message) = sql::map_stat_statements_error(&e) {
                     pg_stat_note = Some(message);
                 } else {
-                    query_errors.insert(
-                        "slow_queries".into(),
-                        json!(nexql_conn::format_postgres_error(&e)),
-                    );
+                    query_errors
+                        .insert("slow_queries".into(), json!(ToolError::from(e).to_string()));
                 }
             }
         }
 
         let mut plan_heuristics = Value::Null;
         if let Some(sql_text) = args.get("sql").and_then(|v| v.as_str()) {
-            require_select_or_with(&self.session.filter(), sql_text)?;
+            require_select_or_with(sql_text)?;
             let explain = build_explain_sql(sql_text, false);
             match self.run_explain_in_transaction(&explain).await {
                 Ok(outcome) => {
@@ -3576,7 +3663,7 @@ impl ToolRouter {
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
         let scope = self.execution_scope_from_args(args).await?;
-        require_select_or_with(&scope.filter, sql)?;
+        require_select_or_with(sql)?;
 
         let format = args
             .get("format")
@@ -3705,7 +3792,7 @@ impl ToolRouter {
         for (key, q) in sections {
             match client.query(*q, &[]).await {
                 Ok(rows) => {
-                    report.insert((*key).into(), rows_to_json(&rows));
+                    report.insert((*key).into(), self.query_list(&rows).await);
                 }
                 Err(e) => {
                     report.insert((*key).into(), json!({ "error": e.to_string() }));
@@ -3740,7 +3827,7 @@ impl ToolRouter {
             .get("sql")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
-        require_select_or_with(&self.session.filter(), sql)?;
+        require_select_or_with(sql)?;
         let analyze = args
             .get("analyze")
             .and_then(|v| v.as_bool())
@@ -3955,13 +4042,7 @@ impl ToolRouter {
 
         let Some(max_rows) = max_rows else {
             let rows = self
-                .query_with_hints(
-                    &client,
-                    sql,
-                    &pg_param_refs,
-                    timeout_ms,
-                    &scope.allow_functions,
-                )
+                .query_with_hints(&client, sql, &pg_param_refs, timeout_ms, scope)
                 .await?;
             let values = rows_to_json(&rows);
             let payload = self
@@ -3997,13 +4078,7 @@ impl ToolRouter {
             max_rows + 1
         );
         let rows = self
-            .query_with_hints(
-                &client,
-                &wrapped,
-                &pg_param_refs,
-                timeout_ms,
-                &scope.allow_functions,
-            )
+            .query_with_hints(&client, &wrapped, &pg_param_refs, timeout_ms, scope)
             .await?;
         let has_more = rows.len() as u32 > max_rows;
         let keep_len = if has_more {
@@ -4047,9 +4122,13 @@ impl ToolRouter {
         sql: &str,
         params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
         timeout_ms: u32,
-        allow_functions: &[String],
+        scope: &ExecutionScope,
     ) -> Result<Vec<tokio_postgres::Row>, ToolError> {
-        enforce_read_functions(client, sql, allow_functions).await?;
+        enforce_table_policy(client, &scope.filter, sql).await?;
+        enforce_read_functions(client, sql, &scope.allow_functions).await?;
+        let show_values = self
+            .session
+            .shows_diagnostic_values(&scope.ctx.connection_id);
         // On every profile: these tools only read.
         nexql_conn::begin_read_only(client)
             .await
@@ -4065,7 +4144,13 @@ impl ToolRouter {
                 }))
                 .unwrap_or_else(|_| format!("statement timeout after {timeout_ms}ms")),
             )),
-            Err(e) => Err(ToolError::Execution(self.enrich_query_error(&e).await)),
+            Err(e) => {
+                let detail = ErrorDetail {
+                    show_values,
+                    sent: &[sql],
+                };
+                Err(ToolError::Execution(self.enrich_query_error(&e, detail).await))
+            }
         };
         let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
         if let Err(err) = client.batch_execute(end).await {
@@ -4314,7 +4399,7 @@ fn policy_to_query_filter(filter: &PolicyFilter) -> QueryPolicyFilter {
     }
 }
 
-fn require_select_or_with(filter: &PolicyFilter, sql: &str) -> Result<(), ToolError> {
+fn require_select_or_with(sql: &str) -> Result<(), ToolError> {
     match validate_readonly_sql(sql)? {
         SqlDecision::Allow => {}
         SqlDecision::Reject => {
@@ -4323,7 +4408,6 @@ fn require_select_or_with(filter: &PolicyFilter, sql: &str) -> Result<(), ToolEr
             ));
         }
     }
-    enforce_read_table_policy(filter, sql)?;
     if !nexql_policy::is_subquery(sql)? {
         return Err(ToolError::Execution(
             "Security Error: Only SELECT or WITH statements can be analyzed.".into(),
@@ -4372,6 +4456,49 @@ fn is_free_text_column_name(column: &str) -> bool {
 /// Two decimals are enough to rank by; full f64 noise costs tokens per hit.
 fn round_score(score: f64) -> f64 {
     (score * 100.0).round() / 100.0
+}
+
+/// Every string in `value`, keys left out.
+fn collect_strings<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) => out.push(text),
+        Value::Array(items) => items.iter().for_each(|item| collect_strings(item, out)),
+        Value::Object(map) => map.values().for_each(|item| collect_strings(item, out)),
+        _ => {}
+    }
+}
+
+/// Take the values out of SQL text in `…query` fields.
+fn hide_query_values(rows: &mut Value) {
+    for row in rows.as_array_mut().into_iter().flatten() {
+        for (key, value) in row.as_object_mut().into_iter().flatten() {
+            if key.ends_with("query")
+                && let Value::String(text) = value
+            {
+                *text = nexql_policy::hide_literals(text);
+            }
+        }
+    }
+}
+
+/// Drop the most common values of masked columns from column statistics.
+/// `masked`: `None` when it is not known which are.
+fn hide_common_values(columns: &mut Value, masked: Option<&[String]>) {
+    for row in columns.as_array_mut().into_iter().flatten() {
+        let Some(row) = row.as_object_mut() else {
+            continue;
+        };
+        let name = row.get("column_name").and_then(Value::as_str);
+        let show = masked.is_some_and(|masked| {
+            name.is_some_and(|name| !masked.iter().any(|m| m.eq_ignore_ascii_case(name)))
+        });
+        if !show && row.get("most_common_values").is_some_and(|v| !v.is_null()) {
+            row.insert(
+                "most_common_values".into(),
+                json!(nexql_policy::PII_REDACTED),
+            );
+        }
+    }
 }
 
 fn strip_trailing_semicolons(sql: &str) -> &str {

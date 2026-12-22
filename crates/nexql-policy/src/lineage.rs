@@ -563,7 +563,82 @@ impl Analysis<'_> {
     /// they are evaluated against the scope bound so far. A whole-row
     /// argument such as `to_jsonb(u)` is rejected by the usual whole-row
     /// rules; any other sensitive input taints every output column.
+    /// `FROM pg_stat_get_activity(…)`: only the column with the SQL text is
+    /// sensitive. An alias can rename columns, so it is found by position.
+    fn query_text_columns(&self, func: &RangeFunction) -> Option<Rel> {
+        let [item] = func.functions.as_slice() else {
+            return None;
+        };
+        let call = match item.node.as_ref() {
+            Some(NodeEnum::List(list)) => list.items.first()?,
+            _ => item,
+        };
+        let Some(NodeEnum::FuncCall(call)) = call.node.as_ref() else {
+            return None;
+        };
+        let function = func_name(call)?;
+        if func.is_rowsfrom
+            || func.ordinality
+            || function == "pg_stat_get_backend_activity"
+            || !self.returns_query_text(&function)
+        {
+            return None;
+        }
+        let renamed: Vec<&str> = func
+            .alias
+            .iter()
+            .flat_map(|alias| alias.colnames.iter().filter_map(node_str))
+            .collect();
+        let is_text = |(i, name): (usize, &&str)| match function.as_str() {
+            "pg_stat_get_activity" => i == 5,
+            // Older versions have one column less before it.
+            "pg_stat_statements" => i == 4 || (i == 3 && *name != "queryid"),
+            _ => false,
+        };
+        let mut cols: Vec<DerivedCol> = renamed
+            .iter()
+            .enumerate()
+            .map(|(i, name)| DerivedCol {
+                name: (*name).to_owned(),
+                tainted: is_text((i, name)),
+                unmasked: false,
+            })
+            .collect();
+        if !cols.iter().any(|c| c.tainted) {
+            cols.push(DerivedCol {
+                name: "query".into(),
+                tainted: true,
+                unmasked: false,
+            });
+        }
+        let alias = func
+            .alias
+            .as_ref()
+            .map(|a| a.aliasname.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| function.clone());
+        Some(Rel {
+            schema: String::new(),
+            name: alias.clone(),
+            alias,
+            kind: RelKind::Derived(cols),
+        })
+    }
+
+    /// Functions that return SQL other sessions ran, values included.
+    fn returns_query_text(&self, function: &str) -> bool {
+        self.filter.hides_diagnostic_values()
+            && matches!(
+                function,
+                "pg_stat_get_activity" | "pg_stat_get_backend_activity" | "pg_stat_statements"
+            )
+    }
+
     fn bind_function(&mut self, func: &RangeFunction, scope: &mut Vec<Rel>) {
+        if let Some(rel) = self.query_text_columns(func) {
+            scope.push(rel);
+            return;
+        }
         let mut tainted = false;
         let mut first_name = None;
         for item in &func.functions {
@@ -742,7 +817,8 @@ impl Analysis<'_> {
             schema.to_ascii_lowercase(),
             rv.relname.to_ascii_lowercase()
         );
-        if self.views.contains_key(&key) {
+        // PostgreSQL's own views are described by `DIAGNOSTIC_COLUMNS`.
+        if schema != "pg_catalog" && self.views.contains_key(&key) {
             return self.expand_view(&key, &schema, &rv.relname, alias);
         }
         Rel {
@@ -806,6 +882,10 @@ impl Analysis<'_> {
             for (col, name) in cols.iter_mut().zip(&body.columns) {
                 col.name = name.clone();
             }
+        }
+        for col in &mut cols {
+            // `pii_columns` can name a column of the view itself.
+            col.tainted |= is_pii_column(&self.filter.pii_columns, schema, name, &col.name);
         }
         Rel {
             schema: schema.to_owned(),
@@ -1183,6 +1263,9 @@ impl Analysis<'_> {
             || func.funcname.first().and_then(node_str) == Some("pg_catalog");
         if builtin && func_name(func).is_some_and(|n| n.eq_ignore_ascii_case("count")) {
             return ExprKind::Value;
+        }
+        if func_name(func).is_some_and(|name| self.returns_query_text(&name)) {
+            return ExprKind::Tainted;
         }
         let mut kinds = Vec::new();
         for arg in func.args.iter().chain(func.agg_order.iter()) {

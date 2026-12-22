@@ -70,7 +70,7 @@ Read-mode statements run inside `BEGIN READ ONLY`. A second `BEGIN` is only a wa
 
 Every check reads the whole parse tree. A statement that cannot be parsed, is nested too deeply, or holds something this version does not know is refused by the read tools, and asks every time in the write tools. If the user approves it, only the row count comes back, because masking cannot follow it.
 
-`deny_tables`, `deny_schemas` and the schema allowlist apply to every table a read statement names. A name without a schema is taken as `public`, and is refused if `deny_tables` names a table called the same in any schema. A `WITH` query may not share a denied table's name. A write or DDL statement that names a denied table asks every time.
+`deny_tables`, `deny_schemas` and the schema allowlist apply to every table a read statement names. A name without a schema is checked as the table PostgreSQL opens for it on that connection's `search_path`. If that lookup finds no table, the name is taken as `public`, and is refused if `deny_tables` names a table called the same in any schema. A `WITH` query may not share a denied table's name. A write or DDL statement that names a denied table asks every time.
 
 The read tools an agent calls refuse any function that PostgreSQL marks `VOLATILE`, unless it is on a checked-in list of functions that change nothing (`random()`, `pg_total_relation_size()` and the like, in `crates/nexql-policy/src/functions.rs`), and any `SECURITY DEFINER` function outside `pg_catalog`. That includes functions reached through a view, an operator, a cast, an aggregate, or another function's body. The error names the function. If it only reads, add it to `allow_functions` on the profile in your own `config.toml`; a project's config cannot, and the model has no tool that can. In `execute_sql`, such a call asks the user first. How a function is marked is its author's claim, not a proof, so the read-only transaction stays the last barrier. Not followed: row-level security policies, domain constraints and index expressions, which only the owner of a table or type can define.
 
@@ -101,3 +101,13 @@ To show one personal-data column while keeping the rest masked, list it in the p
 - The same column name on another table is not unmasked.
 - Only the user's own `config.toml` can set it. A project's `.nexql/config.toml` (or `.nexql-mcp.toml`) can only tighten policy: `unmask_columns`, `personal_data_heuristics` and `sensitive_name_heuristics` there are ignored with a warning. The `save_profile` tool keeps an existing list but does not take one from the model.
 - `nexql-mcp doctor` lists the unmasked columns on their own line, and any entry that has no effect.
+
+Values of masked columns also stay out of the places PostgreSQL copies them to:
+
+- `table_stats` hides the most common values of masked columns, and of indexes. A view or materialized view column counts as masked when it comes from one.
+- `pg_stats`, `pg_statistic` and the other statistics tables have their value columns masked, whatever table they describe, as do the SQL text in `pg_stat_activity` and `pg_stat_statements` and stored password columns.
+- `list_running_queries`, `find_blocking_locks`, `slow_queries` and the health tools show queries with `?` in place of each string and number.
+- An error raised while a statement runs keeps its message, SQLSTATE, table, column and constraint, but values it quotes are replaced by `…` unless the caller sent them, and its detail and hint are left out. The text of `RAISE` in a function is hidden. Errors about the statement itself (a misspelled column, bad syntax) are complete.
+- Rows of `FETCH`, `EXECUTE` and `CALL` are not returned.
+
+`show_diagnostic_values = true` on the profile turns this off, for debugging. Like `unmask_columns`, only the user's own `config.toml` can set it.

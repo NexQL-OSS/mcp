@@ -39,6 +39,11 @@ pii_columns = ["public.users.ssn", "public.users.email"]
 # `schema.*`, or a built-in by its name. Functions that read server files or
 # run SQL from a string stay blocked. Only this file can set it.
 # allow_functions = ["reporting.monthly_total"]
+# Column statistics of masked columns, the values in query lists
+# (list_running_queries, slow_queries, ...) and the values PostgreSQL quotes in
+# errors are hidden too. Uncomment to show them while debugging. Only this
+# file can set it.
+# show_diagnostic_values = true
 max_rows = 200
 # Display only, never used to connect: where connection lists (NexQL Desktop)
 # file this profile, as a slash-separated path, and labels to filter by

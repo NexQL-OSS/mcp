@@ -21,7 +21,7 @@ pub use config::{
     log_secret_migration_report, migrate_plaintext_secrets, prepare_profile_for_persist,
     profile_has_plaintext_secret, write_with_backup,
 };
-pub use error::{ConnError, format_postgres_error};
+pub use error::{ConnError, format_postgres_error, format_postgres_error_without_values};
 pub use pool::{
     BEGIN_READ_ONLY, ConnectionReport, PoolOptions, apply_session_guards, begin_read_only,
     checkout_guarded, checkout_guarded_with_target, connect_once, connection_target, create_pool,

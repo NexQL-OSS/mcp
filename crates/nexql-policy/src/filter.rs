@@ -111,6 +111,21 @@ impl PolicyFilter {
             || (self.personal_data_heuristics && is_personal_data_column_name(column))
     }
 
+    /// Also mask what PostgreSQL keeps about other data: column statistics,
+    /// the text of other queries, and stored passwords. Does nothing when the
+    /// filter masks nothing.
+    pub fn hide_diagnostic_values(&mut self) {
+        if self.name_heuristics_enabled() || !self.pii_columns.is_empty() {
+            self.pii_columns
+                .extend(DIAGNOSTIC_COLUMNS.iter().map(|c| c.to_string()));
+        }
+    }
+
+    /// Whether [`Self::hide_diagnostic_values`] took effect.
+    pub fn hides_diagnostic_values(&self) -> bool {
+        self.pii_columns.iter().any(|c| c == DIAGNOSTIC_COLUMNS[0])
+    }
+
     pub fn require_table(&self, schema: &str, table: &str) -> Result<(), PolicyError> {
         if self.allows_table(schema, table) {
             Ok(())
@@ -122,12 +137,43 @@ impl PolicyFilter {
     }
 }
 
+/// System catalog columns that hold values from user tables, SQL text or
+/// passwords. `*` stands for the schema the extension is installed in.
+pub const DIAGNOSTIC_COLUMNS: &[&str] = &[
+    "pg_catalog.pg_stats.most_common_vals",
+    "pg_catalog.pg_stats.histogram_bounds",
+    "pg_catalog.pg_stats.most_common_elems",
+    "pg_catalog.pg_stats.range_bounds_histogram",
+    "pg_catalog.pg_stats_ext.most_common_vals",
+    "pg_catalog.pg_stats_ext_exprs.most_common_vals",
+    "pg_catalog.pg_stats_ext_exprs.histogram_bounds",
+    "pg_catalog.pg_stats_ext_exprs.most_common_elems",
+    "pg_catalog.pg_statistic.stavalues1",
+    "pg_catalog.pg_statistic.stavalues2",
+    "pg_catalog.pg_statistic.stavalues3",
+    "pg_catalog.pg_statistic.stavalues4",
+    "pg_catalog.pg_statistic.stavalues5",
+    "pg_catalog.pg_statistic_ext_data.stxdmcv",
+    "pg_catalog.pg_statistic_ext_data.stxdexpr",
+    "pg_catalog.pg_stat_activity.query",
+    "pg_catalog.pg_prepared_statements.statement",
+    "pg_catalog.pg_cursors.statement",
+    "*.pg_stat_statements.query",
+    "pg_catalog.pg_authid.rolpassword",
+    "pg_catalog.pg_shadow.passwd",
+    "pg_catalog.pg_user_mapping.umoptions",
+    "pg_catalog.pg_user_mappings.umoptions",
+    "pg_catalog.pg_subscription.subconninfo",
+];
+
 /// Placeholder substituted for PII column values in query results.
 pub const PII_REDACTED: &str = "<redacted>";
 
 pub fn is_pii_column(pii: &[String], schema: &str, table: &str, column: &str) -> bool {
     let qualified = format!("{schema}.{table}.{column}");
-    pii.iter().any(|p| p == &qualified)
+    let in_any_schema = &qualified[schema.len() + 1..];
+    pii.iter()
+        .any(|p| p == &qualified || p.strip_prefix("*.") == Some(in_any_schema))
 }
 
 /// True when `column` is flagged PII on any table referenced by the query.
@@ -316,7 +362,11 @@ pub fn configured_pii_names<'a>(
     let prefix = format!("{schema}.{table}.");
     pii_columns
         .iter()
-        .filter_map(|entry| entry.strip_prefix(&prefix))
+        .filter_map(|entry| {
+            entry
+                .strip_prefix(&prefix)
+                .or_else(|| entry.strip_prefix(&prefix.replacen(schema, "*", 1)))
+        })
         .filter(|col| !col.is_empty() && !col.contains('.'))
         .collect()
 }
