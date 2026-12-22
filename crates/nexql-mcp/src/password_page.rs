@@ -19,6 +19,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
+use nexql_proto::token_matches;
 use nexql_tools::{OpenedPage, PasswordForm, PasswordPage, SubmitPassword};
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -83,16 +84,6 @@ impl PasswordPage for LocalPasswordPage {
             expires_in_secs: PAGE_TTL.as_secs(),
         })
     }
-}
-
-/// Constant-time token comparison.
-fn token_matches(expected: &str, given: &str) -> bool {
-    expected.len() == given.len()
-        && expected
-            .bytes()
-            .zip(given.bytes())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
 }
 
 /// The request is for this page: right token, and addressed to the loopback
@@ -282,13 +273,6 @@ async fn submit(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn token_comparison() {
-        assert!(token_matches("abc", "abc"));
-        assert!(!token_matches("abc", "abd"));
-        assert!(!token_matches("abc", "ab"));
-    }
 
     #[test]
     fn details_are_escaped() {

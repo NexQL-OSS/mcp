@@ -8,14 +8,15 @@
 //! and a per-token/per-IP fixed-window rate limit.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use serde_json::Value;
@@ -23,6 +24,7 @@ use uuid::Uuid;
 
 use crate::error::ProtoError;
 use crate::handler::McpHandler;
+use crate::http_guard::{HttpGuard, token_matches};
 use crate::types::{JsonRpcRequest, JsonRpcResponse};
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -44,7 +46,8 @@ impl HttpAuth {
         headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v == format!("Bearer {expected}"))
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .is_some_and(|given| token_matches(expected, given))
     }
 }
 
@@ -169,33 +172,50 @@ impl SessionStore {
     }
 }
 
-/// Fixed-window rate limiter keyed by bearer token when one is configured,
-/// otherwise by client IP. `max_per_window == 0` disables limiting.
+/// Fixed-window rate limiter with one bucket for the configured bearer token,
+/// or one per client IP without a token. `max_per_window == 0` disables
+/// limiting.
 #[derive(Clone)]
 struct RateLimiter {
     max_per_window: u32,
-    buckets: Arc<RwLock<HashMap<String, (Instant, u32)>>>,
+    buckets: Arc<RwLock<Buckets>>,
+}
+
+struct Buckets {
+    by_key: HashMap<String, (Instant, u32)>,
+    last_sweep: Instant,
 }
 
 impl RateLimiter {
     fn new(max_per_window: u32) -> Self {
         Self {
             max_per_window,
-            buckets: Arc::new(RwLock::new(HashMap::new())),
+            buckets: Arc::new(RwLock::new(Buckets {
+                by_key: HashMap::new(),
+                last_sweep: Instant::now(),
+            })),
         }
     }
 
     fn check(&self, key: &str) -> bool {
+        self.check_at(key, Instant::now())
+    }
+
+    fn check_at(&self, key: &str, now: Instant) -> bool {
         if self.max_per_window == 0 {
             return true;
         }
+        let ended = |start: Instant| now.saturating_duration_since(start) >= RATE_LIMIT_WINDOW;
         let mut buckets = self.buckets.write().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        let entry = buckets.entry(key.to_string()).or_insert((now, 0));
-        if now.duration_since(entry.0) >= RATE_LIMIT_WINDOW {
+        if ended(buckets.last_sweep) {
+            buckets.by_key.retain(|_, (start, _)| !ended(*start));
+            buckets.last_sweep = now;
+        }
+        let entry = buckets.by_key.entry(key.to_string()).or_insert((now, 0));
+        if ended(entry.0) {
             *entry = (now, 0);
         }
-        entry.1 += 1;
+        entry.1 = entry.1.saturating_add(1);
         entry.1 <= self.max_per_window
     }
 }
@@ -220,6 +240,8 @@ pub struct HttpServer {
     rate_limit_per_min: u32,
     max_sessions: usize,
     session_ttl: Option<Duration>,
+    allowed_hosts: Vec<String>,
+    allowed_origins: Vec<String>,
 }
 
 impl HttpServer {
@@ -233,7 +255,24 @@ impl HttpServer {
             rate_limit_per_min: 600,
             max_sessions: DEFAULT_MAX_SESSIONS,
             session_ttl: Some(DEFAULT_SESSION_TTL),
+            allowed_hosts: Vec::new(),
+            allowed_origins: Vec::new(),
         }
+    }
+
+    /// `Host` names to accept besides the loopback ones: `name` for any port,
+    /// or `name:port`. On a non-loopback bind, setting this turns the `Host`
+    /// check on.
+    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
+        self.allowed_hosts = hosts;
+        self
+    }
+
+    /// Origins (`https://app.example.com`) whose pages may call this server,
+    /// besides its own.
+    pub fn with_allowed_origins(mut self, origins: Vec<String>) -> Self {
+        self.allowed_origins = origins;
+        self
     }
 
     /// Give each HTTP session its own handler built by `factory`, so one
@@ -266,10 +305,18 @@ impl HttpServer {
     }
 
     pub async fn serve(self) -> Result<(), ProtoError> {
-        let addr: SocketAddr = format!("{}:{}", self.bind, self.port)
-            .parse()
-            .map_err(|e| ProtoError::Other(format!("invalid bind address: {e}")))?;
+        let addr = match self.bind.parse::<IpAddr>() {
+            Ok(ip) => SocketAddr::new(ip, self.port),
+            Err(_) => format!("{}:{}", self.bind, self.port)
+                .parse()
+                .map_err(|e| ProtoError::Other(format!("invalid bind address: {e}")))?,
+        };
 
+        let guard = HttpGuard::new(
+            addr.ip().is_loopback(),
+            &self.allowed_hosts,
+            &self.allowed_origins,
+        )?;
         let state = AppState {
             handler: self.handler,
             factory: self.factory,
@@ -278,20 +325,7 @@ impl HttpServer {
             rate_limiter: RateLimiter::new(self.rate_limit_per_min),
         };
 
-        let app = Router::new()
-            .route(
-                "/",
-                post(handle_mcp)
-                    .get(method_not_allowed)
-                    .delete(handle_delete),
-            )
-            .route(
-                "/mcp",
-                post(handle_mcp)
-                    .get(method_not_allowed)
-                    .delete(handle_delete),
-            )
-            .with_state(state);
+        let app = build_router(state, guard);
 
         let listener = tokio::net::TcpListener::bind(addr)
             .await
@@ -310,6 +344,31 @@ impl HttpServer {
     }
 }
 
+fn build_router(state: AppState, guard: HttpGuard) -> Router {
+    let mcp = post(handle_mcp)
+        .get(method_not_allowed)
+        .delete(handle_delete);
+    Router::new()
+        .route("/", mcp.clone())
+        .route("/mcp", mcp)
+        .with_state(state)
+        // Outermost: runs before the token check, on every route and method.
+        .layer(middleware::from_fn_with_state(guard, check_guard))
+}
+
+async fn check_guard(State(guard): State<HttpGuard>, request: Request, next: Next) -> Response {
+    match guard.check(request.uri(), request.headers()) {
+        Ok(()) => next.run(request).await,
+        Err(rejection) => {
+            tracing::warn!("refused an HTTP request: {}", rejection.message);
+            json_response(
+                rejection.status,
+                JsonRpcResponse::err(Value::Null, ProtoError::INVALID_REQUEST, rejection.message),
+            )
+        }
+    }
+}
+
 async fn method_not_allowed() -> Response {
     (
         StatusCode::METHOD_NOT_ALLOWED,
@@ -319,18 +378,13 @@ async fn method_not_allowed() -> Response {
         .into_response()
 }
 
-fn rate_limit_key(auth: &HttpAuth, headers: &HeaderMap, client: SocketAddr) -> String {
-    if let Some(token) = &auth.token {
-        return token.clone();
+/// Every request that gets here carries the configured token. Without one, the
+/// address is the only thing the caller does not choose.
+fn rate_limit_key(auth: &HttpAuth, client: SocketAddr) -> String {
+    match &auth.token {
+        Some(token) => token.clone(),
+        None => client.ip().to_string(),
     }
-    // Fall back to whatever bearer was presented (even if auth is open),
-    // then the connecting IP — keeps the loopback/no-token dev path from
-    // sharing a single global bucket across every client.
-    headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
-        .unwrap_or_else(|| client.ip().to_string())
 }
 
 async fn handle_mcp(
@@ -345,7 +399,7 @@ async fn handle_mcp(
 
     if !state
         .rate_limiter
-        .check(&rate_limit_key(&state.auth, &headers, client))
+        .check(&rate_limit_key(&state.auth, client))
     {
         return too_many_requests();
     }
@@ -409,7 +463,7 @@ async fn handle_delete(
     }
     if !state
         .rate_limiter
-        .check(&rate_limit_key(&state.auth, &headers, client))
+        .check(&rate_limit_key(&state.auth, client))
     {
         return too_many_requests();
     }
@@ -930,5 +984,94 @@ mod tests {
         assert_eq!(r2.status(), StatusCode::OK);
         let r3 = oneshot_with_conn_info(app.clone(), make_req()).await;
         assert_eq!(r3.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn guard_covers_every_route_and_method_before_the_token() {
+        let guard = HttpGuard::new(true, &[], &[]).unwrap();
+        let app = build_router(test_state(Some("secret"), 0), guard);
+        for path in ["/", "/mcp", "/other"] {
+            for method in ["POST", "GET", "DELETE", "OPTIONS"] {
+                for (host, origin, want) in [
+                    ("example.com", None, StatusCode::FORBIDDEN),
+                    (
+                        "localhost:8899",
+                        Some("https://example.com"),
+                        StatusCode::FORBIDDEN,
+                    ),
+                ] {
+                    let mut req = Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header(header::HOST, host);
+                    if let Some(origin) = origin {
+                        req = req.header(header::ORIGIN, origin);
+                    }
+                    let req = req.body(Body::empty()).unwrap();
+                    let resp = oneshot_with_conn_info(app.clone(), req).await;
+                    assert_eq!(resp.status(), want, "{method} {path} {host} {origin:?}");
+                    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+                    let body: Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(body["error"]["code"], ProtoError::INVALID_REQUEST);
+                    let message = body["error"]["message"].as_str().unwrap();
+                    assert!(message.contains("--http-allowed-"), "{message}");
+                }
+            }
+        }
+        // An allowed host goes on to the token check, then to the handler.
+        for (token, want) in [
+            ("Bearer wrong!", StatusCode::UNAUTHORIZED),
+            ("secret", StatusCode::UNAUTHORIZED),
+            ("Bearer secret", StatusCode::OK),
+        ] {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::HOST, "localhost:9000")
+                .header(header::AUTHORIZATION, token)
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#,
+                ))
+                .unwrap();
+            let resp = oneshot_with_conn_info(app.clone(), req).await;
+            assert_eq!(resp.status(), want, "{token}");
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_token_the_address_picks_the_rate_limit_bucket() {
+        let app = test_app_with_rate_limit(None, 2);
+        let mut statuses = Vec::new();
+        for i in 0..3 {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/")
+                .header(header::AUTHORIZATION, format!("Bearer {i}"))
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#,
+                ))
+                .unwrap();
+            statuses.push(oneshot_with_conn_info(app.clone(), req).await.status());
+        }
+        assert_eq!(
+            statuses,
+            [
+                StatusCode::OK,
+                StatusCode::OK,
+                StatusCode::TOO_MANY_REQUESTS
+            ]
+        );
+    }
+
+    #[test]
+    fn idle_rate_limit_buckets_are_dropped() {
+        let limiter = RateLimiter::new(1);
+        let start = Instant::now();
+        for i in 0..100 {
+            assert!(limiter.check_at(&format!("10.0.0.{i}"), start));
+        }
+        assert!(!limiter.check_at("10.0.0.1", start));
+        assert!(limiter.check_at("10.0.0.1", start + RATE_LIMIT_WINDOW));
+        assert_eq!(limiter.buckets.read().unwrap().by_key.len(), 1);
     }
 }

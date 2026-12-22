@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use dto::{
@@ -29,6 +30,7 @@ use dto::{
 };
 use nexql_conn::{ConfigFile, ProfileConfig};
 use nexql_policy::AccessMode;
+use nexql_proto::{HttpGuard, token_matches};
 use nexql_tools::ConnectionDetector;
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -141,7 +143,11 @@ pub async fn run(options: SetupOptions) -> Result<(), Box<dyn std::error::Error>
         .route("/api/v1/clients/preview", post(clients_preview))
         .route("/api/v1/clients/apply", post(clients_apply))
         .route("/api/v1/shutdown", post(shutdown_handler))
-        .with_state(state.clone());
+        .with_state(state.clone())
+        .layer(middleware::from_fn_with_state(
+            HttpGuard::new(true, &[], &[])?,
+            check_guard,
+        ));
 
     let bind_addr: SocketAddr = format!("{}:{}", options.bind, options.port).parse()?;
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
@@ -275,14 +281,23 @@ fn probe_installed_version() -> Option<String> {
 }
 
 fn auth_ok(headers: &HeaderMap, expected: &str) -> bool {
-    headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v == format!("Bearer {expected}"))
-        || headers
-            .get("x-setup-token")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v == expected)
+    let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let bearer = value("authorization").and_then(|v| v.strip_prefix("Bearer "));
+    [bearer, value("x-setup-token")]
+        .into_iter()
+        .flatten()
+        .any(|given| token_matches(expected, given))
+}
+
+/// The page answers only on loopback names, for its own origin.
+async fn check_guard(State(guard): State<HttpGuard>, request: Request, next: Next) -> Response {
+    match guard.check(request.uri(), request.headers()) {
+        Ok(()) => next.run(request).await,
+        Err(rejection) => api_error(
+            rejection.status,
+            "open the setup page on the address nexql-mcp printed".into(),
+        ),
+    }
 }
 
 fn unauthorized() -> Response {

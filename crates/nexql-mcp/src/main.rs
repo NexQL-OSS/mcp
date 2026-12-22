@@ -187,6 +187,29 @@ struct TransportArgs {
     #[arg(long = "http-token", env = "NEXQL_MCP_HTTP_TOKEN")]
     http_token: Option<String>,
 
+    /// Extra `Host` name the HTTP server answers to, for example `nexql.local`
+    /// or `nexql.local:8899`. Repeat it, or separate names with commas. On
+    /// 127.0.0.1, only loopback names work without it. On any other `--bind`,
+    /// setting it turns the check on. Env: `NEXQL_MCP_HTTP_ALLOWED_HOSTS`.
+    #[arg(
+        long = "http-allowed-host",
+        env = "NEXQL_MCP_HTTP_ALLOWED_HOSTS",
+        value_name = "HOST",
+        value_delimiter = ','
+    )]
+    http_allowed_hosts: Vec<String>,
+
+    /// Extra web origin whose pages may call the HTTP server, for example
+    /// `https://app.example.com`. Repeat it, or separate origins with commas.
+    /// Env: `NEXQL_MCP_HTTP_ALLOWED_ORIGINS`.
+    #[arg(
+        long = "http-allowed-origin",
+        env = "NEXQL_MCP_HTTP_ALLOWED_ORIGINS",
+        value_name = "ORIGIN",
+        value_delimiter = ','
+    )]
+    http_allowed_origins: Vec<String>,
+
     /// Requests per 60s window per bearer token (or per client IP with no
     /// token). `0` disables the limit. Env: `NEXQL_MCP_HTTP_RATE_LIMIT`.
     #[arg(
@@ -1495,7 +1518,7 @@ async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     };
     if auth.token.is_none() {
         eprintln!(
-            "warning: HTTP server has no bearer token; only safe on loopback (bind={})",
+            "warning: HTTP server has no bearer token, so any program on this machine can use it (bind={}). Set --http-token or NEXQL_MCP_HTTP_TOKEN. Version 0.8 will require a token.",
             cli.transport.bind
         );
     }
@@ -1506,6 +1529,8 @@ async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         cli.transport.http_port,
         auth,
     )
+    .with_allowed_hosts(set_values(&cli.transport.http_allowed_hosts))
+    .with_allowed_origins(set_values(&cli.transport.http_allowed_origins))
     .with_rate_limit_per_min(cli.transport.http_rate_limit)
     .with_session_factory(http_session_factory(template, session))
     .with_max_sessions(cli.transport.http_max_sessions)
@@ -1514,6 +1539,15 @@ async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     )));
     server.serve().await?;
     Ok(())
+}
+
+/// List settings without blanks: an empty environment variable means unset.
+fn set_values(values: &[String]) -> Vec<String> {
+    let trimmed = values.iter().map(|v| v.trim());
+    trimmed
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn update_check_enabled(cli: &Cli) -> bool {
