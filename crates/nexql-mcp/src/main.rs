@@ -588,10 +588,9 @@ impl nexql_tools::ElicitationRequester for McpElicitationAdapter {
         &self,
         prompt: &str,
     ) -> Result<nexql_tools::ConfirmationOutcome, String> {
-        // Minimal schema: MCP elicitation requires a `requestedSchema`, but
-        // the decision here hinges on the response's `action`
-        // (accept/decline/cancel), not the form content — a single boolean
-        // is enough for a client that renders this as a yes/no prompt.
+        // Minimal schema: MCP elicitation requires a `requestedSchema`, and a
+        // single boolean is enough for a yes/no prompt. See
+        // `confirmation_outcome` for how the answer is read.
         let schema = json!({
             "type": "object",
             "properties": {
@@ -603,12 +602,23 @@ impl nexql_tools::ElicitationRequester for McpElicitationAdapter {
             "required": ["confirm"]
         });
         let result = self.handler.request_elicitation(prompt, schema).await?;
-        let action = result.get("action").and_then(|v| v.as_str()).unwrap_or("");
-        Ok(if action == "accept" {
-            nexql_tools::ConfirmationOutcome::Confirmed
-        } else {
-            nexql_tools::ConfirmationOutcome::Declined
-        })
+        Ok(confirmation_outcome(&result))
+    }
+}
+
+/// Read an `elicitation/create` result. Only `accept` can be a yes, and not
+/// when the form came back with "Proceed?" unticked. `accept` without the
+/// field is a yes: simple clients send the action alone.
+fn confirmation_outcome(result: &Value) -> nexql_tools::ConfirmationOutcome {
+    let accepted = result.get("action").and_then(Value::as_str) == Some("accept");
+    let ticked = match result.get("content").and_then(|c| c.get("confirm")) {
+        None | Some(Value::Null) => true,
+        Some(value) => value.as_bool() == Some(true),
+    };
+    if accepted && ticked {
+        nexql_tools::ConfirmationOutcome::Confirmed
+    } else {
+        nexql_tools::ConfirmationOutcome::Declined
     }
 }
 
@@ -3634,5 +3644,42 @@ pii_columns = ["public.users.email"]
         let content = std::fs::read_to_string(&written).unwrap();
         assert!(content.contains("nexql-mcp"), "{content}");
         assert!(!content.contains("--profile"), "{content}");
+    }
+}
+
+#[cfg(test)]
+mod confirmation_tests {
+    use super::*;
+    use nexql_tools::ConfirmationOutcome::{Confirmed, Declined};
+
+    #[test]
+    fn confirmation_answers() {
+        for (result, want) in [
+            (
+                json!({"action": "accept", "content": {"confirm": true}}),
+                Confirmed,
+            ),
+            (
+                json!({"action": "accept", "content": {"confirm": false}}),
+                Declined,
+            ),
+            (
+                json!({"action": "accept", "content": {"confirm": "false"}}),
+                Declined,
+            ),
+            (json!({"action": "accept"}), Confirmed),
+            (json!({"action": "accept", "content": {}}), Confirmed),
+            (json!({"action": "accept", "content": null}), Confirmed),
+            (json!({"action": "decline"}), Declined),
+            (
+                json!({"action": "decline", "content": {"confirm": true}}),
+                Declined,
+            ),
+            (json!({"action": "cancel"}), Declined),
+            (json!({"action": "something"}), Declined),
+            (json!({}), Declined),
+        ] {
+            assert_eq!(confirmation_outcome(&result), want, "{result}");
+        }
     }
 }

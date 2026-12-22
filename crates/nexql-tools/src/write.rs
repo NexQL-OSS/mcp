@@ -49,7 +49,11 @@ pub async fn execute_sql(
     let assessment = nexql_policy::assess_sql(sql)?;
     let client = session.checkout().await?;
     let mut request = ApprovalRequest::from_assessment("run SQL", sql, &assessment);
-    let guard_issue = routine_guard_issue(&client, sql).await?;
+    let guard_issue = if assessment.is_unchecked() {
+        None // Already critical, and there are no calls to look up.
+    } else {
+        routine_guard_issue(&client, sql).await?
+    };
     if let Some(issue) = &guard_issue {
         request.critical = true;
         request.needs_mode = AccessMode::Admin;
@@ -86,11 +90,17 @@ pub async fn execute_sql(
     {
         ToolSession::set_statement_timeout(&client, ms).await?;
     }
+    let mut rows_withheld = None;
     let lineage_names = match sensitive_output_names(&client, sql, &session.filter()).await {
         Ok(names) => names,
-        // Lineage cannot follow every utility command; it still guards reads
-        // and DML (RETURNING).
-        Err(_) if assessment.risk == nexql_policy::SqlRisk::Serious => Vec::new(),
+        // The user approved the statement, not showing columns that masking
+        // cannot follow: it runs, and only the row count comes back.
+        Err(err) if assessment.risk == nexql_policy::SqlRisk::Serious => {
+            rows_withheld = Some(format!(
+                "rows are not returned because masking could not be applied: {err}"
+            ));
+            Vec::new()
+        }
         Err(err) => return Err(err),
     };
     let (outcome, rolled_back) = if read {
@@ -118,7 +128,11 @@ pub async fn execute_sql(
     };
 
     match outcome {
-        Ok((rows, rows_affected)) => {
+        Ok((mut rows, mut rows_affected)) => {
+            if rows_withheld.is_some() {
+                rows_affected = rows_affected.or(Some(rows.len() as u64));
+                rows.clear();
+            }
             if let Some(Value::Object(first)) = rows.first() {
                 let result_columns: Vec<&str> = first.keys().map(String::as_str).collect();
                 ensure_redaction_names_present(&lineage_names, &result_columns)?;
@@ -131,6 +145,9 @@ pub async fn execute_sql(
                 "rows": rows,
                 "approval": approved,
             });
+            if let Some(why) = rows_withheld {
+                payload["rows_withheld"] = json!(why);
+            }
             if include_diff && !rows.is_empty() {
                 payload["after"] = json!(rows.clone());
             }
@@ -142,8 +159,7 @@ pub async fn execute_sql(
 
 /// A catalog-guard finding (a SECURITY DEFINER wrapper, a function that
 /// calls a server-file function, …) as an approval reason. Such SQL asks
-/// every time instead of being refused. SQL the parser cannot read has no
-/// routines to inspect.
+/// every time instead of being refused.
 async fn routine_guard_issue(client: &Object, sql: &str) -> Result<Option<String>, ToolError> {
     match enforce_routine_guards(client, sql).await {
         Ok(()) => Ok(None),

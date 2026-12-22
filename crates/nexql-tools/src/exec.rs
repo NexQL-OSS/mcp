@@ -11,7 +11,7 @@ use nexql_index::{
     QueryPolicyFilter, RefResolution, SearchOptions, build_index,
 };
 use nexql_policy::{
-    AccessMode, ObjectRef, PolicyCaps, PolicyFilter, SqlDecision, column_should_redact,
+    ObjectRef, PolicyCaps, PolicyFilter, SqlDecision, column_should_redact,
     enforce_read_table_policy, is_sensitive_column_name, select_table_refs, validate_readonly_sql,
 };
 use serde_json::{Value, json};
@@ -4031,12 +4031,10 @@ impl ToolRouter {
         timeout_ms: u32,
     ) -> Result<Vec<tokio_postgres::Row>, ToolError> {
         enforce_routine_guards(client, sql).await?;
-        let opened = self.session.access_mode() == AccessMode::Read;
-        if opened {
-            nexql_conn::begin_read_only(client)
-                .await
-                .map_err(|err| ToolError::Execution(err.to_string()))?;
-        }
+        // On every profile: these tools only read.
+        nexql_conn::begin_read_only(client)
+            .await
+            .map_err(|err| ToolError::Execution(err.to_string()))?;
         let result = match client.query(sql, params).await {
             Ok(rows) => Ok(rows),
             Err(e) if is_statement_timeout(&e) => Err(ToolError::Execution(
@@ -4050,15 +4048,13 @@ impl ToolRouter {
             )),
             Err(e) => Err(ToolError::Execution(self.enrich_query_error(&e).await)),
         };
-        if opened {
-            let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
-            if let Err(err) = client.batch_execute(end).await {
-                let _ = client.batch_execute("ROLLBACK").await;
-                if result.is_ok() {
-                    return Err(ToolError::Execution(format!(
-                        "failed to end read-only transaction: {err}"
-                    )));
-                }
+        let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
+        if let Err(err) = client.batch_execute(end).await {
+            let _ = client.batch_execute("ROLLBACK").await;
+            if result.is_ok() {
+                return Err(ToolError::Execution(format!(
+                    "failed to end read-only transaction: {err}"
+                )));
             }
         }
         result
