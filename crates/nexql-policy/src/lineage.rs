@@ -13,9 +13,9 @@ use std::collections::{HashMap, HashSet};
 
 use pg_query::protobuf::node::Node as NodeEnum;
 use pg_query::protobuf::{
-    AExprKind, CaseExpr, CaseWhen, ColumnRef, CommonTableExpr, FuncCall, JsonExprOp, MinMaxOp,
-    Node, RangeFunction, RangeSubselect, RangeVar, ResTarget, RowExpr, SelectStmt, SubLink,
-    SubLinkType, XmlExprOp,
+    AExprKind, Alias, CaseExpr, CaseWhen, ColumnRef, CommonTableExpr, FuncCall, JsonExprOp,
+    MinMaxOp, Node, RangeFunction, RangeSubselect, RangeVar, ResTarget, RowExpr, SelectStmt,
+    SubLink, SubLinkType, XmlExprOp,
 };
 
 use crate::error::PolicyError;
@@ -492,13 +492,27 @@ impl Analysis<'_> {
             return;
         };
         match inner {
-            NodeEnum::RangeVar(rv) => scope.push(self.rel_from_range(rv)),
+            NodeEnum::RangeVar(rv) => {
+                let rel = self.rel_from_range(rv);
+                scope.push(match &rv.alias {
+                    Some(alias) if !alias.colnames.is_empty() => {
+                        self.rename_columns(rel, &alias.colnames)
+                    }
+                    _ => rel,
+                });
+            }
             NodeEnum::JoinExpr(join) => {
+                let first = scope.len();
                 if let Some(larg) = &join.larg {
                     self.bind_from_node(larg, scope);
                 }
                 if let Some(rarg) = &join.rarg {
                     self.bind_from_node(rarg, scope);
+                }
+                if let Some(alias) = &join.alias {
+                    let merged = join.is_natural || !join.using_clause.is_empty();
+                    let sides = scope.split_off(first);
+                    scope.push(self.aliased_join(&sides, alias, merged));
                 }
             }
             NodeEnum::RangeSubselect(sub) => self.bind_subselect(sub, scope),
@@ -588,6 +602,76 @@ impl Analysis<'_> {
             alias,
             kind: RelKind::Derived(cols),
         });
+    }
+
+    /// `table AS t(a, b, …)`: the columns under their new names.
+    fn rename_columns(&mut self, rel: Rel, names: &[Node]) -> Rel {
+        if matches!(rel.kind, RelKind::Opaque { .. }) {
+            return rel;
+        }
+        let kind = if self.has_column_list(&rel) {
+            let mut cols = self.star_cols(&rel);
+            apply_alias_colnames(names, &mut cols);
+            RelKind::Derived(cols)
+        } else {
+            // Names cannot be matched to columns until the caller loads them.
+            self.push_unresolved(&rel);
+            RelKind::Opaque { tainted: true }
+        };
+        Rel { kind, ..rel }
+    }
+
+    /// `(a JOIN b …) AS j(…)`: `j` hides `a` and `b` and has the columns of
+    /// both. `merged` is a join that shows some columns once.
+    fn aliased_join(&mut self, sides: &[Rel], alias: &Alias, merged: bool) -> Rel {
+        let mut tainted = false;
+        let mut complete = true;
+        let mut cols = Vec::new();
+        for rel in sides {
+            match rel.kind {
+                RelKind::Opaque { tainted: side } => {
+                    tainted |= side;
+                    complete = false;
+                }
+                _ if self.has_column_list(rel) => cols.extend(self.star_cols(rel)),
+                _ => {
+                    self.push_unresolved(rel);
+                    tainted = true;
+                    complete = false;
+                }
+            }
+        }
+        // A merged column comes from both sides.
+        let sensitive: Vec<String> = cols
+            .iter()
+            .filter(|c| self.derived_is_sensitive(c))
+            .map(|c| c.name.to_ascii_lowercase())
+            .collect();
+        for col in &mut cols {
+            col.tainted |= sensitive.contains(&col.name.to_ascii_lowercase());
+        }
+        let kind = if complete && (alias.colnames.is_empty() || !merged) {
+            apply_alias_colnames(&alias.colnames, &mut cols);
+            RelKind::Derived(cols)
+        } else {
+            RelKind::Opaque {
+                tainted: tainted || !sensitive.is_empty(),
+            }
+        };
+        Rel {
+            schema: String::new(),
+            name: alias.aliasname.clone(),
+            alias: alias.aliasname.clone(),
+            kind,
+        }
+    }
+
+    /// False when the columns of `rel` matter and are not known. With nothing
+    /// configured to mask, they do not matter.
+    fn has_column_list(&self, rel: &Rel) -> bool {
+        !matches!(rel.kind, RelKind::Table)
+            || self.known_columns(rel).is_some()
+            || (self.filter.pii_columns.is_empty() && !self.filter.name_heuristics_enabled())
     }
 
     fn rel_from_range(&mut self, rv: &RangeVar) -> Rel {
@@ -1213,10 +1297,12 @@ impl Analysis<'_> {
 
     fn resolve_qualified(&self, scope: &[Rel], rel_name: &str, column: &str) -> ExprKind {
         let Some(idx) = find_rel(scope, rel_name) else {
+            // Such as the alias in `JOIN … USING (…) AS x`: any relation here
+            // may supply the column.
             if self.filter.name_is_sensitive(column) {
                 return ExprKind::Tainted;
             }
-            return ExprKind::Value;
+            return self.resolve_unqualified(scope, column);
         };
         if column == "*" {
             return ExprKind::Star(vec![idx]);
@@ -1420,6 +1506,10 @@ impl Analysis<'_> {
                 self.note_whole_row(rel);
             }
             return Vec::new();
+        }
+        if !self.has_column_list(rel) {
+            // An incomplete list would shift every column after it.
+            self.push_unresolved(rel);
         }
         match self.relation_sensitivity(rel) {
             Sensitivity::Clean => self

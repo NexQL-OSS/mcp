@@ -74,9 +74,10 @@ Residual risks this does not close:
 
 - A name without a schema that `search_path` leads into a schema blocked as a whole (`deny_schemas`, or `auth.*` in `deny_tables`). Keep such schemas off the role's `search_path`.
 - Extension functions that run a query string and are not listed above.
+- Functions and views in your database that read a denied table. `deny_tables` covers the names in the statement, not what a function body or view reads. Revoke access in PostgreSQL for tables that must stay closed.
 - Dynamic SQL that builds a denied name at runtime (`EXECUTE format('pg_read_%s', 'file')`). The body scan sees `format`, not `pg_read_file`.
 - A `LANGUAGE c` function whose symbol is not a denied name. Extensions such as PostGIS are not blanket-rejected; a hand-written C wrapper around file I/O would not be visible in `prosrc`.
-- Code invoked without a `FuncCall` node (some type input/output functions, operator classes).
+- Code invoked without a call in the statement: user-defined operators and casts, type input/output functions, operator classes.
 - A second OS process that holds the index file lock. In-process callers wait; another process still gets "another process is building the index".
 
 PII redaction follows column lineage, including views, materialized views, and `RETURNING`. Unknown expressions and `XMLTABLE` / `JSON_TABLE` fail closed. Sensitive-name heuristics treat `secret` as its own identifier (`client_secret`, `secret_key`), not as a substring (`secretary`). Set `sensitive_name_heuristics = false` to opt out. The setup wizard preserves that flag when it reloads a profile.

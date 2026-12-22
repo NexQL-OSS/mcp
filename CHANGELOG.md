@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.7.7] - Unreleased
 
 ### Security
-- The SQL guard checks every part of a statement, and refuses one it cannot read completely.
+- The SQL guard checks every part of a statement, and refuses one it cannot read completely. Functions written like a column (`x.name`) are checked too.
 - `run_select` and the other read tools use a read-only transaction on every profile. Before, only profiles in read mode did.
 - SQL that cannot be parsed or is nested too deeply to check always asks for approval, also in auto mode, and returns a row count instead of rows.
 - `create_index_concurrently` parses its input and accepts only that one statement.
@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - A statement with a very long operator chain no longer ends the server.
-- Sensitive columns inside a `VALUES` list are masked.
+- Masking follows `VALUES` lists, columns renamed in `FROM`, and functions written like a column (`x.name`).
 - `--bind ::1` works.
 
 ### Deprecated
