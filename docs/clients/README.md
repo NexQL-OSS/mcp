@@ -490,10 +490,12 @@ ChatGPT's custom connectors (Developer mode) only talk to remote MCP servers ove
 
 To reach nexql-mcp from ChatGPT chat, run it with `--http` (streamable HTTP at `/mcp`, port 8899 by default) and put it behind a public HTTPS URL, such as a TLS reverse proxy or a tunnel. If the proxy or tunnel passes on the public host name, add it with `--http-allowed-host mcp.example.com`; otherwise requests get `403`.
 
-Authentication is the hard part. ChatGPT offers three options for a connector: OAuth, no authentication, or a mix of the two. It doesn't send a static bearer token or custom headers. nexql-mcp's `--http-token` checks `Authorization: Bearer <token>`, so ChatGPT gets `401` when a token is set. nexql-mcp also refuses to listen on a non-loopback address without a token. That leaves two options:
+`--http` requires a bearer token. Without `--http-token`, the server keeps one in `~/.local/share/nexql-mcp/http-token` and prints the file's path and a client entry on startup. A client that can send headers uses `Authorization: Bearer <contents of that file>`.
+
+Authentication is the hard part. ChatGPT offers three options for a connector: OAuth, no authentication, or a mix of the two. It doesn't send a static bearer token or custom headers. nexql-mcp checks `Authorization: Bearer <token>`, so ChatGPT gets `401` unless the token is turned off. nexql-mcp also refuses to listen on a non-loopback address without a token. That leaves two options:
 
 - **Put an OAuth 2.1 server in front.** ChatGPT registers itself through dynamic client registration or a client ID metadata document, or uses a client you set up in advance. nexql-mcp's free build doesn't include an OAuth gateway, so you run the proxy yourself.
-- **Use "No authentication" for a short test only.** Run nexql-mcp on `127.0.0.1` and point a tunnel at it. Anyone who learns the URL can then run queries as that profile's database role. Only do this with a read-only role on data you'd be happy to make public, and close the tunnel when you're done.
+- **Use "No authentication" for a short test only.** Run nexql-mcp on `127.0.0.1` with `--http --http-no-auth` and point a tunnel at it. Anyone who learns the URL can then run queries as that profile's database role. Only do this with a read-only role on data you'd be happy to make public, and close the tunnel when you're done.
 
 Which ChatGPT plans have Developer mode, and whether they can use write tools, is still changing. Check OpenAI's [Developer mode help article](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt) and the [custom MCP server guide](https://developers.openai.com/api/docs/guides/custom-mcp-server).
 

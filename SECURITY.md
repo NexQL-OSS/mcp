@@ -47,12 +47,18 @@ What it does not do:
 
 ## HTTP server
 
-`--http` listens on 127.0.0.1 unless `--bind` says otherwise, and any other address needs `--http-token`. Before anything else, each request is checked:
+`--http` listens on 127.0.0.1 unless `--bind` says otherwise, and requires a bearer token (`Authorization: Bearer <token>`); a request without it gets `401`. Before anything else, each request is checked:
 
 - `Host` must be a loopback name (`127.0.0.1`, `localhost`, `[::1]`, any port) or one from `--http-allowed-host`. On another `--bind` address the check applies once `--http-allowed-host` is set.
 - `Origin`, which browsers send and MCP clients do not, must be the server's own or one from `--http-allowed-origin`.
 
-Without a token, any program or user on the same machine can use the server. Set `--http-token` (or `NEXQL_MCP_HTTP_TOKEN`) on a shared machine; 0.8 will require one.
+Where the token comes from:
+
+- `--http-token` or `NEXQL_MCP_HTTP_TOKEN`, if set. It is required when `--bind` is not a loopback address, and an empty value is an error.
+- Otherwise, on a loopback `--bind`, a random token kept in `~/.local/share/nexql-mcp/http-token`. It is made on first use with mode `0600` and reused after a restart. The server prints the file's path, never the token. A file that other users can read or change, or that does not hold a token, is replaced; a link is refused. On Windows the file gets the folder's normal permissions.
+- `--http-no-auth` (`NEXQL_MCP_HTTP_NO_AUTH`), on a loopback `--bind` only, turns the token off. Any program or user on the same machine can then use the server.
+
+On a loopback `--bind` with the stored token, the `401` reply names the token file's path. If a tunnel or proxy makes that server reachable from elsewhere, set your own `--http-token`, which keeps the path out of replies.
 
 ## HTTP sessions
 

@@ -21,7 +21,9 @@ pub use backend::{
 };
 pub use error::ProtoError;
 pub use handler::McpHandler;
-pub use http::{DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_TTL, HttpAuth, HttpServer, SessionFactory};
+pub use http::{
+    DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_TTL, HttpAuth, HttpServer, SessionFactory, bind_ip,
+};
 pub use http_guard::{GuardRejection, HttpGuard, token_matches};
 pub use stdio::StdioServer;
 pub use types::{JsonRpcError, JsonRpcRequest, JsonRpcResponse, negotiate_protocol_version};

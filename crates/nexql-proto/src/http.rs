@@ -8,7 +8,8 @@
 //! and a per-token/per-IP fixed-window rate limit.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -32,10 +33,19 @@ const SESSION_HEADER: &str = "Mcp-Session-Id";
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 
 /// Bearer token guard for HTTP transport.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct HttpAuth {
     /// When set, `Authorization: Bearer <token>` must match.
     pub token: Option<String>,
+}
+
+/// The token is a secret, so debug output only says whether there is one.
+impl std::fmt::Debug for HttpAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpAuth")
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl HttpAuth {
@@ -48,6 +58,21 @@ impl HttpAuth {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .is_some_and(|given| token_matches(expected, given))
+    }
+}
+
+/// The address a `--bind` value names, when it needs no name lookup:
+/// an IP address, an IPv6 address in brackets, or `localhost`.
+///
+/// `localhost` is always 127.0.0.1, so no resolver or hosts file entry can
+/// turn it into an address other machines reach.
+pub fn bind_ip(bind: &str) -> Option<IpAddr> {
+    if bind.eq_ignore_ascii_case("localhost") {
+        return Some(Ipv4Addr::LOCALHOST.into());
+    }
+    match bind.strip_prefix('[').and_then(|b| b.strip_suffix(']')) {
+        Some(inner) => inner.parse::<Ipv6Addr>().ok().map(IpAddr::V6),
+        None => bind.parse().ok(),
     }
 }
 
@@ -227,6 +252,8 @@ struct AppState {
     /// otherwise all sessions share `handler`.
     factory: Option<SessionFactory>,
     auth: HttpAuth,
+    /// Named in 401 replies. Set only on a loopback bind.
+    token_file: Option<Arc<Path>>,
     sessions: SessionStore,
     rate_limiter: RateLimiter,
 }
@@ -242,6 +269,7 @@ pub struct HttpServer {
     session_ttl: Option<Duration>,
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
+    token_file: Option<PathBuf>,
 }
 
 impl HttpServer {
@@ -257,7 +285,16 @@ impl HttpServer {
             session_ttl: Some(DEFAULT_SESSION_TTL),
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
+            token_file: None,
         }
+    }
+
+    /// The file the bearer token was read from. On a loopback bind, a request
+    /// without the right token is told where to find it. On any other bind the
+    /// path is not disclosed.
+    pub fn with_token_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.token_file = Some(path.into());
+        self
     }
 
     /// `Host` names to accept besides the loopback ones: `name` for any port,
@@ -305,22 +342,22 @@ impl HttpServer {
     }
 
     pub async fn serve(self) -> Result<(), ProtoError> {
-        let addr = match self.bind.parse::<IpAddr>() {
-            Ok(ip) => SocketAddr::new(ip, self.port),
-            Err(_) => format!("{}:{}", self.bind, self.port)
+        let addr = match bind_ip(&self.bind) {
+            Some(ip) => SocketAddr::new(ip, self.port),
+            None => format!("{}:{}", self.bind, self.port)
                 .parse()
                 .map_err(|e| ProtoError::Other(format!("invalid bind address: {e}")))?,
         };
 
-        let guard = HttpGuard::new(
-            addr.ip().is_loopback(),
-            &self.allowed_hosts,
-            &self.allowed_origins,
-        )?;
+        let guard = guard_for(addr.ip(), &self.allowed_hosts, &self.allowed_origins)?;
         let state = AppState {
             handler: self.handler,
             factory: self.factory,
             auth: self.auth,
+            token_file: self
+                .token_file
+                .filter(|_| addr.ip().is_loopback())
+                .map(Arc::from),
             sessions: SessionStore::new(self.max_sessions, self.session_ttl),
             rate_limiter: RateLimiter::new(self.rate_limit_per_min),
         };
@@ -342,6 +379,23 @@ impl HttpServer {
 
         Ok(())
     }
+}
+
+/// The `Host`/`Origin` guard for a server listening on `ip`.
+fn guard_for(
+    ip: IpAddr,
+    allowed_hosts: &[String],
+    allowed_origins: &[String],
+) -> Result<HttpGuard, ProtoError> {
+    let mut hosts = allowed_hosts.to_vec();
+    // Clients of a server on, say, 127.0.0.2 name that address in `Host`.
+    if ip.is_loopback() {
+        hosts.push(match ip {
+            IpAddr::V4(v4) => v4.to_string(),
+            IpAddr::V6(v6) => format!("[{v6}]"),
+        });
+    }
+    HttpGuard::new(ip.is_loopback(), &hosts, allowed_origins)
 }
 
 fn build_router(state: AppState, guard: HttpGuard) -> Router {
@@ -394,7 +448,7 @@ async fn handle_mcp(
     body: Bytes,
 ) -> Response {
     if !state.auth.check(&headers) {
-        return unauthorized();
+        return unauthorized(state.token_file.as_deref());
     }
 
     if !state
@@ -459,7 +513,7 @@ async fn handle_delete(
     headers: HeaderMap,
 ) -> Response {
     if !state.auth.check(&headers) {
-        return unauthorized();
+        return unauthorized(state.token_file.as_deref());
     }
     if !state
         .rate_limiter
@@ -487,11 +541,21 @@ fn with_session_header(mut resp: Response, session_id: Option<&str>) -> Response
     resp
 }
 
-fn unauthorized() -> Response {
+fn unauthorized(token_file: Option<&Path>) -> Response {
+    let message = match token_file {
+        Some(path) => format!(
+            "Send the header \"Authorization: Bearer <token>\" with the token stored in {}, or restart the server with --http-no-auth",
+            path.display()
+        ),
+        None => "Send the header \"Authorization: Bearer <token>\" with this server's token".into(),
+    };
     (
         StatusCode::UNAUTHORIZED,
-        [(header::CONTENT_TYPE, "application/json")],
-        r#"{"error":"unauthorized"}"#.to_string(),
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::WWW_AUTHENTICATE, "Bearer"),
+        ],
+        serde_json::json!({"error": "unauthorized", "message": message}).to_string(),
     )
         .into_response()
 }
@@ -569,6 +633,7 @@ mod tests {
             auth: HttpAuth {
                 token: token.map(str::to_owned),
             },
+            token_file: None,
             sessions: SessionStore::default(),
             rate_limiter: RateLimiter::new(rate_limit_per_min),
         }
@@ -1061,6 +1126,78 @@ mod tests {
                 StatusCode::TOO_MANY_REQUESTS
             ]
         );
+    }
+
+    #[test]
+    fn bind_values_and_the_addresses_they_name() {
+        for (bind, want) in [
+            ("localhost", Some("127.0.0.1")),
+            ("LocalHost", Some("127.0.0.1")),
+            ("127.0.0.1", Some("127.0.0.1")),
+            ("127.1.2.3", Some("127.1.2.3")),
+            ("::1", Some("::1")),
+            ("[::1]", Some("::1")),
+            ("0.0.0.0", Some("0.0.0.0")),
+            ("::", Some("::")),
+            ("[127.0.0.1]", None),
+            ("localhost.example.com", None),
+            ("", None),
+        ] {
+            let want = want.map(|ip| ip.parse::<IpAddr>().unwrap());
+            assert_eq!(bind_ip(bind), want, "{bind}");
+        }
+    }
+
+    #[test]
+    fn guard_accepts_the_loopback_address_it_listens_on() {
+        for (bind, host) in [
+            ("127.0.0.2", "127.0.0.2:8899"),
+            ("::1", "[::1]:8899"),
+            ("localhost", "localhost:8899"),
+        ] {
+            let guard = guard_for(bind_ip(bind).unwrap(), &[], &[]).unwrap();
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, host.parse().unwrap());
+            let uri = axum::http::Uri::from_static("/mcp");
+            assert!(guard.check(&uri, &headers).is_ok(), "{bind} {host}");
+            headers.insert(header::HOST, "example.com".parse().unwrap());
+            assert!(guard.check(&uri, &headers).is_err(), "{bind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unauthorized_reply_asks_for_a_bearer_token() {
+        for (token_file, named) in [(Some("/data/http-token"), true), (None, false)] {
+            let mut state = test_state(Some("secret"), 0);
+            state.token_file = token_file.map(|p| Arc::from(Path::new(p)));
+            let app = app_with_state(state);
+            for method in ["POST", "DELETE"] {
+                let req = Request::builder()
+                    .method(method)
+                    .uri("/")
+                    .header(header::AUTHORIZATION, "Bearer other")
+                    .body(Body::empty())
+                    .unwrap();
+                let resp = oneshot_with_conn_info(app.clone(), req).await;
+                assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+                assert_eq!(resp.headers()[header::WWW_AUTHENTICATE], "Bearer");
+                let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                let message = body["message"].as_str().unwrap();
+                assert!(message.contains("Authorization: Bearer"), "{message}");
+                assert_eq!(message.contains("/data/http-token"), named, "{message}");
+                assert_eq!(message.contains("--http-no-auth"), named, "{message}");
+                assert!(!message.contains("secret"), "{message}");
+            }
+        }
+    }
+
+    #[test]
+    fn debug_output_hides_the_token() {
+        let auth = HttpAuth {
+            token: Some("secret".into()),
+        };
+        assert!(!format!("{auth:?}").contains("secret"));
     }
 
     #[test]

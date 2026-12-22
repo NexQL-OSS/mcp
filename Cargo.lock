@@ -2621,6 +2621,8 @@ dependencies = [
  "axum",
  "clap",
  "crossterm",
+ "fs2",
+ "getrandom 0.3.4",
  "keyring",
  "nexql-conn",
  "nexql-index",

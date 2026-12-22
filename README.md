@@ -193,6 +193,16 @@ Write and admin tools (`execute_sql`, `edit_row`, `apply_ddl`, …) are left out
 
 Exact membership per profile: `nexql-tools/src/registry.rs`'s `QUERY_PROFILE`/`DBA_PROFILE`/`META_PROFILE`/`ACTIVE` constants.
 
+### Serve over HTTP
+
+Most clients start nexql-mcp themselves over stdio. For one that connects to a running server:
+
+```bash
+nexql-mcp --http          # http://127.0.0.1:8899/mcp
+```
+
+Every request needs `Authorization: Bearer <token>`. Without `--http-token` (or `NEXQL_MCP_HTTP_TOKEN`), the token is made on first start, kept in `~/.local/share/nexql-mcp/http-token` and reused; the server prints that path and a client entry, never the token. `--http-no-auth` turns the token off, on a loopback `--bind` only. A `--bind` other machines can reach needs `--http-token`. See [SECURITY.md](SECURITY.md#http-server).
+
 ## Use with the NexQL VS Code extension
 
 If you already use [`ric-v.postgres-explorer`](https://marketplace.visualstudio.com/items?itemName=ric-v.postgres-explorer) (+ NexQL Pro), you don't need any of the above — the extension can spawn this binary itself and reuse your existing saved connections instead of a separate `config.toml`.
@@ -264,7 +274,7 @@ team sync, hosted gateway) live in a separate proprietary crate.
 | 5 | Local embeddings + RRF fusion |
 | 6 | v1.0 ship: cargo-dist, npm, brew, Docker, MCPB |
 | 7 | Extension cutover — VS Code spawns binary via stdio MCP definition |
-| 8 | Streamable HTTP + bearer token (`--http` / `NEXQL_MCP_HTTP_TOKEN`) — OAuth gateway = pro |
+| 8 | Streamable HTTP + bearer token (`--http`; token from `--http-token` / `NEXQL_MCP_HTTP_TOKEN` or a stored file) — OAuth gateway = pro |
 | 9 | Write/admin tools + `validate_write_sql` (opt-in `--access-mode write\|admin`) |
 | 10 | Agent ergonomics — `orient` one-call bootstrap, `discover_tools` + `--tools` context-budget profiles, `init <client> --apply`, `save_profile` merge semantics, `apply_ddl` destructive-confirm gate, per-call `timeout_ms` ([docs/roadmap/claude-review-2026-08-23.md](docs/roadmap/claude-review-2026-08-23.md)) |
 

@@ -5,6 +5,7 @@
 
 mod agent_note;
 mod client_targets;
+mod http_token;
 mod hub_attach;
 mod init_clients;
 mod init_diff;
@@ -180,12 +181,28 @@ struct TransportArgs {
     #[arg(long = "http-port", default_value_t = 8899)]
     http_port: u16,
 
+    /// Address the HTTP server listens on. `localhost` means 127.0.0.1.
     #[arg(long, default_value = "127.0.0.1")]
     bind: String,
 
-    /// Bearer token for HTTP transport. Env: `NEXQL_MCP_HTTP_TOKEN`.
-    #[arg(long = "http-token", env = "NEXQL_MCP_HTTP_TOKEN")]
+    /// Bearer token for HTTP transport. Without it, a token is made and kept
+    /// in `~/.local/share/nexql-mcp/http-token`. Required when `--bind` is not
+    /// a loopback address. Env: `NEXQL_MCP_HTTP_TOKEN`.
+    #[arg(
+        long = "http-token",
+        env = "NEXQL_MCP_HTTP_TOKEN",
+        hide_env_values = true
+    )]
     http_token: Option<String>,
+
+    /// Serve HTTP without a token, so any program on this machine can use the
+    /// server. Loopback `--bind` only. Env: `NEXQL_MCP_HTTP_NO_AUTH`.
+    #[arg(
+        long = "http-no-auth",
+        env = "NEXQL_MCP_HTTP_NO_AUTH",
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
+    http_no_auth: bool,
 
     /// Extra `Host` name the HTTP server answers to, for example `nexql.local`
     /// or `nexql.local:8899`. Repeat it, or separate names with commas. On
@@ -1504,22 +1521,100 @@ async fn run_standalone_stdio_server(cli: &Cli) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
-async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
-    if !is_loopback_bind(&cli.transport.bind) && cli.transport.http_token.is_none() {
+/// Where the HTTP server's bearer token comes from.
+#[derive(Debug, PartialEq, Eq)]
+enum HttpTokenSource {
+    Explicit,
+    Stored,
+    Off,
+}
+
+fn http_token_source(
+    token: Option<&str>,
+    no_auth: bool,
+    bind: &str,
+) -> Result<HttpTokenSource, &'static str> {
+    if token.is_some_and(|t| t.trim().is_empty()) {
         return Err(
-            "refusing to bind non-loopback address without --http-token (set NEXQL_MCP_HTTP_TOKEN)"
-                .into(),
+            "the HTTP token is empty. Give --http-token (or NEXQL_MCP_HTTP_TOKEN) a value, or unset it to use a stored token",
         );
     }
+    if token.is_some() && no_auth {
+        return Err(
+            "use --http-token (NEXQL_MCP_HTTP_TOKEN) or --http-no-auth (NEXQL_MCP_HTTP_NO_AUTH), not both",
+        );
+    }
+    let loopback = is_loopback_bind(bind);
+    if no_auth && !loopback {
+        return Err(
+            "--http-no-auth works only on a loopback --bind, such as 127.0.0.1. Remove it and set --http-token",
+        );
+    }
+    match token {
+        Some(_) => Ok(HttpTokenSource::Explicit),
+        None if no_auth => Ok(HttpTokenSource::Off),
+        None if loopback => Ok(HttpTokenSource::Stored),
+        None => Err(
+            "refusing to bind non-loopback address without --http-token (set NEXQL_MCP_HTTP_TOKEN)",
+        ),
+    }
+}
+
+/// How a client reaches a server that uses the stored token. Names the file,
+/// never its contents.
+fn http_client_hint(bind: &str, port: u16, token_file: &std::path::Path) -> String {
+    let address = match nexql_proto::bind_ip(bind) {
+        Some(ip) => std::net::SocketAddr::new(ip, port).to_string(),
+        None => format!("{bind}:{port}"),
+    };
+    let path = token_file.display().to_string();
+    let entry = json!({
+        "type": "http",
+        "url": format!("http://{address}/mcp"),
+        "headers": { "Authorization": format!("Bearer <contents of {path}>") },
+    });
+    format!(
+        "HTTP bearer token file: {path}\nClients send \"Authorization: Bearer <contents of that file>\". Client entry:\n{}",
+        json!({ "mcpServers": { "nexql": entry } })
+    )
+}
+
+async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
+    let transport = &cli.transport;
+    let source = http_token_source(
+        transport.http_token.as_deref(),
+        transport.http_no_auth,
+        &transport.bind,
+    )?;
+    let (token, token_file) = match source {
+        HttpTokenSource::Explicit => (transport.http_token.clone(), None),
+        HttpTokenSource::Off => (None, None),
+        HttpTokenSource::Stored => {
+            let dir = http_token::data_dir().ok_or(
+                "no home folder to keep an HTTP token in. Pass --http-token (or set NEXQL_MCP_HTTP_TOKEN)",
+            )?;
+            let stored = http_token::load_or_create(&dir)?;
+            if let Some(why) = stored.replaced {
+                eprintln!(
+                    "warning: replaced the HTTP token in {} because {why}. Update clients that use the old one.",
+                    stored.path.display()
+                );
+            }
+            (Some(stored.token), Some(stored.path))
+        }
+    };
 
     let (handler, template, session) = build_mcp_handler(cli).await?;
-    let auth = HttpAuth {
-        token: cli.transport.http_token.clone(),
-    };
-    if auth.token.is_none() {
+    let auth = HttpAuth { token };
+    if source == HttpTokenSource::Off {
         eprintln!(
-            "warning: HTTP server has no bearer token, so any program on this machine can use it (bind={}). Set --http-token or NEXQL_MCP_HTTP_TOKEN. Version 0.8 will require a token.",
-            cli.transport.bind
+            "warning: --http-no-auth is set, so any program on this machine can use the HTTP server"
+        );
+    }
+    if let Some(path) = &token_file {
+        eprintln!(
+            "{}",
+            http_client_hint(&transport.bind, transport.http_port, path)
         );
     }
 
@@ -1537,6 +1632,10 @@ async fn run_http_server(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     .with_session_ttl(Some(std::time::Duration::from_secs(
         cli.transport.http_session_ttl_secs,
     )));
+    let server = match token_file {
+        Some(path) => server.with_token_file(path),
+        None => server,
+    };
     server.serve().await?;
     Ok(())
 }
@@ -1560,7 +1659,7 @@ fn update_check_enabled(cli: &Cli) -> bool {
 }
 
 fn is_loopback_bind(bind: &str) -> bool {
-    matches!(bind, "127.0.0.1" | "localhost" | "::1")
+    nexql_proto::bind_ip(bind).is_some_and(|ip| ip.is_loopback())
 }
 
 async fn run_index_action(
@@ -3678,6 +3777,60 @@ pii_columns = ["public.users.email"]
         let content = std::fs::read_to_string(&written).unwrap();
         assert!(content.contains("nexql-mcp"), "{content}");
         assert!(!content.contains("--profile"), "{content}");
+    }
+}
+
+#[cfg(test)]
+mod http_auth_tests {
+    use super::*;
+
+    #[test]
+    fn loopback_binds() {
+        for bind in [
+            "127.0.0.1",
+            "127.0.0.2",
+            "127.255.255.254",
+            "localhost",
+            "::1",
+            "[::1]",
+        ] {
+            assert!(is_loopback_bind(bind), "{bind}");
+        }
+        for bind in ["0.0.0.0", "::", "[::]", "10.0.0.1", "example.com", ""] {
+            assert!(!is_loopback_bind(bind), "{bind}");
+        }
+    }
+
+    #[test]
+    fn token_sources_and_conflicts() {
+        use HttpTokenSource::{Explicit, Off, Stored};
+        for (token, no_auth, bind, want) in [
+            (None, false, "127.0.0.1", Ok(Stored)),
+            (None, false, "[::1]", Ok(Stored)),
+            (Some("t"), false, "127.0.0.1", Ok(Explicit)),
+            (Some("t"), false, "0.0.0.0", Ok(Explicit)),
+            (None, true, "localhost", Ok(Off)),
+            (None, true, "0.0.0.0", Err("loopback")),
+            (None, false, "0.0.0.0", Err("--http-token")),
+            (Some("t"), true, "127.0.0.1", Err("not both")),
+            (Some(""), false, "127.0.0.1", Err("empty")),
+            (Some(" \t\n"), false, "0.0.0.0", Err("empty")),
+            (Some(""), true, "127.0.0.1", Err("empty")),
+        ] {
+            match (http_token_source(token, no_auth, bind), want) {
+                (Ok(got), Ok(want)) => assert_eq!(got, want, "{token:?} {no_auth} {bind}"),
+                (Err(got), Err(part)) => assert!(got.contains(part), "{got}"),
+                (got, want) => panic!("{token:?} {no_auth} {bind}: {got:?}, want {want:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn client_hint_names_the_file_and_the_address() {
+        let hint = http_client_hint("::1", 8899, std::path::Path::new("/data/http-token"));
+        assert!(hint.contains("/data/http-token"), "{hint}");
+        assert!(hint.contains("Authorization: Bearer"), "{hint}");
+        assert!(hint.contains("http://[::1]:8899/mcp"), "{hint}");
     }
 }
 
