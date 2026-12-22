@@ -356,8 +356,18 @@ impl ToolRouter {
     }
 
     pub async fn call(&self, name: &str, args: Value) -> ToolOutcome {
+        self.call_after(name, args, Ok(())).await
+    }
+
+    /// Serve and record a call, or only fail it when `ready` is an error.
+    pub(crate) async fn call_after(
+        &self,
+        name: &str,
+        args: Value,
+        ready: Result<(), ToolError>,
+    ) -> ToolOutcome {
         let Some(sink) = self.audit.clone() else {
-            return self.serve(name, args).await;
+            return self.serve(name, args, ready).await;
         };
         let (active, database) = self.session.active_context().await;
         let named = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -367,13 +377,17 @@ impl ToolRouter {
                 .unwrap_or(active),
             database,
         );
-        let call = Box::pin(self.serve(name, args.clone()));
+        let call = Box::pin(self.serve(name, args.clone(), ready));
         crate::audit::recorded(sink, name, &args, context, call).await
     }
 
-    async fn serve(&self, name: &str, args: Value) -> ToolOutcome {
+    async fn serve(&self, name: &str, args: Value, ready: Result<(), ToolError>) -> ToolOutcome {
         let sent = args.clone();
-        let outcome = match self.call_inner(name, args).await {
+        let result = match ready {
+            Ok(()) => self.call_inner(name, args).await,
+            Err(e) => Err(e),
+        };
+        let outcome = match result {
             Ok(out) => out,
             Err(e) => {
                 let (code, sqlstate) = (e.code(), e.sqlstate());
@@ -594,6 +608,9 @@ impl ToolRouter {
             ToolName::RefreshIndex => self.refresh_index_tool(&args).await,
         };
         let mut outcome = outcome?;
+        if self.session.is_stateless() {
+            crate::stateless::attach_context(tool, &mut outcome);
+        }
         if let Some(sentence) = tool.deprecation()
             && let Some(obj) = outcome.structured.as_mut().and_then(Value::as_object_mut)
         {

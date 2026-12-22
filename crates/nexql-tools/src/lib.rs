@@ -34,6 +34,7 @@ pub mod schema;
 pub mod schema_diff;
 pub mod session;
 pub mod sql;
+mod stateless;
 pub mod write;
 
 pub use completions::{CompletionResult, CompletionsProvider};

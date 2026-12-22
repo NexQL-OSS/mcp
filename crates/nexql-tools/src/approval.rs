@@ -217,7 +217,7 @@ async fn decide(
     if session.approval_state().mode == ApprovalMode::Auto
         && within_ceiling
         && !request.critical
-        && confirm_auto_for_session(session).await
+        && auto_applies(session).await
     {
         return Ok(Approved::AutoMode);
     }
@@ -235,6 +235,13 @@ async fn decide(
             format!(
                 "Nobody answered the approval prompt to {} in time. Nothing was run. Ask the user, \
              then call again.",
+                request.action
+            ),
+        )),
+        Some(Ok(ConfirmationOutcome::Deferred)) => Err(ToolError::Coded(
+            ErrorCode::ApprovalRequired,
+            format!(
+                "Waiting for the user's answer to: {}. Nothing was run.",
                 request.action
             ),
         )),
@@ -263,19 +270,29 @@ async fn decide(
                     mode_name(ceiling)
                 )
             };
-            Err(ToolError::Coded(
-                ErrorCode::ApprovalRequired,
-                format!(
-                    "Needs the user's approval in a prompt: {} ({}). It was not run because {why}, \
+            let message = format!(
+                "Needs the user's approval in a prompt: {} ({}). It was not run because {why}, \
                  and this client cannot show an approval prompt (MCP elicitation). Tell the \
                  user: they can run it themselves, use a client that supports approval \
                  prompts, or change the connection's access mode.",
-                    request.action,
-                    request.reasons.join("; ")
-                ),
-            ))
+                request.action,
+                request.reasons.join("; ")
+            );
+            session.needs_prompt(&message);
+            Err(ToolError::Coded(ErrorCode::ApprovalRequired, message))
         }
     }
+}
+
+/// Whether `auto`/`turbo` lets this statement run without asking. The person
+/// confirms that once per session. Without a session there is no once: a
+/// client that can ask, asks about each statement, and for one that cannot,
+/// the choice made at launch stands.
+async fn auto_applies(session: &ToolSession) -> bool {
+    if session.is_stateless() {
+        return !session.can_elicit() && session.approval_state().source == ModeSource::Startup;
+    }
+    confirm_auto_for_session(session).await
 }
 
 /// The once-per-session question for `auto`/`turbo`. `true` when the
@@ -301,7 +318,7 @@ async fn confirm_auto_for_session(session: &ToolSession) -> bool {
             false
         }
         // Ask again next time.
-        Some(Ok(ConfirmationOutcome::Unanswered)) => false,
+        Some(Ok(ConfirmationOutcome::Unanswered | ConfirmationOutcome::Deferred)) => false,
         Some(Err(_)) | None => {
             // The person chose auto when they launched the server; with no
             // way to ask, that choice stands.

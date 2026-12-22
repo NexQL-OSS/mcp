@@ -13,6 +13,10 @@ pub mod error;
 pub mod handler;
 pub mod http;
 pub mod http_guard;
+mod http_modern;
+mod input;
+mod listen;
+mod modern;
 pub mod stdio;
 pub mod types;
 
@@ -30,6 +34,8 @@ pub use http::{
     DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_TTL, HttpAuth, HttpServer, SessionFactory, bind_ip,
 };
 pub use http_guard::{GuardRejection, HttpGuard, token_matches};
+pub use input::InputExchange;
+pub use modern::{MODERN_PROTOCOL_VERSION, RequestContext, RequestFactory, STATELESS_INSTRUCTIONS};
 pub use stdio::StdioServer;
 pub use types::{JsonRpcError, JsonRpcRequest, JsonRpcResponse, negotiate_protocol_version};
 

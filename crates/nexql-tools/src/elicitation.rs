@@ -32,6 +32,10 @@ pub enum ConfirmationOutcome {
     /// The prompt was shown and nobody answered in time. Not a yes, and no
     /// reason to fall back to the confirm argument.
     Unanswered,
+    /// The question goes to the client with this call's result, and the answer
+    /// comes back with a repeat of the call. This call must stop here, having
+    /// changed nothing.
+    Deferred,
 }
 
 #[async_trait]
@@ -46,4 +50,18 @@ pub trait ElicitationRequester: Send + Sync {
     /// client error, timeout) — callers must not treat that as either a
     /// confirmation or a decline.
     async fn request_confirmation(&self, prompt: &str) -> Result<ConfirmationOutcome, String>;
+
+    /// [`Self::request_confirmation`] for a statement that will run on
+    /// `target`. A backend that keeps answers between calls overrides this: an
+    /// answer must not count for another target.
+    async fn request_approval(
+        &self,
+        prompt: &str,
+        _target: &str,
+    ) -> Result<ConfirmationOutcome, String> {
+        self.request_confirmation(prompt).await
+    }
+
+    /// The call failed only because this client cannot show a prompt.
+    fn needs_prompt(&self, _message: &str) {}
 }

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -21,6 +21,7 @@ use crate::backend::{
 };
 use crate::cancel::{CallHandle, InFlight, Request};
 use crate::error::ProtoError;
+use crate::modern::{Modern, is_modern};
 use crate::types::{JsonRpcRequest, JsonRpcResponse, negotiate_protocol_version};
 
 /// How long an approval prompt (elicitation) waits for the person.
@@ -39,8 +40,8 @@ pub type ResponseFuture = Pin<Box<dyn Future<Output = Option<JsonRpcResponse>> +
 /// `set_outbound_tx`, since that mutates through the shared `Arc<RwLock<_>>`.
 #[derive(Clone)]
 pub struct McpHandler {
-    tools: Arc<dyn ToolBackend>,
-    resources: Option<Arc<dyn ResourceBackend>>,
+    pub(crate) tools: Arc<dyn ToolBackend>,
+    pub(crate) resources: Option<Arc<dyn ResourceBackend>>,
     prompts: Option<Arc<dyn PromptBackend>>,
     completions: Option<Arc<dyn CompletionBackend>>,
     server_name: String,
@@ -52,13 +53,17 @@ pub struct McpHandler {
     /// Appended to [`MCP_SERVER_INSTRUCTIONS`] at `initialize` (e.g. an
     /// update notice). `None` sends the instructions verbatim.
     instructions_note: Option<String>,
-    tools_list_changed: bool,
-    resources_list_changed: bool,
+    pub(crate) tools_list_changed: bool,
+    pub(crate) resources_list_changed: bool,
     client_capabilities: Arc<RwLock<ClientCapabilities>>,
     outbound_tx: Arc<RwLock<Option<mpsc::Sender<String>>>>,
     pending_responses: Arc<Mutex<HashMap<Value, oneshot::Sender<JsonRpcResponse>>>>,
     request_id_counter: Arc<AtomicU64>,
-    in_flight: InFlight,
+    pub(crate) in_flight: InFlight,
+    /// `Some` when MCP 2026-07-28 is served too.
+    pub(crate) modern: Option<Arc<Modern>>,
+    /// A client sent `initialize`.
+    initialized: Arc<AtomicBool>,
 }
 
 impl McpHandler {
@@ -79,6 +84,8 @@ impl McpHandler {
             pending_responses: Arc::new(Mutex::new(HashMap::new())),
             request_id_counter: Arc::new(AtomicU64::new(1)),
             in_flight: InFlight::default(),
+            modern: None,
+            initialized: Arc::default(),
         }
     }
 
@@ -143,13 +150,31 @@ impl McpHandler {
 
     /// Emit `notifications/tools/list_changed` so connected clients re-query `tools/list`.
     pub async fn notify_tools_list_changed(&self) -> bool {
-        self.notify("notifications/tools/list_changed", None).await
+        self.notify_changed("notifications/tools/list_changed")
+            .await
     }
 
     /// Emit `notifications/resources/list_changed` so connected clients re-query `resources/list`.
     pub async fn notify_resources_list_changed(&self) -> bool {
-        self.notify("notifications/resources/list_changed", None)
+        self.notify_changed("notifications/resources/list_changed")
             .await
+    }
+
+    async fn notify_changed(&self, method: &str) -> bool {
+        let Some(modern) = &self.modern else {
+            return self.notify(method, None).await;
+        };
+        // A client that never sent `initialize` gets only what it asked for.
+        let heard = modern.listeners.notify(method);
+        let broadcast = self.initialized.load(Ordering::SeqCst) && self.notify(method, None).await;
+        heard || broadcast
+    }
+
+    /// End open `subscriptions/listen` requests: no more input will come.
+    pub(crate) fn close_listeners(&self) {
+        if let Some(modern) = &self.modern {
+            modern.listeners.close();
+        }
     }
 
     pub fn with_outbound_tx(self, tx: mpsc::Sender<String>) -> Self {
@@ -220,6 +245,15 @@ impl McpHandler {
             return ready(None);
         };
 
+        if let Some(modern) = &self.modern
+            && is_modern(&req)
+        {
+            let tx = self.outbound_tx.read().ok().and_then(|g| g.clone());
+            // One handler serves one client here, so there is no one to tell
+            // apart: the signing key is this handler's own.
+            return self.handle_modern(modern.clone(), "", session, id, req, tx);
+        }
+
         // The spec does not let a client cancel `initialize`.
         let tracked = (req.method.as_deref() != Some("initialize"))
             .then(|| self.in_flight.register(session, &id));
@@ -232,7 +266,7 @@ impl McpHandler {
         })
     }
 
-    async fn dispatch(
+    pub(crate) async fn dispatch(
         &self,
         id: Value,
         req: JsonRpcRequest,
@@ -285,6 +319,20 @@ impl McpHandler {
             }
         }
 
+        self.initialized.store(true, Ordering::SeqCst);
+
+        JsonRpcResponse::ok(
+            id,
+            json!({
+                "protocolVersion": version,
+                "capabilities": self.capabilities(),
+                "serverInfo": self.server_info(),
+                "instructions": self.instructions()
+            }),
+        )
+    }
+
+    pub(crate) fn capabilities(&self) -> Value {
         let mut capabilities = json!({
             "tools": { "listChanged": self.tools_list_changed }
         });
@@ -297,7 +345,10 @@ impl McpHandler {
         if self.completions.is_some() {
             capabilities["completions"] = json!({});
         }
+        capabilities
+    }
 
+    pub(crate) fn server_info(&self) -> Value {
         let mut server_info = json!({
             "name": self.server_name,
             "version": self.server_version
@@ -305,21 +356,14 @@ impl McpHandler {
         if let Some(title) = &self.server_title {
             server_info["title"] = json!(title);
         }
+        server_info
+    }
 
-        let instructions = match &self.instructions_note {
+    pub(crate) fn instructions(&self) -> String {
+        match &self.instructions_note {
             Some(note) => format!("{MCP_SERVER_INSTRUCTIONS}\n{note}"),
             None => MCP_SERVER_INSTRUCTIONS.to_owned(),
-        };
-
-        JsonRpcResponse::ok(
-            id,
-            json!({
-                "protocolVersion": version,
-                "capabilities": capabilities,
-                "serverInfo": server_info,
-                "instructions": instructions
-            }),
-        )
+        }
     }
 
     async fn handle_tools_list(&self, id: Value) -> JsonRpcResponse {

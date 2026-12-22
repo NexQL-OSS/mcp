@@ -132,6 +132,8 @@ pub struct ToolSession {
     pub index_builds: Arc<IndexBuildGate>,
     /// Per-client approval mode (prompt / auto / turbo); see `crate::approval`.
     approval: RwLock<crate::approval::ApprovalState>,
+    /// Made for one request of a client without a session.
+    stateless: bool,
 }
 
 fn filter_from_profile(profile: &ProfileConfig) -> PolicyFilter {
@@ -189,6 +191,21 @@ pub const NO_CONNECTION_MESSAGE: &str = "no database is connected yet. Call add_
 struct SessionInner {
     active_id: String,
     database: String,
+}
+
+/// Login, server and database of a connection URL, for telling two apart.
+fn url_without_secrets(url: &str) -> String {
+    let main = url.split('?').next().unwrap_or_default();
+    match main.rsplit_once('@') {
+        Some((login, server)) => {
+            let login = login.split_once("//").map_or(login, |(_, login)| login);
+            let user = login.split(':').next().unwrap_or_default();
+            format!("{user}@{server}")
+        }
+        // An `@` after the `?`: the split may have cut a password in two.
+        None if url.contains('@') => String::new(),
+        None => main.to_owned(),
+    }
 }
 
 fn pool_key(connection_id: &str, database: &str) -> String {
@@ -404,6 +421,7 @@ impl ToolSession {
             password_page: RwLock::new(None),
             index_builds: IndexBuildGate::new(),
             approval: RwLock::new(crate::approval::ApprovalState::from_env()),
+            stateless: false,
         })
     }
 
@@ -454,13 +472,47 @@ impl ToolSession {
     /// where it was. The elicitation backend is not copied (it belongs to
     /// the client that negotiated it); the password page is.
     pub async fn new_client_session(&self) -> Arc<Self> {
+        Arc::new(self.fork(false).await)
+    }
+
+    /// [`Self::new_client_session`] for a single request of a client without
+    /// a session (MCP 2026-07-28). Call it on a session no client uses, so
+    /// that no client's choice of connection becomes the default.
+    pub async fn new_request_session(&self) -> Arc<Self> {
+        Arc::new(self.fork(true).await)
+    }
+
+    /// Whether this session ends with the current request, so that nothing
+    /// the person confirms can apply to a later one.
+    pub fn is_stateless(&self) -> bool {
+        self.stateless
+    }
+
+    /// What an approval is for besides the text shown: the server, database
+    /// and login behind the active connection, and what it may do. No
+    /// password: a digest of this leaves the process.
+    pub async fn approval_target(&self) -> String {
+        let (connection, database) = self.active_context().await;
+        let p = self.target_params(&connection, &database);
+        let url = p.url.as_deref().map(url_without_secrets);
+        format!(
+            "{connection:?} {database:?} {:?} {:?} {:?} {:?} {url:?} {:?}",
+            p.host,
+            p.port,
+            p.dbname,
+            p.user,
+            self.access_mode()
+        )
+    }
+
+    async fn fork(&self, stateless: bool) -> Self {
         let (active_id, database) = self.active_context().await;
         let policy = self
             .policy
             .read()
             .map(|p| p.clone())
             .unwrap_or_else(|e| e.into_inner().clone());
-        Arc::new(Self {
+        Self {
             connections: self.connections.clone(),
             stale_index_keys: self.stale_index_keys.clone(),
             policy: RwLock::new(policy),
@@ -474,7 +526,8 @@ impl ToolSession {
             password_page: RwLock::new(self.password_page()),
             index_builds: self.index_builds.clone(),
             approval: RwLock::new(crate::approval::ApprovalState::from_env()),
-        })
+            stateless,
+        }
     }
 
     /// Inject the elicitation backend — called once by the binary after the
@@ -515,7 +568,15 @@ impl ToolSession {
         if !backend.supports_elicitation() {
             return None;
         }
-        Some(crate::cancel::or_declined(backend.request_confirmation(prompt)).await)
+        let target = self.approval_target().await;
+        Some(crate::cancel::or_declined(backend.request_approval(prompt, &target)).await)
+    }
+
+    /// Tell the client that only a prompt could have approved this call.
+    pub(crate) fn needs_prompt(&self, message: &str) {
+        if let Some(backend) = self.elicitation.read().ok().and_then(|g| g.clone()) {
+            backend.needs_prompt(message);
+        }
     }
 
     /// This client's approval state.
@@ -827,6 +888,7 @@ impl ToolSession {
             password_page: RwLock::new(None),
             index_builds: IndexBuildGate::new(),
             approval: RwLock::new(crate::approval::ApprovalState::from_env()),
+            stateless: false,
         })
     }
 }
@@ -989,6 +1051,22 @@ mod tests {
         let _ = session.checkout_for(CheckoutTarget::Scoped(&scoped)).await;
         let (active_id, _) = session.active_context().await;
         assert_eq!(active_id, "a");
+    }
+
+    #[test]
+    fn a_url_keeps_its_login_and_server_but_no_secrets() {
+        for (url, want) in [
+            (
+                "postgres://me:s3cret@db:5432/app?password=x",
+                "me@db:5432/app",
+            ),
+            ("postgres://me:s3@cret@db/app", "me@db/app"),
+            ("postgres://me@a,b/app", "me@a,b/app"),
+            ("postgres://db/app?sslmode=require", "postgres://db/app"),
+            ("postgres://me:s3?cret@db/app", ""),
+        ] {
+            assert_eq!(url_without_secrets(url), want, "{url}");
+        }
     }
 
     #[test]

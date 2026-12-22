@@ -79,6 +79,7 @@ impl StdioServer {
                         }
                         None => {
                             reader_open = false;
+                            self.handler.close_listeners();
                         }
                     }
                 }

@@ -29,6 +29,12 @@ impl ProtoError {
     pub const INTERNAL: i32 = -32603;
     /// MCP resource not found (application error).
     pub const RESOURCE_NOT_FOUND: i32 = -32002;
+    /// HTTP headers missing, or not the same as the body (MCP 2026-07-28).
+    pub const HEADER_MISMATCH: i32 = -32020;
+    /// The request needs an ability its client did not declare (MCP 2026-07-28).
+    pub const MISSING_CLIENT_CAPABILITY: i32 = -32021;
+    /// MCP 2026-07-28.
+    pub const UNSUPPORTED_PROTOCOL_VERSION: i32 = -32022;
 
     pub fn code(&self) -> i32 {
         match self {

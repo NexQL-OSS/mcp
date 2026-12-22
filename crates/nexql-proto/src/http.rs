@@ -26,6 +26,7 @@ use uuid::Uuid;
 use crate::error::ProtoError;
 use crate::handler::McpHandler;
 use crate::http_guard::{HttpGuard, token_matches};
+use crate::http_modern;
 use crate::types::{JsonRpcRequest, JsonRpcResponse};
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -441,6 +442,17 @@ fn rate_limit_key(auth: &HttpAuth, client: SocketAddr) -> String {
     }
 }
 
+/// Who a request comes from: the holder of the token, or without one the
+/// address. Only ever hashed.
+fn principal(auth: &HttpAuth, client: SocketAddr) -> String {
+    let kind = if auth.token.is_some() {
+        "token"
+    } else {
+        "address"
+    };
+    format!("{kind}:{}", rate_limit_key(auth, client))
+}
+
 async fn handle_mcp(
     State(state): State<AppState>,
     ConnectInfo(client): ConnectInfo<SocketAddr>,
@@ -475,6 +487,13 @@ async fn handle_mcp(
             return json_response(StatusCode::BAD_REQUEST, resp);
         }
     };
+
+    if let Some(modern) = &state.handler.modern
+        && http_modern::is_modern(&headers, &req)
+    {
+        let principal = principal(&state.auth, client);
+        return http_modern::serve(&state.handler, modern.clone(), &principal, &headers, req).await;
+    }
 
     let is_initialize = req.method.as_deref() == Some("initialize");
     let (session_id, handler) = if is_initialize {
@@ -603,7 +622,7 @@ fn session_not_found() -> Response {
         .into_response()
 }
 
-fn json_response(status: StatusCode, payload: JsonRpcResponse) -> Response {
+pub(crate) fn json_response(status: StatusCode, payload: JsonRpcResponse) -> Response {
     match serde_json::to_string(&payload) {
         Ok(body) => (status, [(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Err(e) => (

@@ -53,6 +53,12 @@ pub trait ToolBackend: Send + Sync {
     async fn list_tools(&self) -> Vec<ToolDescriptor>;
     async fn call_tool(&self, name: &str, arguments: Value) -> ToolCallResult;
 
+    /// Whether [`Self::call_tool`] knows `name`, listed or not. MCP 2026-07-28
+    /// answers an unknown tool with a protocol error instead of a result.
+    fn has_tool(&self, _name: &str) -> bool {
+        true
+    }
+
     /// [`Self::call_tool`] for a request the client can cancel. A backend
     /// that does long work overrides this to stop it; the response of a
     /// cancelled request is not sent either way.

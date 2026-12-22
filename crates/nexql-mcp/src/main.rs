@@ -35,9 +35,9 @@ use nexql_index::{
 };
 use nexql_policy::{AccessMode, PolicyCaps, superuser_write_notice};
 use nexql_proto::{
-    CallHandle, ClientRequester, CompletionBackend, HttpAuth, HttpServer, McpHandler,
-    PromptBackend, ResourceBackend, RpcFailure, StdioServer, ToolAnnotations, ToolBackend,
-    ToolCallResult, ToolDescriptor,
+    CallHandle, ClientRequester, CompletionBackend, HttpAuth, HttpServer, InputExchange,
+    McpHandler, PromptBackend, RequestContext, RequestFactory, ResourceBackend, RpcFailure,
+    StdioServer, ToolAnnotations, ToolBackend, ToolCallResult, ToolDescriptor,
 };
 use nexql_tools::{
     CompletionsProvider, PromptCatalog, ResourceProvider, ToolRouter, ToolSession,
@@ -262,6 +262,15 @@ struct TransportArgs {
         default_value_t = 3600
     )]
     http_session_ttl_secs: u64,
+
+    /// Preview: also serve MCP 2026-07-28 to clients that ask for it. Clients
+    /// on older versions see no change. Env: `NEXQL_MCP_PROTOCOL_PREVIEW`.
+    #[arg(
+        long = "protocol-preview",
+        env = "NEXQL_MCP_PROTOCOL_PREVIEW",
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
+    protocol_preview: bool,
 
     /// Attach to a running NexQL Desktop MCP Hub over UDS/Named Pipe when
     /// available, falling back to standalone stdio when Desktop is closed.
@@ -572,6 +581,8 @@ impl SslArgs {
 
 struct RouterBackend {
     router: ToolRouter,
+    /// Serves one request of a client without a session (MCP 2026-07-28).
+    stateless: bool,
     /// Update notice for the first successful tool result (see `update_check`).
     update: Arc<update_check::PendingNotice>,
 }
@@ -579,8 +590,10 @@ struct RouterBackend {
 #[async_trait]
 impl ToolBackend for RouterBackend {
     async fn list_tools(&self) -> Vec<ToolDescriptor> {
-        self.router
-            .specs()
+        let stateless = self.stateless.then(|| self.router.stateless_specs());
+        stateless
+            .as_deref()
+            .unwrap_or_else(|| self.router.specs())
             .iter()
             .map(|s| {
                 let h = s.name.hints();
@@ -622,8 +635,16 @@ impl ToolBackend for RouterBackend {
         })
     }
 
+    fn has_tool(&self, name: &str) -> bool {
+        nexql_tools::ToolName::parse(name).is_some()
+    }
+
     async fn call_tool(&self, name: &str, arguments: Value) -> ToolCallResult {
-        let mut out = self.router.call(name, arguments).await;
+        let mut out = if self.stateless {
+            self.router.call_stateless(name, arguments).await
+        } else {
+            self.router.call(name, arguments).await
+        };
         if !out.is_error
             && let Some((text, structured)) = self.update.take()
         {
@@ -660,26 +681,78 @@ impl nexql_tools::ElicitationRequester for McpElicitationAdapter {
         &self,
         prompt: &str,
     ) -> Result<nexql_tools::ConfirmationOutcome, String> {
-        // Minimal schema: MCP elicitation requires a `requestedSchema`, and a
-        // single boolean is enough for a yes/no prompt. See
-        // `confirmation_outcome` for how the answer is read.
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "confirm": {
-                    "type": "boolean",
-                    "title": "Proceed?",
-                }
-            },
-            "required": ["confirm"]
-        });
-        match self.handler.request_elicitation(prompt, schema).await {
+        match self
+            .handler
+            .request_elicitation(prompt, confirmation_schema())
+            .await
+        {
             Ok(result) => Ok(confirmation_outcome(&result)),
             Err(e) if e == nexql_proto::ELICITATION_TIMED_OUT => {
                 Ok(nexql_tools::ConfirmationOutcome::Unanswered)
             }
             Err(e) => Err(e),
         }
+    }
+}
+
+/// Minimal schema: MCP elicitation requires a `requestedSchema`, and a single
+/// boolean is enough for a yes/no prompt. See `confirmation_outcome` for how
+/// the answer is read.
+fn confirmation_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "confirm": {
+                "type": "boolean",
+                "title": "Proceed?",
+            }
+        },
+        "required": ["confirm"]
+    })
+}
+
+/// Asks through the result of the call instead of a request to the client
+/// (MCP 2026-07-28).
+struct RequestApprovals {
+    input: InputExchange,
+}
+
+#[async_trait]
+impl nexql_tools::ElicitationRequester for RequestApprovals {
+    fn supports_elicitation(&self) -> bool {
+        self.input.can_ask()
+    }
+
+    async fn request_confirmation(
+        &self,
+        prompt: &str,
+    ) -> Result<nexql_tools::ConfirmationOutcome, String> {
+        self.request_approval(prompt, "").await
+    }
+
+    async fn request_approval(
+        &self,
+        prompt: &str,
+        target: &str,
+    ) -> Result<nexql_tools::ConfirmationOutcome, String> {
+        use nexql_tools::ConfirmationOutcome::{Confirmed, Declined, Deferred};
+        Ok(
+            match self.input.ask(prompt, confirmation_schema(), target) {
+                None => Deferred,
+                // The form requires the field, so without it this is no yes.
+                Some(answer) if answer["content"]["confirm"].is_boolean() => {
+                    match confirmation_outcome(&answer) {
+                        Confirmed => Confirmed,
+                        _ => Declined,
+                    }
+                }
+                Some(_) => Declined,
+            },
+        )
+    }
+
+    fn needs_prompt(&self, message: &str) {
+        self.input.needs_prompt(message);
     }
 }
 
@@ -781,7 +854,21 @@ impl CompletionBackend for IndexCompletionBackend {
         })?;
         let name = argument.get("name").and_then(|v| v.as_str()).unwrap_or("");
         let value = argument.get("value").and_then(|v| v.as_str()).unwrap_or("");
-        let (connection_id, database) = self.session.active_context().await;
+        let (active, active_database) = self.session.active_context().await;
+        // What the client already filled in for the resource template.
+        let given = |names: &[&str]| {
+            let filled = params.get("context")?.get("arguments")?;
+            names
+                .iter()
+                .find_map(|name| filled.get(*name)?.as_str())
+                .map(str::to_owned)
+        };
+        let connection_id = given(&["connectionId", "connection_id"])
+            .filter(|_| self.session.is_stateless())
+            .unwrap_or(active);
+        let database = given(&["database"])
+            .filter(|_| self.session.is_stateless())
+            .unwrap_or(active_database);
         self.provider
             .complete_ref(&connection_id, &database, name, value)
             .map(|r| json!({ "completion": r }))
@@ -1450,11 +1537,11 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
         (None, Arc::default())
     };
 
-    let template = HandlerTemplate {
+    let template = Arc::new(HandlerTemplate {
         router,
         update,
         update_line,
-    };
+    });
 
     // add_database asks for the password on a page on 127.0.0.1, so only
     // offer it where the human is on this machine: stdio, or HTTP on loopback.
@@ -1468,7 +1555,13 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
         session.clone(),
         template.router.for_session(session.clone()),
     );
-    Ok((handler, Arc::new(template), session))
+    let handler = if cli.transport.protocol_preview {
+        let base = session.new_client_session().await;
+        handler.with_modern(request_factory(template.clone(), base))?
+    } else {
+        handler
+    };
+    Ok((handler, template, session))
 }
 
 /// What every client session's [`McpHandler`] is built from: the configured
@@ -1482,8 +1575,37 @@ struct HandlerTemplate {
 impl HandlerTemplate {
     /// A handler for one client: `router` must be bound to `session`.
     fn assemble(&self, session: Arc<ToolSession>, router: ToolRouter) -> McpHandler {
+        let handler = self.backends(&session, router, false);
+        // Wire real human-in-the-loop approval for writes and serious
+        // commands (`nexql_tools::approval`) — `handler.clone()` is a cheap shared
+        // handle (see McpHandler's Clone impl doc comment); it keeps working
+        // once the transport loop calls `set_outbound_tx` on the original,
+        // since both share the same underlying state.
+        session.set_elicitation_backend(Arc::new(McpElicitationAdapter {
+            handler: handler.clone(),
+        }));
+        handler
+    }
+
+    /// A handler for one request of a client without a session.
+    async fn assemble_request(&self, base: &ToolSession, request: RequestContext) -> McpHandler {
+        let session = base.new_request_session().await;
+        session.set_elicitation_backend(Arc::new(RequestApprovals {
+            input: request.input,
+        }));
+        let router = self.router.for_session(session.clone());
+        self.backends(&session, router, true)
+    }
+
+    fn backends(
+        &self,
+        session: &Arc<ToolSession>,
+        router: ToolRouter,
+        stateless: bool,
+    ) -> McpHandler {
         let tools = Arc::new(RouterBackend {
             router,
+            stateless,
             update: self.update.clone(),
         });
 
@@ -1505,16 +1627,18 @@ impl HandlerTemplate {
                 }));
         }
 
-        // Wire real human-in-the-loop approval for writes and serious
-        // commands (`nexql_tools::approval`) — `handler.clone()` is a cheap shared
-        // handle (see McpHandler's Clone impl doc comment); it keeps working
-        // once the transport loop calls `set_outbound_tx` on the original,
-        // since both share the same underlying state.
-        session.set_elicitation_backend(Arc::new(McpElicitationAdapter {
-            handler: handler.clone(),
-        }));
         handler
     }
+}
+
+/// MCP 2026-07-28: each request gets its own session. `base` must not be a
+/// session a client uses.
+fn request_factory(template: Arc<HandlerTemplate>, base: Arc<ToolSession>) -> RequestFactory {
+    Arc::new(move |request| {
+        let template = template.clone();
+        let base = base.clone();
+        Box::pin(async move { template.assemble_request(&base, request).await })
+    })
 }
 
 /// HTTP: each `initialize` gets its own client session (active connection,
