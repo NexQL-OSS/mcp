@@ -2284,6 +2284,15 @@ mod tests {
             }
         }
         assert!(redact("UPDATE users SET id = 2 RETURNING old.id AS x").is_empty());
+        // The whole row would carry the masked columns inside one value.
+        for row in ["row_to_json(old)", "to_jsonb(new)", "old"] {
+            let sql = format!("UPDATE users SET id = 2 RETURNING {row} AS x");
+            let found = analyze_output_lineage(&sql, &pii_filter(), &known_users()).unwrap();
+            assert!(
+                !found.rejections.is_empty() || found.redact_names == ["x"],
+                "{sql}"
+            );
+        }
     }
 
     #[test]
