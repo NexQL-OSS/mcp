@@ -3217,19 +3217,14 @@ impl ToolRouter {
         client
             .batch_execute("SET statement_timeout = '30s'")
             .await?;
-        client.batch_execute("BEGIN").await?;
-        let result = async {
-            client.batch_execute("SET TRANSACTION READ ONLY").await?;
-            let rows = client.query(explain_sql, &[]).await?;
-            Ok::<_, ToolError>(rows_to_json(&rows))
-        }
-        .await;
+        enforce_routine_guards(&client, explain_sql).await?;
+        nexql_conn::begin_read_only(&client)
+            .await
+            .map_err(|err| ToolError::Execution(err.to_string()))?;
+        let result = client.query(explain_sql, &[]).await;
         // Always roll back — belt-and-braces on top of default_transaction_read_only.
         let _ = client.batch_execute("ROLLBACK").await;
-        match result {
-            Ok(values) => Ok(ToolOutcome::ok_json(values)),
-            Err(e) => Err(e),
-        }
+        Ok(ToolOutcome::ok_json(rows_to_json(&result?)))
     }
 
     /// Status tool: absence of an index is a normal state, not a failure.
@@ -3569,7 +3564,8 @@ impl ToolRouter {
             .get("sql")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
-        require_select_or_with(&self.session.filter(), sql)?;
+        let scope = self.execution_scope_from_args(args).await?;
+        require_select_or_with(&scope.filter, sql)?;
 
         let format = args
             .get("format")
@@ -3595,7 +3591,6 @@ impl ToolRouter {
             ));
         }
 
-        let scope = self.execution_scope_from_args(args).await?;
         let max_rows = scope.caps.max_rows;
         let outcome = self
             .run_select_internal(

@@ -12,6 +12,7 @@ use nexql_conn::begin_read_only;
 use nexql_policy::{
     AccessMode, ObjectRef, column_should_redact, enforce_read_table_policy, select_table_refs,
 };
+use pg_query::protobuf::node::Node as NodeEnum;
 use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
 use tokio_postgres::SimpleQueryMessage;
@@ -49,21 +50,13 @@ pub async fn execute_sql(
     let assessment = nexql_policy::assess_sql(sql)?;
     let client = session.checkout().await?;
     let mut request = ApprovalRequest::from_assessment("run SQL", sql, &assessment);
-    let guard_issue = if assessment.is_unchecked() {
-        None // Already critical, and there are no calls to look up.
-    } else {
-        routine_guard_issue(&client, sql).await?
-    };
-    if let Some(issue) = &guard_issue {
-        request.critical = true;
-        request.needs_mode = AccessMode::Admin;
-        request.reasons.push(issue.clone());
-    }
-    let read = approval::is_read(&assessment) && guard_issue.is_none();
+    let guarded = check_routines(&client, sql, &assessment, &mut request).await?;
+    let read = approval::is_read(&assessment) && !guarded;
     let mut approved = approval::Approved::NotNeeded;
     if read {
         enforce_read_table_policy(&session.filter(), sql)?;
     } else {
+        request.check_tables(&session.filter());
         if dry_run && assessment.needs_autocommit {
             return Err(ToolError::InvalidArgs(format!(
                 "dry_run is not possible here: {}. Run it without dry_run.",
@@ -157,17 +150,28 @@ pub async fn execute_sql(
     }
 }
 
-/// A catalog-guard finding (a SECURITY DEFINER wrapper, a function that
-/// calls a server-file function, …) as an approval reason. Such SQL asks
-/// every time instead of being refused.
-async fn routine_guard_issue(client: &Object, sql: &str) -> Result<Option<String>, ToolError> {
-    match enforce_routine_guards(client, sql).await {
-        Ok(()) => Ok(None),
-        Err(ToolError::Policy(nexql_policy::PolicyError::SqlParse(_))) => Ok(None),
-        Err(ToolError::Policy(err)) => Ok(Some(err.to_string())),
-        Err(ToolError::Execution(msg)) => Ok(Some(msg)),
-        Err(err) => Err(err),
+/// Add a catalog-guard finding (a SECURITY DEFINER wrapper, a function that
+/// calls a server-file function, …) to `request`. Such SQL asks every time
+/// instead of being refused. Returns whether there was one.
+async fn check_routines(
+    client: &Object,
+    sql: &str,
+    assessment: &nexql_policy::SqlAssessment,
+    request: &mut ApprovalRequest,
+) -> Result<bool, ToolError> {
+    if assessment.is_unchecked() {
+        return Ok(false); // Already critical, and there are no calls to look up.
     }
+    let issue = match enforce_routine_guards(client, sql).await {
+        Ok(()) => return Ok(false),
+        Err(ToolError::Policy(err)) => err.to_string(),
+        Err(ToolError::Execution(msg)) => msg,
+        Err(err) => return Err(err),
+    };
+    request.critical = true;
+    request.needs_mode = AccessMode::Admin;
+    request.reasons.push(issue);
+    Ok(true)
 }
 
 /// Run approved SQL in one read-write transaction (even on a connection
@@ -696,6 +700,7 @@ pub async fn apply_ddl(
     assert_ddl_statement(sql)?;
     let assessment = nexql_policy::assess_sql(sql)?;
     let mut request = ApprovalRequest::from_assessment("apply DDL", sql, &assessment);
+    request.check_tables(&session.filter());
     // `check_ddl_safety`'s findings go into the prompt so the user sees why
     // a statement is risky (table rewrite, data loss, long lock, …).
     let report = crate::dba_guard::analyze_ddl_safety(sql);
@@ -722,7 +727,7 @@ pub async fn apply_ddl(
     }
     // A dry run always rolls back, so it needs no approval within the
     // connection's access mode.
-    let approved = if dry_run
+    let mut approved = if dry_run
         && nexql_policy::mode_covers(session.access_mode(), request.needs_mode)
         && !request.critical
     {
@@ -732,6 +737,10 @@ pub async fn apply_ddl(
     };
 
     let client = session.checkout().await?;
+    // A finding from the catalog was not in the first prompt, so ask with it.
+    if check_routines(&client, sql, &assessment, &mut request).await? {
+        approved = require_approval(session, &request, approved_by_user).await?;
+    }
     // See `execute_sql`'s identical comment: may raise above the profile
     // default, bounded by `nexql_policy::max_raised_timeout_ms()`.
     if let Some(ms) =
@@ -746,7 +755,7 @@ pub async fn apply_ddl(
     } else {
         run_in_write_transaction(&client, sql, dry_run).await
     };
-    let (rows, rows_affected) = outcome?;
+    let (_, rows_affected) = outcome?;
     if !rolled_back {
         let (connection_id, database) = session.active_context().await;
         session.mark_index_stale(&connection_id, &database);
@@ -755,7 +764,7 @@ pub async fn apply_ddl(
         "dry_run": dry_run,
         "rolled_back": rolled_back,
         "rows_affected": rows_affected,
-        "rows": rows,
+        "rows": [], // DDL has none. `execute_sql` returns rows, masked.
         "indexStale": !rolled_back,
         "approval": approved,
     })))
@@ -767,31 +776,41 @@ pub async fn create_index_concurrently(
     sql: &str,
     approved_by_user: bool,
 ) -> Result<ToolOutcome, ToolError> {
-    let upper = sql.trim().to_ascii_uppercase();
-    if !upper.contains("CREATE INDEX") || !upper.contains("CONCURRENTLY") {
+    if !is_concurrent_index(sql)? {
         return Err(ToolError::InvalidArgs(
-            "sql must be a CREATE INDEX CONCURRENTLY statement".into(),
+            "sql must be one CREATE INDEX CONCURRENTLY statement".into(),
         ));
     }
-    approval::approve_sql(
-        session,
-        "create an index concurrently",
-        sql,
-        approved_by_user,
-        Vec::new(),
-    )
-    .await?;
+    let assessment = nexql_policy::assess_sql(sql)?;
+    let mut request =
+        ApprovalRequest::from_assessment("create an index concurrently", sql, &assessment);
+    request.check_tables(&session.filter());
+    require_approval(session, &request, approved_by_user).await?;
 
     let client = session.checkout().await?;
-    let (rows, rows_affected) = run_autocommit(&client, sql).await?;
+    if check_routines(&client, sql, &assessment, &mut request).await? {
+        require_approval(session, &request, approved_by_user).await?;
+    }
+
+    let (_, rows_affected) = run_autocommit(&client, sql).await?;
     let (connection_id, database) = session.active_context().await;
     session.mark_index_stale(&connection_id, &database);
     Ok(ToolOutcome::ok_json(json!({
         "rows_affected": rows_affected,
-        "rows": rows,
+        "rows": [],
         "note": "CREATE INDEX CONCURRENTLY runs outside a transaction.",
         "indexStale": true,
     })))
+}
+
+/// True when `sql` is exactly one `CREATE INDEX CONCURRENTLY`.
+fn is_concurrent_index(sql: &str) -> Result<bool, ToolError> {
+    let parsed = nexql_policy::parse_statement(sql)?;
+    let [statement] = parsed.protobuf.stmts.as_slice() else {
+        return Ok(false);
+    };
+    let node = statement.stmt.as_ref().and_then(|s| s.node.as_ref());
+    Ok(matches!(node, Some(NodeEnum::IndexStmt(index)) if index.concurrent))
 }
 
 /// VACUUM / ANALYZE / REINDEX — cannot run inside a transaction.
@@ -1248,6 +1267,25 @@ fn redact_row_results(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_index_is_recognised_by_its_statement() {
+        for (sql, want) in [
+            ("CREATE INDEX CONCURRENTLY i ON t (a)", true),
+            (
+                "create unique index concurrently if not exists i on t (a);",
+                true,
+            ),
+            ("/* why */ CREATE INDEX CONCURRENTLY i ON t (a)", true),
+            ("CREATE INDEX i ON t (a)", false),
+            ("DROP INDEX CONCURRENTLY i", false),
+            ("SELECT 1", false),
+            ("", false),
+        ] {
+            assert_eq!(is_concurrent_index(sql).unwrap(), want, "{sql}");
+        }
+        assert!(is_concurrent_index("CREATE INDEX CONCURRENTLY").is_err());
+    }
     use crate::session::{ConnectionInfo, ConnectionPolicy};
     use nexql_policy::{AccessMode as SessionAccessMode, PolicyCaps, PolicyFilter};
 

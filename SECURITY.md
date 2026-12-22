@@ -64,7 +64,7 @@ Read-mode statements run inside `BEGIN READ ONLY`. A second `BEGIN` is only a wa
 
 Every check reads the whole parse tree. A statement that cannot be parsed, is nested too deeply, or holds something this version does not know is refused by the read tools, and asks every time in the write tools. If the user approves it, only the row count comes back, because masking cannot follow it.
 
-`deny_tables`, `deny_schemas` and the schema allowlist apply to every table a read statement names. A name without a schema is taken as `public`, and is refused if `deny_tables` names a table called the same in any schema. A `WITH` query may not share a denied table's name.
+`deny_tables`, `deny_schemas` and the schema allowlist apply to every table a read statement names. A name without a schema is taken as `public`, and is refused if `deny_tables` names a table called the same in any schema. A `WITH` query may not share a denied table's name. A write or DDL statement that names a denied table asks every time.
 
 Read tools reject these functions, including schema-qualified and nested calls; the write tools treat them as reaching outside the database and ask the user every time, even in auto mode: `pg_read_file`, `pg_read_binary_file`, `pg_ls_*`, `pg_stat_file`, `pg_file_*`, `pg_logdir_ls`, `lo_*`, `loread`, `lowrite`, `dblink*`, `set_config`, `pg_sleep*`, and functions that run SQL passed as a string: `ts_stat`, `crosstab*`, `connectby`, `xpath_table`, `ts_rewrite` with two arguments, and the XML helpers (`query_to_xml`, `table_to_xml`, `schema_to_xml`, `database_to_xml`, `cursor_to_xml`, including `*_and_xmlschema`). `pg_terminate_backend`, `pg_cancel_backend` and `pg_reload_conf` need admin mode to run unasked in auto mode.
 

@@ -27,7 +27,10 @@
 //! the database. Anything beyond that cannot be approved without a prompt, so
 //! a `read` connection stays read-only for such clients.
 
-use nexql_policy::{AccessMode, SqlAssessment, SqlRisk, assess_sql, mode_covers};
+use nexql_policy::{
+    AccessMode, PolicyError, PolicyFilter, SqlAssessment, SqlRisk, assess_sql,
+    enforce_read_table_policy, mode_covers,
+};
 use serde_json::{Value, json};
 
 use crate::elicitation::ConfirmationOutcome;
@@ -138,6 +141,16 @@ impl ApprovalRequest {
         }
     }
 
+    /// Ask every time when the SQL names a table the policy denies.
+    pub fn check_tables(&mut self, filter: &PolicyFilter) {
+        let Some(sql) = &self.sql else { return };
+        if let Err(err @ PolicyError::Denied(_)) = enforce_read_table_policy(filter, sql) {
+            self.critical = true;
+            self.needs_mode = AccessMode::Admin;
+            self.reasons.push(err.to_string());
+        }
+    }
+
     fn is_read(&self) -> bool {
         self.needs_mode == AccessMode::Read && !self.critical
     }
@@ -168,6 +181,7 @@ pub async fn approve_sql(
     let assessment = assess_sql(sql)?;
     let mut request = ApprovalRequest::from_assessment(action, sql, &assessment);
     request.reasons.extend(extra_reasons);
+    request.check_tables(&session.filter());
     let approved = require_approval(session, &request, approved_by_user).await?;
     Ok((assessment, approved))
 }
