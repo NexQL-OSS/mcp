@@ -243,6 +243,14 @@ async fn decide(
             ErrorCode::ApprovalDeclined,
             format!("The user declined to {}. Nothing was run.", request.action),
         )),
+        Some(Ok(ConfirmationOutcome::Unconfirmed)) => Err(ToolError::Coded(
+            ErrorCode::ApprovalDeclined,
+            format!(
+                "The client accepted the prompt to {} but did not send confirm: true, which the \
+                 form asks for, so it does not count as a yes. Nothing was run.",
+                request.action
+            ),
+        )),
         Some(Ok(ConfirmationOutcome::Unanswered)) => Err(ToolError::Coded(
             ErrorCode::ApprovalDeclined,
             format!(
@@ -325,7 +333,7 @@ async fn confirm_auto_for_session(session: &ToolSession) -> bool {
             });
             true
         }
-        Some(Ok(ConfirmationOutcome::Declined)) => {
+        Some(Ok(ConfirmationOutcome::Declined | ConfirmationOutcome::Unconfirmed)) => {
             // A no is final for this session: back to asking every time.
             session.set_approval_state(ApprovalState::default());
             false

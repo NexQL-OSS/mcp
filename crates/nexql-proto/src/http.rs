@@ -23,8 +23,9 @@ use axum::routing::post;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::backend::ClientRequester;
 use crate::error::ProtoError;
-use crate::handler::McpHandler;
+use crate::handler::{McpHandler, client_answer};
 use crate::http_guard::{HttpGuard, token_matches};
 use crate::http_modern;
 use crate::types::{JsonRpcRequest, JsonRpcResponse};
@@ -479,8 +480,12 @@ async fn handle_mcp(
             .into_response();
     }
 
-    let req: JsonRpcRequest = match serde_json::from_slice(&body) {
-        Ok(r) => r,
+    let parsed = serde_json::from_slice::<Value>(&body).and_then(|message| {
+        let answer = client_answer(&message).filter(|a| a.result.is_some() || a.error.is_some());
+        Ok((serde_json::from_value::<JsonRpcRequest>(message)?, answer))
+    });
+    let (req, answer) = match parsed {
+        Ok(parsed) => parsed,
         Err(e) => {
             let resp =
                 JsonRpcResponse::err(Value::Null, ProtoError::PARSE, format!("parse error: {e}"));
@@ -511,6 +516,21 @@ async fn handle_mcp(
             None => return session_required(),
         }
     };
+    if let Some(answer) = answer {
+        handler.take_answer(answer);
+        return with_session_header(StatusCode::ACCEPTED.into_response(), Some(&session_id));
+    }
+    // Only a session with a handler of its own can ask: answers are matched by
+    // handler, so another session could otherwise give them.
+    if req.id.is_some()
+        && state.factory.is_some()
+        && req.method.as_deref() == Some("tools/call")
+        && accepts_event_stream(&headers)
+        && handler.client_capabilities().elicitation
+    {
+        let resp = http_modern::serve_asking(&handler, &session_id, req).await;
+        return with_session_header(resp, Some(&session_id));
+    }
     let session_id = Some(session_id);
 
     let is_notification = req.id.is_none();
@@ -527,19 +547,22 @@ async fn handle_mcp(
     // pooled connection.
     let resp = match tokio::spawn(call).await {
         Ok(Some(resp)) => json_response(StatusCode::OK, resp),
-        // Cancelled. A request is answered with JSON or an event stream, so
-        // end an event stream without any message.
-        Ok(None) => (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, "text/event-stream")],
-        )
-            .into_response(),
+        Ok(None) => http_modern::cancelled_request(),
         Err(e) => {
             tracing::error!("request task failed: {e}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     };
     with_session_header(resp, session_id.as_deref())
+}
+
+fn accepts_event_stream(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|v| v.split(';').next().unwrap_or(v).trim() == "text/event-stream")
 }
 
 async fn handle_delete(

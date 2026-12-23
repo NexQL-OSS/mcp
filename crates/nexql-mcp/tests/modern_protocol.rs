@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 NexQL-OSS Team
 
-//! `--protocol-preview` on the built binary: MCP 2026-07-28 over stdio and
-//! HTTP, with a real database.
+//! The built binary with a real database: MCP 2026-07-28 over stdio and HTTP,
+//! next to clients of the older versions.
 
 #[allow(dead_code)]
 #[path = "../../nexql-tools/tests/common/mod.rs"]
@@ -84,7 +84,6 @@ fn command(home: &Path) -> Command {
         .env("NEXQL_MCP_INDEX_DIR", home.join("index"))
         .current_dir(home)
         .args(["--profile", "main", "--profile", "other"])
-        .arg("--protocol-preview")
         .stderr(Stdio::null());
     // Windows cannot open sockets without it.
     if let Some(root) = std::env::var_os("SystemRoot") {
@@ -430,6 +429,110 @@ async fn an_older_client_in_the_same_process_moves_only_itself() {
     assert!(mine["result"]["structuredContent"].get("context").is_none());
     let theirs = client.tool("get_current_context", json!({}));
     assert_eq!(database(&theirs), "main");
+}
+
+/// A session of an `initialize`-based version over HTTP.
+struct OldSession<'a> {
+    http: &'a Http,
+    id: Option<String>,
+}
+
+impl<'a> OldSession<'a> {
+    fn start(http: &'a Http, capabilities: Value) -> Self {
+        let mut session = Self { http, id: None };
+        let hello = json!({"protocolVersion": "2025-06-18", "capabilities": capabilities});
+        let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": hello});
+        session.id = session
+            .post(&hello)
+            .header("Mcp-Session-Id")
+            .map(str::to_owned);
+        assert!(session.id.is_some());
+        session
+    }
+
+    fn post(&self, message: &Value) -> ureq::Response {
+        let mut request = ureq::post(&self.http.url)
+            .set("Authorization", "Bearer secret")
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json, text/event-stream");
+        if let Some(id) = &self.id {
+            request = request.set("Mcp-Session-Id", id);
+        }
+        request.send_string(&message.to_string()).unwrap()
+    }
+
+    fn update(&self, value: i32) -> ureq::Response {
+        let sql = format!("UPDATE t SET n = {value}");
+        let params = json!({"name": "execute_sql", "arguments": {"sql": sql}});
+        self.post(&json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params}))
+    }
+}
+
+/// The next message of an event stream.
+fn next_event(stream: &mut impl BufRead) -> Value {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert!(stream.read_line(&mut line).unwrap() > 0, "the stream ended");
+        if let Some(data) = line.strip_prefix("data:") {
+            return serde_json::from_str(data.trim()).unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_client_over_http_is_asked_on_its_own_request() {
+    let Some(env) = Env::new().await else {
+        eprintln!("skip: initdb/postgres unavailable");
+        return;
+    };
+    let (_server, http) = Http::start(&mut env.command());
+    let session = OldSession::start(&http, json!({"elicitation": {}}));
+    let stranger = OldSession::start(&http, json!({"elicitation": {}}));
+
+    for (answer, runs) in [
+        (json!({"action": "decline"}), false),
+        (json!({"action": "accept"}), false),
+        (
+            json!({"action": "accept", "content": {"confirm": true}}),
+            true,
+        ),
+    ] {
+        let response = session.update(5);
+        assert_eq!(response.content_type(), "text/event-stream");
+        let mut stream = BufReader::new(response.into_reader());
+        let asked = next_event(&mut stream);
+        assert_eq!(asked["method"], "elicitation/create", "{asked}");
+        let text = asked["params"]["message"].as_str().unwrap();
+        assert!(text.contains("UPDATE t SET n = 5"), "{text}");
+
+        // A yes from another session is not an answer.
+        let yes = json!({"action": "accept", "content": {"confirm": true}});
+        let reply = |result: &Value| json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
+        assert_eq!(stranger.post(&reply(&yes)).status(), 202);
+        assert_eq!(session.post(&reply(&answer)).status(), 202);
+
+        let done = next_event(&mut stream);
+        assert_eq!(done["id"], 7, "{done}");
+        assert_eq!(done["result"]["isError"], !runs, "{done}");
+        assert_eq!(env.value("main").await, if runs { 5 } else { 0 });
+        if answer == json!({"action": "accept"}) {
+            let text = done["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("confirm: true"), "{text}");
+        }
+    }
+
+    // Nothing to ask: plain JSON, as before.
+    let read = json!({"name": "run_select", "arguments": {"sql": "SELECT n FROM t"}});
+    let read = json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": read});
+    assert_eq!(session.post(&read).content_type(), "application/json");
+
+    // A client that shows no prompts is told what to do instead.
+    let silent = OldSession::start(&http, json!({}));
+    let refused = silent.update(6);
+    assert_eq!(refused.content_type(), "application/json");
+    assert!(refused.into_string().unwrap().contains("approval_required"));
+    assert_eq!(env.value("main").await, 5);
 }
 
 #[tokio::test(flavor = "multi_thread")]

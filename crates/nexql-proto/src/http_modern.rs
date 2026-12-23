@@ -9,7 +9,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::cancel::InFlight;
 use crate::error::ProtoError;
-use crate::handler::McpHandler;
+use crate::handler::{McpHandler, REQUEST_STREAM};
 use crate::http::json_response;
 use crate::modern::{self, MODERN_PROTOCOL_VERSION, Modern};
 use crate::types::{JsonRpcRequest, JsonRpcResponse};
@@ -71,23 +71,64 @@ pub(crate) async fn serve(
 
     // Ids are only unique per client, so each request gets its own scope.
     let scope = Uuid::new_v4().to_string();
-    let (tx, mut rx) = mpsc::channel(16);
+    let (tx, rx) = mpsc::channel(16);
     let call = handler.handle_modern(modern, principal, &scope, id.clone(), req, Some(tx));
     // In its own task, so that a cancelled query is stopped and cleaned up
     // instead of dropped halfway.
-    let mut running = Running {
+    let running = Running {
         call: tokio::spawn(call),
-        in_flight: handler.in_flight.clone(),
-        scope,
+        cancel: Some((handler.in_flight.clone(), scope)),
         id,
     };
+    // Cancelled: nobody is waiting.
+    let cancelled = || StatusCode::NO_CONTENT.into_response();
+    respond(rx, running, reply, cancelled).await
+}
+
+/// Serve a tool call of an `initialize`-based session that can show prompts.
+/// A prompt goes out on the response of this very request, as an event stream,
+/// and the client posts its answer to the session. Without a prompt the
+/// response is plain JSON, as it always was.
+pub(crate) async fn serve_asking(
+    handler: &McpHandler,
+    session: &str,
+    req: JsonRpcRequest,
+) -> Response {
+    let id = req.id.clone().unwrap_or_default();
+    let (tx, rx) = mpsc::channel(16);
+    let call = handler.handle_request_in(session, req);
+    let running = Running {
+        call: tokio::spawn(REQUEST_STREAM.scope(tx, call)),
+        // In these versions a dropped connection is not a cancellation.
+        cancel: None,
+        id,
+    };
+    let plain = |response| json_response(StatusCode::OK, response);
+    respond(rx, running, plain, cancelled_request).await
+}
+
+/// The response to a cancelled request of an `initialize`-based session. A
+/// request is answered with JSON or an event stream, so this ends an event
+/// stream without any message.
+pub(crate) fn cancelled_request() -> Response {
+    let headers = [(header::CONTENT_TYPE, "text/event-stream")];
+    (StatusCode::OK, headers).into_response()
+}
+
+/// Plain JSON when the call sends nothing before its response, else an event
+/// stream of both.
+async fn respond(
+    mut rx: mpsc::Receiver<String>,
+    mut running: Running,
+    reply: impl FnOnce(JsonRpcResponse) -> Response,
+    cancelled: impl FnOnce() -> Response,
+) -> Response {
     tokio::select! {
         biased;
         Some(first) = rx.recv() => event_stream(first, rx, running),
         done = &mut running.call => match done {
             Ok(Some(response)) => reply(response),
-            // Cancelled: nobody is waiting.
-            Ok(None) => StatusCode::NO_CONTENT.into_response(),
+            Ok(None) => cancelled(),
             Err(e) => {
                 tracing::error!("request task failed: {e}");
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -96,18 +137,20 @@ pub(crate) async fn serve(
     }
 }
 
-/// A request being served. Dropping it, because the client is gone, cancels
-/// it. After it finished that does nothing.
+/// A request being served. With `cancel`, dropping it, because the client is
+/// gone, cancels it. After it finished that does nothing.
 struct Running {
     call: JoinHandle<Option<JsonRpcResponse>>,
-    in_flight: InFlight,
-    scope: String,
+    /// Where the request is tracked, and under which session.
+    cancel: Option<(InFlight, String)>,
     id: Value,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.in_flight.cancel(&self.scope, &self.id);
+        if let Some((in_flight, scope)) = &self.cancel {
+            in_flight.cancel(scope, &self.id);
+        }
     }
 }
 

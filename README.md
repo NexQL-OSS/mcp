@@ -206,9 +206,11 @@ Every request needs `Authorization: Bearer <token>`. Without `--http-token` (or 
 
 ### Protocol versions
 
-nexql-mcp speaks MCP 2025-06-18, 2025-03-26 and 2024-11-05. `--protocol-preview` (or `NEXQL_MCP_PROTOCOL_PREVIEW=1`) adds 2026-07-28 for clients that ask for it, on stdio and HTTP. The older versions work the same with it.
+nexql-mcp speaks MCP 2026-07-28, 2025-06-18, 2025-03-26 and 2024-11-05, on stdio and HTTP. The client picks the version.
 
-In 2026-07-28 the server remembers no current connection. Calls take `connection_id` and `database`, and use the connection the server was started with when they name none. Approvals work over HTTP too. It is a preview: details can change before 1.0.
+In 2026-07-28 the server remembers no current connection. Calls take `connection_id` and `database`, and use the connection the server was started with when they name none.
+
+Approval prompts work in every client that can show them (MCP elicitation), on both transports.
 
 ## Use with the NexQL VS Code extension
 

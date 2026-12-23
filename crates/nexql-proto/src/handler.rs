@@ -211,20 +211,27 @@ impl McpHandler {
             Err(e) => return parse_error(e),
         };
 
-        if req_val.get("method").is_none()
-            && req_val.get("id").is_some()
-            && let Ok(resp) = serde_json::from_value::<JsonRpcResponse>(req_val.clone())
-        {
-            let mut pending = self.pending_responses.lock().unwrap();
-            if let Some(tx) = pending.remove(&resp.id) {
-                let _ = tx.send(resp);
-            }
+        if let Some(answer) = client_answer(&req_val) {
+            self.take_answer(answer);
             return ready(None);
         }
 
         match serde_json::from_value(req_val) {
             Ok(req) => self.handle_request(req),
             Err(e) => parse_error(e),
+        }
+    }
+
+    /// Hand the client's answer to whoever asked. Nobody did, or not any more:
+    /// it is dropped.
+    pub(crate) fn take_answer(&self, answer: JsonRpcResponse) {
+        let asked = self
+            .pending_responses
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&answer.id);
+        if let Some(asked) = asked {
+            let _ = asked.send(answer);
         }
     }
 
@@ -596,6 +603,20 @@ impl Drop for PendingGuard {
     }
 }
 
+tokio::task_local! {
+    /// Where the request being served can ask its client something, when each
+    /// request has a stream of its own (HTTP).
+    pub(crate) static REQUEST_STREAM: mpsc::Sender<String>;
+}
+
+/// A message that answers a request of ours: an id and no method.
+pub(crate) fn client_answer(message: &Value) -> Option<JsonRpcResponse> {
+    if message.get("method").is_some() || message.get("id").is_none() {
+        return None;
+    }
+    serde_json::from_value(message.clone()).ok()
+}
+
 #[async_trait]
 impl ClientRequester for McpHandler {
     fn client_capabilities(&self) -> ClientCapabilities {
@@ -610,11 +631,15 @@ impl ClientRequester for McpHandler {
         prompt: &str,
         requested_schema: Value,
     ) -> Result<Value, String> {
-        let tx = {
-            let guard = self.outbound_tx.read().map_err(|e| e.to_string())?;
-            guard
-                .clone()
-                .ok_or_else(|| "No outbound transport configured".to_string())?
+        let own_stream = REQUEST_STREAM.try_with(Clone::clone).ok();
+        let tx = match own_stream {
+            Some(tx) => tx,
+            None => {
+                let guard = self.outbound_tx.read().map_err(|e| e.to_string())?;
+                guard
+                    .clone()
+                    .ok_or_else(|| "No outbound transport configured".to_string())?
+            }
         };
 
         let req_id = json!(self.request_id_counter.fetch_add(1, Ordering::SeqCst));

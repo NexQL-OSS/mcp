@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 NexQL-OSS Team
 
-//! Clients on the `initialize`-based protocol versions get the same bytes as
-//! from 0.8.0.
+//! Clients on the `initialize`-based protocol versions get the same bytes from
+//! every 1.x release. The recordings began as 0.8.0's; 1.0 changed the tool
+//! list, and `server/discover` is answered.
 //!
 //! `fixtures/legacy/<version>.<transport>.jsonl` holds one session per file,
 //! one exchange per line: what was sent and the exact replies. To record them
@@ -399,7 +400,9 @@ impl Session {
 
 /// The session every protocol version runs on both transports.
 fn script(s: &mut Session, version: &str, transport: Transport) {
-    let eliciting = version == ELICITING;
+    // Over HTTP a prompt comes on the event stream of its request, which
+    // `modern_protocol.rs` covers.
+    let eliciting = version == ELICITING && transport == Transport::Stdio;
     s.initialize(1, version, eliciting);
     s.exchange(
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -441,7 +444,7 @@ fn script(s: &mut Session, version: &str, transport: Transport) {
     s.request(19, "tools/call", Some(with_token));
 
     let insert = |who: &str| format!("INSERT INTO public.users (email) VALUES ('{who}')");
-    if eliciting && transport == Transport::Stdio {
+    if eliciting {
         s.approved_write(20, &insert("accepted@example.com"), "accept");
         s.approved_write(21, &insert("declined@example.com"), "decline");
     } else {
@@ -592,8 +595,7 @@ fn short_diff(want: &str, got: &str) -> String {
 }
 
 /// Compare the current binary, started with `extra_args`, to the recordings.
-/// `except`: exchanges that name this method are not compared.
-fn replay(url: &str, extra_args: &[&str], except: Option<&str>) {
+fn replay(url: &str, extra_args: &[&str]) {
     let binary = Path::new(env!("CARGO_BIN_EXE_nexql-mcp"));
     let mut failures = Vec::new();
     for (name, got) in sessions(binary, url, extra_args) {
@@ -602,7 +604,6 @@ fn replay(url: &str, extra_args: &[&str], except: Option<&str>) {
             .replace("\r\n", "\n");
         let want: Vec<&str> = text.lines().collect();
         let differs = (0..want.len().max(got.len()))
-            .filter(|&i| !except.is_some_and(|e| want.get(i).is_some_and(|w| w.contains(e))))
             .find(|&i| want.get(i).copied() != got.get(i).map(String::as_str));
         if let Some(i) = differs {
             let want = want.get(i).copied().unwrap_or("<no exchange>");
@@ -641,10 +642,9 @@ fn older_protocol_clients_see_no_change() {
             }
         }
         None => {
-            replay(&pg.url, &[], None);
-            // Older clients do not send this method; with the preview it is
-            // answered.
-            replay(&pg.url, &["--protocol-preview"], Some("server/discover"));
+            replay(&pg.url, &[]);
+            // A client entry written for 0.9.
+            replay(&pg.url, &["--protocol-preview"]);
         }
     }
 }

@@ -62,11 +62,11 @@ On a loopback `--bind` with the stored token, the `401` reply names the token fi
 
 ## HTTP sessions
 
-Over `--http`, each `Mcp-Session-Id` has its own active connection, policy, elicitation channel and approval mode. The connection registry is shared: a connection added mid-chat (`add_database`, `save_profile`) is visible to every session. That fits one user on loopback. Do not expose one HTTP server to several users until registries are per session.
+Over `--http`, each `Mcp-Session-Id` has its own active connection, policy, elicitation channel and approval mode. An approval prompt goes out on the response of the call it is about, and only the same session can answer it. The connection registry is shared: a connection added mid-chat (`add_database`, `save_profile`) is visible to every session. That fits one user on loopback. Do not expose one HTTP server to several users until registries are per session.
 
 ## Approvals without a session
 
-With `--protocol-preview`, a client on MCP 2026-07-28 gets the approval question as the result of its call, with a signed `requestState`, and repeats the call with the user's answer. The server accepts the answer only if all of this holds:
+A client on MCP 2026-07-28 gets the approval question as the result of its call, with a signed `requestState`, and repeats the call with the user's answer. The server accepts the answer only if all of this holds:
 
 - The signature is from this server process. The key is random and never stored, so a restart cancels open questions.
 - It is the same caller (the holder of the HTTP token, or without a token the client address), the same tool and exactly the same arguments.

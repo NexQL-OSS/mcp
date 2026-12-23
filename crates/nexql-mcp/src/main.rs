@@ -263,14 +263,10 @@ struct TransportArgs {
     )]
     http_session_ttl_secs: u64,
 
-    /// Preview: also serve MCP 2026-07-28 to clients that ask for it. Clients
-    /// on older versions see no change. Env: `NEXQL_MCP_PROTOCOL_PREVIEW`.
-    #[arg(
-        long = "protocol-preview",
-        env = "NEXQL_MCP_PROTOCOL_PREVIEW",
-        value_parser = clap::builder::FalseyValueParser::new()
-    )]
-    protocol_preview: bool,
+    /// Did in 0.9 what the server now always does. Accepted so that a client
+    /// entry written for 0.9 still starts.
+    #[arg(id = "protocol_preview", long = "protocol-preview", hide = true)]
+    _protocol_preview: bool,
 
     /// Attach to a running NexQL Desktop MCP Hub over UDS/Named Pipe when
     /// available, falling back to standalone stdio when Desktop is closed.
@@ -735,20 +731,12 @@ impl nexql_tools::ElicitationRequester for RequestApprovals {
         prompt: &str,
         target: &str,
     ) -> Result<nexql_tools::ConfirmationOutcome, String> {
-        use nexql_tools::ConfirmationOutcome::{Confirmed, Declined, Deferred};
-        Ok(
-            match self.input.ask(prompt, confirmation_schema(), target) {
-                None => Deferred,
-                // The form requires the field, so without it this is no yes.
-                Some(answer) if answer["content"]["confirm"].is_boolean() => {
-                    match confirmation_outcome(&answer) {
-                        Confirmed => Confirmed,
-                        _ => Declined,
-                    }
-                }
-                Some(_) => Declined,
-            },
-        )
+        Ok(self
+            .input
+            .ask(prompt, confirmation_schema(), target)
+            .map_or(nexql_tools::ConfirmationOutcome::Deferred, |answer| {
+                confirmation_outcome(&answer)
+            }))
     }
 
     fn needs_prompt(&self, message: &str) {
@@ -756,19 +744,17 @@ impl nexql_tools::ElicitationRequester for RequestApprovals {
     }
 }
 
-/// Read an `elicitation/create` result. Only `accept` can be a yes, and not
-/// when the form came back with "Proceed?" unticked. `accept` without the
-/// field is a yes: simple clients send the action alone.
+/// Read an `elicitation/create` result, from clients of every version. Only
+/// `accept` with `confirm: true` is a yes: the form requires the field.
 fn confirmation_outcome(result: &Value) -> nexql_tools::ConfirmationOutcome {
-    let accepted = result.get("action").and_then(Value::as_str) == Some("accept");
-    let ticked = match result.get("content").and_then(|c| c.get("confirm")) {
-        None | Some(Value::Null) => true,
-        Some(value) => value.as_bool() == Some(true),
-    };
-    if accepted && ticked {
-        nexql_tools::ConfirmationOutcome::Confirmed
-    } else {
-        nexql_tools::ConfirmationOutcome::Declined
+    use nexql_tools::ConfirmationOutcome::{Confirmed, Declined, Unconfirmed};
+    if result.get("action").and_then(Value::as_str) != Some("accept") {
+        return Declined;
+    }
+    match result.get("content").and_then(|c| c.get("confirm")) {
+        Some(Value::Bool(true)) => Confirmed,
+        Some(Value::Bool(false)) => Declined,
+        _ => Unconfirmed,
     }
 }
 
@@ -1555,12 +1541,8 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
         session.clone(),
         template.router.for_session(session.clone()),
     );
-    let handler = if cli.transport.protocol_preview {
-        let base = session.new_client_session().await;
-        handler.with_modern(request_factory(template.clone(), base))?
-    } else {
-        handler
-    };
+    let base = session.new_client_session().await;
+    let handler = handler.with_modern(request_factory(template.clone(), base))?;
     Ok((handler, template, session))
 }
 
@@ -4061,7 +4043,7 @@ mod http_auth_tests {
 #[cfg(test)]
 mod confirmation_tests {
     use super::*;
-    use nexql_tools::ConfirmationOutcome::{Confirmed, Declined};
+    use nexql_tools::ConfirmationOutcome::{Confirmed, Declined, Unconfirmed};
 
     #[test]
     fn confirmation_answers() {
@@ -4075,12 +4057,12 @@ mod confirmation_tests {
                 Declined,
             ),
             (
-                json!({"action": "accept", "content": {"confirm": "false"}}),
-                Declined,
+                json!({"action": "accept", "content": {"confirm": "true"}}),
+                Unconfirmed,
             ),
-            (json!({"action": "accept"}), Confirmed),
-            (json!({"action": "accept", "content": {}}), Confirmed),
-            (json!({"action": "accept", "content": null}), Confirmed),
+            (json!({"action": "accept"}), Unconfirmed),
+            (json!({"action": "accept", "content": {}}), Unconfirmed),
+            (json!({"action": "accept", "content": null}), Unconfirmed),
             (json!({"action": "decline"}), Declined),
             (
                 json!({"action": "decline", "content": {"confirm": true}}),

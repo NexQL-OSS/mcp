@@ -24,11 +24,15 @@ use async_trait::async_trait;
 /// not be treated as either a yes or a no).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfirmationOutcome {
-    /// The human confirmed (MCP elicitation `action: "accept"`).
+    /// The human confirmed (MCP elicitation `action: "accept"` with
+    /// `confirm: true`).
     Confirmed,
     /// The human explicitly declined or dismissed the prompt (`"decline"` /
     /// `"cancel"`).
     Declined,
+    /// The client said `accept` without the `confirm: true` the form asks for.
+    /// Not a yes.
+    Unconfirmed,
     /// The prompt was shown and nobody answered in time. Not a yes, and no
     /// reason to fall back to the confirm argument.
     Unanswered,
