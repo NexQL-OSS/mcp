@@ -6293,11 +6293,10 @@ deny_schemas = ["auth"]
         );
     }
 
-    /// Tool-level counterpart to `dba_guard::tests::test_create_database_flagged_as_forbidden_not_safe`:
-    /// an agent instructed to `check_ddl_safety` before `apply_ddl` must not
-    /// get a false green light for a statement that will always be refused.
+    /// An agent told to `check_ddl_safety` before `apply_ddl` must not get a
+    /// green light for a whole database.
     #[tokio::test]
-    async fn check_ddl_safety_flags_create_database_as_forbidden_not_safe() {
+    async fn check_ddl_safety_flags_create_database() {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
         let router = ToolRouter::new(session);
         let out = router
@@ -6318,7 +6317,7 @@ deny_schemas = ["auth"]
     }
 
     #[tokio::test]
-    async fn check_ddl_safety_flags_drop_database_as_forbidden_not_safe() {
+    async fn check_ddl_safety_flags_drop_database() {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
         let router = ToolRouter::new(session);
         let out = router

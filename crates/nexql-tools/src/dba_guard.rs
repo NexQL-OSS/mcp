@@ -36,35 +36,6 @@ pub struct DdlSafetyIssue {
 use nexql_policy::parse_statement;
 use pg_query::protobuf::node::Node as NodeEnum;
 
-/// Shared scope-boundary message for `CREATE DATABASE` / `DROP DATABASE` —
-/// `nexql_policy::sql::is_forbidden_always` rejects these in every access
-/// mode, unconditionally; the message conveys "not performable at any risk
-/// tolerance, this server doesn't manage the database catalog" rather than
-/// "permission denied, try a higher access_mode". Shared between
-/// [`apply_ddl`](crate::write::apply_ddl)'s pre-execution short-circuit and
-/// [`analyze_ddl_safety`]'s CRITICAL classification so the two never drift.
-pub const DATABASE_DDL_SCOPE_ERROR: &str = "CREATE DATABASE / DROP DATABASE are outside this server's scope — nexql-mcp manages objects within the connected database, not the database catalog. Connect directly to the target database, or use external tooling for database-level operations.";
-
-/// True when `sql`'s single root statement is `CREATE DATABASE` / `DROP
-/// DATABASE` — statements `nexql_policy` rejects in every access mode
-/// (`is_forbidden_always`). Returns `false` on parse failure or any other
-/// statement shape; callers should still run the real validator afterward.
-pub fn is_database_ddl(sql: &str) -> bool {
-    let Ok(parsed) = parse_statement(sql) else {
-        return false;
-    };
-    let Some(node) = parsed
-        .protobuf
-        .stmts
-        .first()
-        .and_then(|raw| raw.stmt.as_ref())
-        .and_then(|s| s.node.as_ref())
-    else {
-        return false;
-    };
-    matches!(node, NodeEnum::CreatedbStmt(_) | NodeEnum::DropdbStmt(_))
-}
-
 /// The statements in `tree`, and the ones `CREATE SCHEMA` holds.
 fn statements(tree: &pg_query::protobuf::ParseResult) -> Vec<&NodeEnum> {
     let mut out = Vec::new();
@@ -121,19 +92,25 @@ pub fn analyze_ddl_safety(ddl: &str) -> Value {
                 }
             }
             NodeEnum::CreatedbStmt(_) | NodeEnum::DropdbStmt(_) => {
-                // Reused verbatim from `apply_ddl`'s scope-boundary error
-                // (write.rs) so the two never contradict each other — a
-                // false "SAFE" verdict here would defeat the point of
-                // checking safety before applying.
-                let issue = DdlSafetyIssue {
-                    risk_level: RiskLevel::Critical,
-                    lock_type: "N/A — rejected in every access mode",
-                    issue: DATABASE_DDL_SCOPE_ERROR.to_string(),
-                    recommendation: "Connect directly to the target database, or use external tooling, for database-level operations.".into(),
-                    safe_alternative_sql: None,
+                let (issue, recommendation) = if matches!(node, NodeEnum::DropdbStmt(_)) {
+                    (
+                        "DROP DATABASE permanently removes a whole database and everything in it. It cannot be rolled back.",
+                        "Verify a backup, and that the name and the server are the intended ones.",
+                    )
+                } else {
+                    (
+                        "CREATE DATABASE changes the server, not only the connected database. It cannot be rolled back.",
+                        "Check that the name and the server are the intended ones.",
+                    )
                 };
+                issues.push(DdlSafetyIssue {
+                    risk_level: RiskLevel::Critical,
+                    lock_type: "Runs outside a transaction",
+                    issue: issue.into(),
+                    recommendation: recommendation.into(),
+                    safe_alternative_sql: None,
+                });
                 update_overall_risk(&mut overall_risk, RiskLevel::Critical);
-                issues.push(issue);
             }
             NodeEnum::DropStmt(_drop) => {
                 let issue = DdlSafetyIssue {
@@ -293,38 +270,22 @@ mod tests {
         assert_eq!(res["issue_count"], 0);
     }
 
-    /// `nexql_policy::sql::is_forbidden_always` rejects `CREATE DATABASE` in
-    /// every access mode — `analyze_ddl_safety` must not report a false
-    /// "SAFE" verdict for a statement `apply_ddl` will always refuse.
+    /// `apply_ddl` runs these once the user approves, and shows this text in
+    /// the prompt.
     #[test]
-    fn test_create_database_flagged_as_forbidden_not_safe() {
-        let sql = "CREATE DATABASE analytics;";
-        let res = analyze_ddl_safety(sql);
-        assert_eq!(res["overall_risk"], "CRITICAL");
-        assert_eq!(res["is_safe"], false);
-        assert_eq!(res["issue_count"], 1);
-        assert!(
-            res["issues"][0]["issue"]
-                .as_str()
-                .unwrap()
-                .contains("outside this server's scope")
-        );
-    }
-
-    /// Same as above for `DROP DATABASE`.
-    #[test]
-    fn test_drop_database_flagged_as_forbidden_not_safe() {
-        let sql = "DROP DATABASE analytics;";
-        let res = analyze_ddl_safety(sql);
-        assert_eq!(res["overall_risk"], "CRITICAL");
-        assert_eq!(res["is_safe"], false);
-        assert_eq!(res["issue_count"], 1);
-        assert!(
-            res["issues"][0]["issue"]
-                .as_str()
-                .unwrap()
-                .contains("outside this server's scope")
-        );
+    fn whole_databases_are_critical_and_not_called_refused() {
+        for (sql, want) in [
+            ("CREATE DATABASE analytics;", "changes the server"),
+            ("DROP DATABASE analytics;", "permanently removes"),
+        ] {
+            let res = analyze_ddl_safety(sql);
+            assert_eq!(res["overall_risk"], "CRITICAL");
+            assert_eq!(res["is_safe"], false);
+            assert_eq!(res["issue_count"], 1);
+            let issue = res["issues"][0]["issue"].as_str().unwrap();
+            assert!(issue.contains(want), "{issue}");
+            assert!(!res.to_string().contains("rejected"), "{res}");
+        }
     }
 
     #[test]

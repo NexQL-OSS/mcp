@@ -60,6 +60,6 @@ To connect another database, call add_database with its host, port, database and
 If a table you expect is not returned, it does not exist — ask the user or pick from what was returned instead of guessing.
 Some columns (emails, phones, names, secrets) may come back masked as <redacted>; tell the user rather than trying to work around it.
 save_profile merges into the existing named profile by default — omitted fields are preserved. Pass replace: true to wholesale-replace instead.
-CREATE DATABASE / DROP DATABASE are always rejected in every access mode — this server manages objects within a connected database, not the database catalog. Do not retry with a higher access_mode.
+CREATE DATABASE and DROP DATABASE work through apply_ddl, outside a transaction. They affect the whole server, so use them only when the user asked for exactly that.
 For bulk INSERT/UPDATE/DDL that may exceed the default statement timeout, pass timeout_ms rather than retrying repeatedly.
 apply_ddl asks the human directly (via MCP elicitation) before running a CRITICAL-risk statement when your client supports it — do not pre-emptively pass confirm_destructive: true to skip that prompt, and do not retry after a human declines.";

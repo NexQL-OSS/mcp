@@ -38,9 +38,9 @@ Paths are relative to the sibling `nexql-pro` checkout in the NexQL-OSS workspac
 
 - `select_connection_context` — replaced by MCP `elicitation/create`
 
-## Scope boundary: no database-catalog operations
+## CREATE and DROP DATABASE
 
-`nexql-tools::exec`'s `apply_ddl` (ported from `ToolExecutor.ts`) manages objects *within* the connected database, not the database catalog. `CreatedbStmt`/`DropdbStmt` are rejected in every access mode by `nexql-policy::sql::is_forbidden_always` — permanent, intentional scope, not a placeholder for a future `create_database` tool. See [docs/tools/README.md](tools/README.md#scope-boundary-no-database-catalog-operations).
+`apply_ddl` and `execute_sql` run them outside a transaction once the user approves, or unasked where the access mode and approval mode allow it. The TypeScript server refused them. `check_ddl_safety` rates both CRITICAL.
 
 ## Golden-file test (phase 3 gate)
 
