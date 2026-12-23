@@ -89,7 +89,7 @@ impl From<CliToolProfile> for nexql_tools::ToolProfile {
     name = "nexql-mcp",
     about = "Standalone Postgres MCP server with schema-aware tooling",
     version,
-    after_help = "Every flag has a NEXQL_MCP_<UPPER_SNAKE> env equivalent."
+    after_help = "What stays the same in 1.x: https://github.com/NexQL-OSS/mcp/blob/main/docs/CONTRACT.md"
 )]
 struct Cli {
     /// Connection string (postgres://…), highest-precedence source

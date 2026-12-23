@@ -1,0 +1,6184 @@
+{
+  "cli": {
+    "aliases": [],
+    "args": {
+      "access_mode": {
+        "action": "Set",
+        "aliases": [],
+        "default": [
+          "read"
+        ],
+        "env": "NEXQL_MCP_ACCESS_MODE",
+        "hidden": false,
+        "long": "access-mode",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "allow_writes": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "allow-writes",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "attach": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_ATTACH",
+        "hidden": false,
+        "long": "attach",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "bind": {
+        "action": "Set",
+        "aliases": [],
+        "default": [
+          "127.0.0.1"
+        ],
+        "env": null,
+        "hidden": false,
+        "long": "bind",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "config": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "config",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "connection_string": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": null,
+        "positional": true,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "dbname": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "dbname",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": "d",
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "embeddings": {
+        "action": "Set",
+        "aliases": [],
+        "default": [
+          "off"
+        ],
+        "env": "NEXQL_MCP_EMBEDDINGS",
+        "hidden": false,
+        "long": "embeddings",
+        "positional": false,
+        "possible_values": [
+          "local",
+          "off"
+        ],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "env_file": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "env-file",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "host": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "host",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "http": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "http",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "http_allowed_hosts": {
+        "action": "Append",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_HTTP_ALLOWED_HOSTS",
+        "hidden": false,
+        "long": "http-allowed-host",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": ","
+      },
+      "http_allowed_origins": {
+        "action": "Append",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_HTTP_ALLOWED_ORIGINS",
+        "hidden": false,
+        "long": "http-allowed-origin",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": ","
+      },
+      "http_max_sessions": {
+        "action": "Set",
+        "aliases": [],
+        "default": [
+          "256"
+        ],
+        "env": "NEXQL_MCP_HTTP_MAX_SESSIONS",
+        "hidden": false,
+        "long": "http-max-sessions",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "http_no_auth": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_HTTP_NO_AUTH",
+        "hidden": false,
+        "long": "http-no-auth",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "http_port": {
+        "action": "Set",
+        "aliases": [],
+        "default": [
+          "8899"
+        ],
+        "env": null,
+        "hidden": false,
+        "long": "http-port",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "http_rate_limit": {
+        "action": "Set",
+        "aliases": [],
+        "default": [
+          "600"
+        ],
+        "env": "NEXQL_MCP_HTTP_RATE_LIMIT",
+        "hidden": false,
+        "long": "http-rate-limit",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "http_session_ttl_secs": {
+        "action": "Set",
+        "aliases": [],
+        "default": [
+          "3600"
+        ],
+        "env": "NEXQL_MCP_HTTP_SESSION_TTL_SECS",
+        "hidden": false,
+        "long": "http-session-ttl-secs",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "http_token": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_HTTP_TOKEN",
+        "hidden": false,
+        "long": "http-token",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "hub_socket": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_HUB_SOCKET",
+        "hidden": false,
+        "long": "hub-socket",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "hub_token": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_HUB_TOKEN",
+        "hidden": false,
+        "long": "hub-token",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "i_know_what_im_doing": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "i-know-what-im-doing",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "managed_extension": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_MANAGED",
+        "hidden": false,
+        "long": "managed-extension",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "max_rows": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "max-rows",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "no_agent_note": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_NO_AGENT_NOTE",
+        "hidden": false,
+        "long": "no-agent-note",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "no_update_check": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_NO_UPDATE_CHECK",
+        "hidden": false,
+        "long": "no-update-check",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "port": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "port",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": "p",
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "profiles": {
+        "action": "Append",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "profile",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "protocol_preview": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": true,
+        "long": "protocol-preview",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "schemas": {
+        "action": "Append",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_SCHEMAS",
+        "hidden": false,
+        "long": "schemas",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": ","
+      },
+      "sslmode": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "sslmode",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "stdio": {
+        "action": "SetTrue",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "stdio",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": false,
+        "value_delimiter": null
+      },
+      "tools": {
+        "action": "Set",
+        "aliases": [],
+        "default": [
+          "query"
+        ],
+        "env": "NEXQL_MCP_TOOLS",
+        "hidden": false,
+        "long": "tools",
+        "positional": false,
+        "possible_values": [
+          "core",
+          "custom",
+          "dba",
+          "full",
+          "meta",
+          "query"
+        ],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "user": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": null,
+        "hidden": false,
+        "long": "user",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": "U",
+        "takes_value": true,
+        "value_delimiter": null
+      },
+      "workspace_root": {
+        "action": "Set",
+        "aliases": [],
+        "default": [],
+        "env": "NEXQL_MCP_WORKSPACE_ROOT",
+        "hidden": false,
+        "long": "workspace-root",
+        "positional": false,
+        "possible_values": [],
+        "required": false,
+        "short": null,
+        "takes_value": true,
+        "value_delimiter": null
+      }
+    },
+    "hidden": false,
+    "subcommands": {
+      "agent-guide": {
+        "aliases": [],
+        "args": {},
+        "hidden": false,
+        "subcommands": {}
+      },
+      "agent-note": {
+        "aliases": [],
+        "args": {
+          "clients": {
+            "action": "Append",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": null,
+            "positional": true,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "remove": {
+            "action": "SetTrue",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "remove",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": false,
+            "value_delimiter": null
+          }
+        },
+        "hidden": false,
+        "subcommands": {}
+      },
+      "attach": {
+        "aliases": [],
+        "args": {
+          "fallback": {
+            "action": "SetTrue",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "fallback",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": false,
+            "value_delimiter": null
+          },
+          "socket": {
+            "action": "Set",
+            "aliases": [],
+            "default": [],
+            "env": "NEXQL_HUB_SOCKET",
+            "hidden": false,
+            "long": "socket",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "token": {
+            "action": "Set",
+            "aliases": [],
+            "default": [],
+            "env": "NEXQL_HUB_TOKEN",
+            "hidden": false,
+            "long": "token",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          }
+        },
+        "hidden": false,
+        "subcommands": {}
+      },
+      "diff": {
+        "aliases": [],
+        "args": {
+          "migration": {
+            "action": "SetTrue",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "migration",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": false,
+            "value_delimiter": null
+          },
+          "source_schema": {
+            "action": "Set",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": null,
+            "positional": true,
+            "possible_values": [],
+            "required": true,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "target_schema": {
+            "action": "Set",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": null,
+            "positional": true,
+            "possible_values": [],
+            "required": true,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          }
+        },
+        "hidden": false,
+        "subcommands": {}
+      },
+      "doctor": {
+        "aliases": [],
+        "args": {},
+        "hidden": false,
+        "subcommands": {}
+      },
+      "index": {
+        "aliases": [],
+        "args": {},
+        "hidden": false,
+        "subcommands": {
+          "build": {
+            "aliases": [],
+            "args": {
+              "depth": {
+                "action": "Set",
+                "aliases": [],
+                "default": [
+                  "structure"
+                ],
+                "env": "NEXQL_MCP_INDEX_DEPTH",
+                "hidden": false,
+                "long": "depth",
+                "positional": false,
+                "possible_values": [
+                  "profiles",
+                  "stats",
+                  "structure"
+                ],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              }
+            },
+            "hidden": false,
+            "subcommands": {}
+          },
+          "clear": {
+            "aliases": [],
+            "args": {
+              "all": {
+                "action": "SetTrue",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "all",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": false,
+                "value_delimiter": null
+              }
+            },
+            "hidden": false,
+            "subcommands": {}
+          },
+          "refresh": {
+            "aliases": [],
+            "args": {},
+            "hidden": false,
+            "subcommands": {}
+          },
+          "status": {
+            "aliases": [],
+            "args": {},
+            "hidden": false,
+            "subcommands": {}
+          }
+        }
+      },
+      "init": {
+        "aliases": [],
+        "args": {
+          "apply": {
+            "action": "SetTrue",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "apply",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": false,
+            "value_delimiter": null
+          },
+          "client": {
+            "action": "Set",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": null,
+            "positional": true,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "tui": {
+            "action": "SetTrue",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "tui",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": false,
+            "value_delimiter": null
+          }
+        },
+        "hidden": false,
+        "subcommands": {}
+      },
+      "onboarding": {
+        "aliases": [],
+        "args": {},
+        "hidden": false,
+        "subcommands": {}
+      },
+      "profile": {
+        "aliases": [],
+        "args": {},
+        "hidden": false,
+        "subcommands": {
+          "add": {
+            "aliases": [],
+            "args": {
+              "access_mode": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "access-mode",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "credential_provider": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "credential-provider",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "dbname": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "dbname",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "host": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "host",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "name": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": null,
+                "positional": true,
+                "possible_values": [],
+                "required": true,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "no_test": {
+                "action": "SetTrue",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "no-test",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": false,
+                "value_delimiter": null
+              },
+              "password": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "password",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "password_command": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "password-command",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "password_file": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "password-file",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "port": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "port",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "set_default": {
+                "action": "SetTrue",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "set-default",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": false,
+                "value_delimiter": null
+              },
+              "sslcert": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "sslcert",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "sslkey": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "sslkey",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "sslmode": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "sslmode",
+                "positional": false,
+                "possible_values": [
+                  "disable",
+                  "prefer",
+                  "require",
+                  "verify-ca",
+                  "verify-full"
+                ],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "sslrootcert": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "sslrootcert",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "url": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "url",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "user": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "user",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              }
+            },
+            "hidden": false,
+            "subcommands": {}
+          },
+          "export": {
+            "aliases": [],
+            "args": {
+              "format": {
+                "action": "Set",
+                "aliases": [],
+                "default": [
+                  "project"
+                ],
+                "env": null,
+                "hidden": false,
+                "long": "format",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "output": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "output",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              }
+            },
+            "hidden": false,
+            "subcommands": {}
+          },
+          "import": {
+            "aliases": [],
+            "args": {
+              "path": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": null,
+                "positional": true,
+                "possible_values": [],
+                "required": true,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              }
+            },
+            "hidden": false,
+            "subcommands": {}
+          },
+          "list": {
+            "aliases": [],
+            "args": {},
+            "hidden": false,
+            "subcommands": {}
+          },
+          "migrate-secrets": {
+            "aliases": [],
+            "args": {},
+            "hidden": false,
+            "subcommands": {}
+          },
+          "readonly-role": {
+            "aliases": [],
+            "args": {
+              "create": {
+                "action": "SetTrue",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "create",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": false,
+                "value_delimiter": null
+              },
+              "replace": {
+                "action": "SetTrue",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "replace",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": false,
+                "value_delimiter": null
+              },
+              "revoke_public_create": {
+                "action": "SetTrue",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "revoke-public-create",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": false,
+                "value_delimiter": null
+              },
+              "role": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "role",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "rotate_password": {
+                "action": "SetTrue",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "rotate-password",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": false,
+                "value_delimiter": null
+              },
+              "save_as": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "save-as",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              },
+              "show_password_on_failure": {
+                "action": "SetTrue",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "show-password-on-failure",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": false,
+                "value_delimiter": null
+              },
+              "yes": {
+                "action": "SetTrue",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": "yes",
+                "positional": false,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": false,
+                "value_delimiter": null
+              }
+            },
+            "hidden": false,
+            "subcommands": {}
+          },
+          "set-password": {
+            "aliases": [],
+            "args": {
+              "name": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": null,
+                "positional": true,
+                "possible_values": [],
+                "required": true,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              }
+            },
+            "hidden": false,
+            "subcommands": {}
+          },
+          "test": {
+            "aliases": [],
+            "args": {
+              "name": {
+                "action": "Set",
+                "aliases": [],
+                "default": [],
+                "env": null,
+                "hidden": false,
+                "long": null,
+                "positional": true,
+                "possible_values": [],
+                "required": false,
+                "short": null,
+                "takes_value": true,
+                "value_delimiter": null
+              }
+            },
+            "hidden": false,
+            "subcommands": {}
+          }
+        }
+      },
+      "query": {
+        "aliases": [],
+        "args": {
+          "format": {
+            "action": "Set",
+            "aliases": [],
+            "default": [
+              "table"
+            ],
+            "env": null,
+            "hidden": false,
+            "long": "format",
+            "positional": false,
+            "possible_values": [
+              "csv",
+              "json",
+              "table"
+            ],
+            "required": false,
+            "short": "f",
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "sql": {
+            "action": "Set",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": null,
+            "positional": true,
+            "possible_values": [],
+            "required": true,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          }
+        },
+        "hidden": false,
+        "subcommands": {}
+      },
+      "setup": {
+        "aliases": [],
+        "args": {
+          "apply": {
+            "action": "SetTrue",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "apply",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": false,
+            "value_delimiter": null
+          },
+          "bind": {
+            "action": "Set",
+            "aliases": [],
+            "default": [
+              "127.0.0.1"
+            ],
+            "env": null,
+            "hidden": false,
+            "long": "bind",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "client": {
+            "action": "Append",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "client",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "dsn": {
+            "action": "Set",
+            "aliases": [],
+            "default": [],
+            "env": "NEXQL_MCP_DSN",
+            "hidden": false,
+            "long": "dsn",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "exit": {
+            "action": "SetTrue",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "exit",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": false,
+            "value_delimiter": null
+          },
+          "idle_timeout_secs": {
+            "action": "Set",
+            "aliases": [],
+            "default": [
+              "900"
+            ],
+            "env": null,
+            "hidden": false,
+            "long": "idle-timeout",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "name": {
+            "action": "Set",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "name",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "open": {
+            "action": "SetFalse",
+            "aliases": [],
+            "default": [
+              "true"
+            ],
+            "env": null,
+            "hidden": false,
+            "long": "no-open",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": false,
+            "value_delimiter": null
+          },
+          "port": {
+            "action": "Set",
+            "aliases": [],
+            "default": [
+              "0"
+            ],
+            "env": null,
+            "hidden": false,
+            "long": "port",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          },
+          "skip_test": {
+            "action": "SetTrue",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "skip-test",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": false,
+            "value_delimiter": null
+          },
+          "workspace_root": {
+            "action": "Set",
+            "aliases": [],
+            "default": [],
+            "env": null,
+            "hidden": false,
+            "long": "workspace-root",
+            "positional": false,
+            "possible_values": [],
+            "required": false,
+            "short": null,
+            "takes_value": true,
+            "value_delimiter": null
+          }
+        },
+        "hidden": false,
+        "subcommands": {}
+      },
+      "tui": {
+        "aliases": [],
+        "args": {},
+        "hidden": false,
+        "subcommands": {}
+      }
+    }
+  },
+  "config_keys": {
+    "ConfigFile": [
+      "audit_log",
+      "default_profile",
+      "profiles",
+      "tools",
+      "update_check"
+    ],
+    "CustomToolConfig": [
+      "connection",
+      "description",
+      "name",
+      "params",
+      "sql"
+    ],
+    "CustomToolParam": [
+      "description",
+      "name",
+      "required",
+      "type"
+    ],
+    "ProfileConfig": [
+      "access_mode",
+      "allow_functions",
+      "credential_provider",
+      "dbname",
+      "deny_schemas",
+      "deny_tables",
+      "folder",
+      "host",
+      "max_rows",
+      "password",
+      "password_command",
+      "password_file",
+      "personal_data_heuristics",
+      "pii_columns",
+      "port",
+      "schemas",
+      "sensitive_name_heuristics",
+      "show_diagnostic_values",
+      "sslcert",
+      "sslkey",
+      "sslmode",
+      "sslrootcert",
+      "statement_timeout_ms",
+      "tags",
+      "unmask_columns",
+      "url",
+      "user"
+    ],
+    "ProjectConfigFile": [
+      "access_mode",
+      "default_profile",
+      "deny_schemas",
+      "deny_tables",
+      "index_dir",
+      "max_rows",
+      "pii_columns",
+      "schemas",
+      "statement_timeout_ms"
+    ]
+  },
+  "environment": [
+    "DATABASE_URL",
+    "NEXQL_HUB_SOCKET",
+    "NEXQL_HUB_TOKEN",
+    "NEXQL_MCP_ACCESS_MODE",
+    "NEXQL_MCP_ALLOW_WRITES",
+    "NEXQL_MCP_APPROVAL",
+    "NEXQL_MCP_ATTACH",
+    "NEXQL_MCP_CONFIG",
+    "NEXQL_MCP_DSN",
+    "NEXQL_MCP_EMBEDDINGS",
+    "NEXQL_MCP_HTTP_ALLOWED_HOSTS",
+    "NEXQL_MCP_HTTP_ALLOWED_ORIGINS",
+    "NEXQL_MCP_HTTP_MAX_SESSIONS",
+    "NEXQL_MCP_HTTP_NO_AUTH",
+    "NEXQL_MCP_HTTP_RATE_LIMIT",
+    "NEXQL_MCP_HTTP_SESSION_TTL_SECS",
+    "NEXQL_MCP_HTTP_TOKEN",
+    "NEXQL_MCP_INDEX_DEPTH",
+    "NEXQL_MCP_INDEX_DIR",
+    "NEXQL_MCP_LOG",
+    "NEXQL_MCP_MANAGED",
+    "NEXQL_MCP_MAX_TIMEOUT_MS",
+    "NEXQL_MCP_NO_AGENT_NOTE",
+    "NEXQL_MCP_NO_UPDATE_CHECK",
+    "NEXQL_MCP_OPEN_BROWSER",
+    "NEXQL_MCP_SCHEMAS",
+    "NEXQL_MCP_TOOLS",
+    "NEXQL_MCP_WORKSPACE_ROOT",
+    "NEXQL_SKIP_MODEL_DOWNLOAD"
+  ],
+  "error_codes": {
+    "json_rpc": {
+      "HEADER_MISMATCH": -32020,
+      "INTERNAL": -32603,
+      "INVALID_PARAMS": -32602,
+      "INVALID_REQUEST": -32600,
+      "METHOD_NOT_FOUND": -32601,
+      "MISSING_CLIENT_CAPABILITY": -32021,
+      "PARSE": -32700,
+      "RESOURCE_NOT_FOUND": -32002,
+      "UNSUPPORTED_PROTOCOL_VERSION": -32022
+    },
+    "tool": [
+      "access_denied",
+      "approval_declined",
+      "approval_required",
+      "cancelled",
+      "connection_failed",
+      "execution_failed",
+      "index_missing",
+      "invalid_arguments",
+      "postgres_error",
+      "sql_rejected",
+      "timeout",
+      "tool_renamed",
+      "unknown_tool"
+    ]
+  },
+  "tool_sets": [
+    "core",
+    "custom",
+    "dba",
+    "full",
+    "meta",
+    "query"
+  ],
+  "tools": {
+    "add_database": {
+      "hints": {
+        "destructive": false,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "dbname": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "port": {
+            "type": "number"
+          },
+          "setup_id": {
+            "type": "string"
+          },
+          "sslmode": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "missingFields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "setupId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "terminalCommand": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "dbname",
+        "host",
+        "name",
+        "port",
+        "setup_id",
+        "sslmode",
+        "url",
+        "user"
+      ]
+    },
+    "apply_ddl": {
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_by_user": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "sql": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "approval": {},
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "indexStale": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          },
+          "rolled_back": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array"
+          },
+          "rows_affected": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "accessMode",
+          "approval",
+          "connectionId",
+          "database",
+          "dry_run",
+          "indexStale",
+          "rolled_back",
+          "rows",
+          "rows_affected"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "sql"
+      ],
+      "stateless_arguments": [
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "dry_run",
+        "sql",
+        "timeout_ms"
+      ]
+    },
+    "bloat_report": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "method": {
+            "type": "string"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "method",
+          "tables"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "limit"
+      ]
+    },
+    "check_ddl_safety": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "ddl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ddl"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "is_safe": {
+            "type": "boolean"
+          },
+          "issue_count": {
+            "type": "integer"
+          },
+          "issues": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "overall_risk": {
+            "type": "string"
+          },
+          "statement_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "is_safe",
+          "issue_count",
+          "issues",
+          "overall_risk",
+          "statement_count"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "ddl"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "ddl"
+      ]
+    },
+    "db_health_check": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "blocking_lock_count": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "blocking_locks": {},
+              "cache": {},
+              "connection_states": {},
+              "dead_tuples": {},
+              "overview": {},
+              "statement_timeout_ms": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "blocking_locks",
+              "cache",
+              "connection_states",
+              "overview",
+              "statement_timeout_ms"
+            ]
+          },
+          {
+            "properties": {
+              "active_queries": {},
+              "blocking_locks": {},
+              "cache": {},
+              "connection_states": {},
+              "db_info": {},
+              "extension_count": {},
+              "max_connections": {},
+              "object_counts": {},
+              "top_tables": {}
+            },
+            "required": [
+              "active_queries",
+              "blocking_locks",
+              "cache",
+              "connection_states",
+              "db_info",
+              "extension_count",
+              "max_connections",
+              "object_counts",
+              "top_tables"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "detail"
+      ]
+    },
+    "describe_object": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "resolve_refs": {
+            "type": "boolean"
+          },
+          "resolve_refs_limit": {
+            "type": "number"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "columns",
+          "connectionId",
+          "database",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "table"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "resolve_refs",
+        "resolve_refs_limit",
+        "table"
+      ]
+    },
+    "discover_tools": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "category": {},
+          "connectionId": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "query": {},
+          "tools": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          }
+        },
+        "required": [
+          "category",
+          "count",
+          "query",
+          "tools"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "category",
+        "query"
+      ]
+    },
+    "edit_row": {
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "approved_by_user": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "include_diff": {
+            "type": "boolean"
+          },
+          "pk": {
+            "type": "object"
+          },
+          "table": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "table"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "approval": {},
+          "before": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "diff": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rolled_back": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array"
+          },
+          "rows_affected": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "action",
+          "connectionId",
+          "database",
+          "dry_run",
+          "rolled_back",
+          "rows",
+          "table"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "action",
+        "table"
+      ],
+      "stateless_arguments": [
+        "action",
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "dry_run",
+        "include_diff",
+        "pk",
+        "table",
+        "values"
+      ]
+    },
+    "execute_sql": {
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_by_user": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "include_diff": {
+            "type": "boolean"
+          },
+          "sql": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "approval": {},
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "critique": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "database": {
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rolled_back": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array"
+          },
+          "rows_affected": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rows_withheld": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "approval",
+          "connectionId",
+          "database",
+          "dry_run",
+          "rolled_back",
+          "rows",
+          "rows_affected"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "sql"
+      ],
+      "stateless_arguments": [
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "dry_run",
+        "include_diff",
+        "sql",
+        "timeout_ms"
+      ]
+    },
+    "explain_query": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "analyze": {
+            "type": "boolean"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "deep": {
+            "type": "boolean"
+          },
+          "sql": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "allNullColumns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rows": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "rows"
+            ]
+          },
+          {
+            "properties": {
+              "analyzed": {
+                "type": "boolean"
+              },
+              "deep": {
+                "type": "object"
+              },
+              "metrics": {},
+              "plan": {}
+            },
+            "required": [
+              "analyzed",
+              "deep",
+              "metrics",
+              "plan"
+            ]
+          },
+          {
+            "properties": {
+              "data": {
+                "type": "object"
+              },
+              "truncated_chars": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "data",
+              "truncated_chars"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "piiRedactedColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "sql"
+      ],
+      "stateless_arguments": [
+        "analyze",
+        "connection_id",
+        "database",
+        "deep",
+        "sql"
+      ]
+    },
+    "export_query": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "sql": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rowCount": {
+            "type": "integer"
+          },
+          "rows": {
+            "type": "array"
+          },
+          "table": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accessMode",
+          "columns",
+          "connectionId",
+          "database",
+          "format",
+          "rowCount",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "sql"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "format",
+        "sql",
+        "table"
+      ]
+    },
+    "find_blocking_locks": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "allNullColumns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rows": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "rows"
+            ]
+          },
+          {
+            "properties": {
+              "locks": {
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "locks",
+              "message"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
+    },
+    "find_missing_fks": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "candidates": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "candidates",
+          "connectionId",
+          "database",
+          "source"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "limit"
+      ]
+    },
+    "get_current_context": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "access_mode": {
+            "type": "string"
+          },
+          "approval": {
+            "type": "object"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "connectionName": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "host": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "approval"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": []
+    },
+    "get_ddl": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "object"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "allNullColumns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rows": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "rows"
+            ]
+          },
+          {
+            "properties": {
+              "columns": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allNullColumns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "rows": {
+                        "items": {
+                          "type": "array"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "rows"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              },
+              "constraints": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allNullColumns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "rows": {
+                        "items": {
+                          "type": "array"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "rows"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              },
+              "indexes": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allNullColumns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "rows": {
+                        "items": {
+                          "type": "array"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "rows"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              },
+              "table": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "columns",
+              "constraints",
+              "indexes",
+              "table"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "object"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "kind",
+        "object"
+      ]
+    },
+    "get_index_status": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "counts": {
+            "type": "object"
+          },
+          "database": {
+            "type": "string"
+          },
+          "drift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "indexedAt": {},
+          "liveFingerprint": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "remediation": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "warnings": {}
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "status"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
+    },
+    "get_join_path": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "path": {},
+          "resolved_a": {
+            "type": "string"
+          },
+          "resolved_b": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "path",
+          "resolved_a",
+          "resolved_b"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "from",
+        "to"
+      ]
+    },
+    "import_data": {
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_by_user": {
+            "type": "boolean"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rows",
+          "table"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "batches": {
+            "type": "integer"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rows_imported": {
+            "type": "integer"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "batches",
+          "connectionId",
+          "database",
+          "rows_imported",
+          "table"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "rows",
+        "table"
+      ],
+      "stateless_arguments": [
+        "approved_by_user",
+        "columns",
+        "connection_id",
+        "database",
+        "rows",
+        "table"
+      ]
+    },
+    "index_usage": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "number"
+          },
+          "table": {
+            "type": "string"
+          },
+          "unused_only": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "allNullColumns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rows": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "rows"
+            ]
+          },
+          {
+            "properties": {
+              "hint": {
+                "type": "string"
+              },
+              "indexes": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allNullColumns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "rows": {
+                        "items": {
+                          "type": "array"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "rows"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "indexes"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "limit",
+        "table",
+        "unused_only"
+      ]
+    },
+    "inspect_or_search": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "include_columns": {
+            "type": "boolean"
+          },
+          "limit_objects": {
+            "type": "number"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "matches": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "matches",
+          "query"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "query"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "include_columns",
+        "limit_objects",
+        "query"
+      ]
+    },
+    "list_connections": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "allNullColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rows": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": []
+    },
+    "list_databases": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "allNullColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rows": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id"
+      ]
+    },
+    "list_objects": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "include_partitions": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "allNullColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rows": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "include_partitions",
+        "kind",
+        "schema"
+      ]
+    },
+    "list_roles": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "allNullColumns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rows": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "rows"
+            ]
+          },
+          {
+            "properties": {
+              "has_members": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allNullColumns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "rows": {
+                        "items": {
+                          "type": "array"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "rows"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              },
+              "member_of": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allNullColumns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "rows": {
+                        "items": {
+                          "type": "array"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "rows"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              },
+              "role": {
+                "type": [
+                  "null",
+                  "object"
+                ]
+              },
+              "table_privileges": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allNullColumns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "rows": {
+                        "items": {
+                          "type": "array"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "rows"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "has_members",
+              "member_of",
+              "role",
+              "table_privileges"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "role"
+      ]
+    },
+    "list_running_queries": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "allNullColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rows": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
+    },
+    "list_schemas": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "allNullColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rows": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
+    },
+    "orient": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "focus": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "enums": {
+            "type": "object"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "joins": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "more": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tables": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "enums",
+          "joins",
+          "notes",
+          "tables"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "focus"
+      ]
+    },
+    "refresh_index": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "depth": {
+            "type": "string"
+          },
+          "full": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "build_ms": {
+            "type": "integer"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "counts": {
+            "type": "object"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "schema_fingerprint": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "build_ms",
+          "connectionId",
+          "connection_id",
+          "counts",
+          "database",
+          "schema_fingerprint",
+          "status"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "depth",
+        "full"
+      ]
+    },
+    "resolve_target": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "hint": {
+            "type": "string"
+          },
+          "object_hint": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "confidence": {
+                "type": "number"
+              },
+              "connectionName": {
+                "type": "string"
+              },
+              "evidence": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "resolved": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "confidence",
+              "connectionName",
+              "evidence",
+              "resolved"
+            ]
+          },
+          {
+            "properties": {
+              "ambiguous": {
+                "type": "boolean"
+              },
+              "candidates": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allNullColumns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "rows": {
+                        "items": {
+                          "type": "array"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "rows"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ambiguous",
+              "candidates",
+              "message"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "hint",
+        "object_hint"
+      ]
+    },
+    "run_doctor": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "access_mode": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "index": {
+            "type": "object"
+          },
+          "pg_stat_statements": {
+            "type": "boolean"
+          },
+          "read_only": {
+            "type": "string"
+          },
+          "readonlyRoleSql": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "recent_errors": {},
+          "statement_timeout": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "superuser": {
+            "type": "boolean"
+          },
+          "superuserWarning": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "access_mode",
+          "connectionId",
+          "connection_id",
+          "database",
+          "index",
+          "pg_stat_statements",
+          "read_only",
+          "recent_errors",
+          "statement_timeout",
+          "status",
+          "superuser",
+          "version"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
+    },
+    "run_maintenance": {
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "approved_by_user": {
+            "type": "boolean"
+          },
+          "full": {
+            "type": "boolean"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rows": {
+            "type": "array"
+          },
+          "rows_affected": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sql": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "action",
+          "connectionId",
+          "database",
+          "rows",
+          "rows_affected",
+          "sql"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "action"
+      ],
+      "stateless_arguments": [
+        "action",
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "full",
+        "table"
+      ]
+    },
+    "run_select": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "count": {
+            "type": "boolean"
+          },
+          "database": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "params": {
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "resolve_fks": {
+            "type": "boolean"
+          },
+          "sql": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {},
+            "required": [
+              "rows"
+            ]
+          },
+          {
+            "properties": {},
+            "required": [
+              "csv",
+              "format"
+            ]
+          },
+          {
+            "properties": {
+              "data": {
+                "type": "object"
+              },
+              "truncated_chars": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "data",
+              "truncated_chars"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "allNullColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "critique": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "csv": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          },
+          "database": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "piiNote": {
+            "type": "string"
+          },
+          "piiRedactedColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "type": "array"
+          },
+          "total_count": {
+            "type": "integer"
+          },
+          "truncated_chars": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "sql"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "count",
+        "database",
+        "format",
+        "limit",
+        "params",
+        "resolve_fks",
+        "sql",
+        "timeout_ms"
+      ]
+    },
+    "sample_values": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "column",
+          "table"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "piiRedactedColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "values"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "column",
+        "table"
+      ],
+      "stateless_arguments": [
+        "column",
+        "connection_id",
+        "database",
+        "table"
+      ]
+    },
+    "save_profile": {
+      "hints": {
+        "destructive": true,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "access_mode": {
+            "type": "string"
+          },
+          "confirm_elevated_access": {
+            "type": "boolean"
+          },
+          "dbname": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "max_rows": {
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "port": {
+            "type": "number"
+          },
+          "replace": {
+            "type": "boolean"
+          },
+          "sslmode": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "backup": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "configPath": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "sessionReloaded": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "configPath",
+          "profile",
+          "sessionReloaded",
+          "status"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "name"
+      ],
+      "stateless_arguments": [
+        "access_mode",
+        "confirm_elevated_access",
+        "dbname",
+        "host",
+        "max_rows",
+        "name",
+        "password",
+        "port",
+        "replace",
+        "sslmode",
+        "url",
+        "user"
+      ]
+    },
+    "schema_diff": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "output": {
+            "type": "string"
+          },
+          "source_schema": {
+            "type": "string"
+          },
+          "target_schema": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_schema",
+          "target_schema"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "changedCount": {
+                "type": "integer"
+              },
+              "diffs": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allNullColumns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "rows": {
+                        "items": {
+                          "type": "array"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "rows"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              },
+              "tableCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "changedCount",
+              "diffs",
+              "tableCount"
+            ]
+          },
+          {
+            "properties": {
+              "hint": {
+                "type": "string"
+              },
+              "sourceSchema": {
+                "type": "string"
+              },
+              "sql": {
+                "type": "string"
+              },
+              "statementCount": {
+                "type": "integer"
+              },
+              "targetSchema": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "hint",
+              "sql",
+              "statementCount"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "sourceSchema": {
+            "type": "string"
+          },
+          "targetSchema": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "sourceSchema",
+          "targetSchema"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "source_schema",
+        "target_schema"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "output",
+        "source_schema",
+        "target_schema"
+      ]
+    },
+    "search_all_databases": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit_connections": {
+            "type": "number"
+          },
+          "limit_per_database": {
+            "type": "number"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "hits": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "indexed_now": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "searched_pairs": {
+            "type": "integer"
+          },
+          "skipped": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "hits",
+          "query",
+          "searched_pairs"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "query"
+      ],
+      "stateless_arguments": [
+        "limit_connections",
+        "limit_per_database",
+        "query"
+      ]
+    },
+    "server_settings": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "include": {
+            "items": {
+              "enum": [
+                "extensions"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "allNullColumns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "extensions": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "rows": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "include"
+      ]
+    },
+    "set_approval_mode": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "approval": {
+            "type": "object"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval",
+          "message"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "mode"
+      ],
+      "stateless_arguments": null
+    },
+    "slow_queries": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "allNullColumns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rows": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "rows"
+            ]
+          },
+          {
+            "properties": {
+              "error": {
+                "type": "string"
+              },
+              "hint": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "error",
+              "hint"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "limit"
+      ]
+    },
+    "suggest_indexes": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "analyze": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "sql": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "anyOf": [
+          {
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "suggestions": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "message",
+              "suggestions"
+            ]
+          },
+          {
+            "properties": {
+              "high_seq_scan_tables": {},
+              "plan_heuristics": {},
+              "slow_queries": {},
+              "unindexed_fk_columns": {}
+            },
+            "required": [
+              "high_seq_scan_tables",
+              "plan_heuristics",
+              "slow_queries",
+              "unindexed_fk_columns"
+            ]
+          }
+        ],
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "deep_plan_analysis": {
+            "type": "object"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "query_errors": {
+            "type": "object"
+          },
+          "target_query": {
+            "type": "string"
+          },
+          "tuning_summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "analyze",
+        "connection_id",
+        "database",
+        "limit",
+        "sql"
+      ]
+    },
+    "switch_connection": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "access_mode": {
+            "type": "string"
+          },
+          "approval": {
+            "type": "object"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "connectionName": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "host": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "accessMode",
+          "access_mode",
+          "approval",
+          "connectionId",
+          "connectionName",
+          "database"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "connection_id",
+        "database"
+      ]
+    },
+    "table_stats": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "activity": {
+            "type": [
+              "null",
+              "object"
+            ]
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "properties": {
+                  "allNullColumns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rows": {
+                    "items": {
+                      "type": "array"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ]
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "size": {
+            "type": [
+              "null",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "accessMode",
+          "activity",
+          "columns",
+          "connectionId",
+          "database",
+          "size"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "table"
+      ],
+      "stateless_arguments": [
+        "connection_id",
+        "database",
+        "table"
+      ]
+    },
+    "terminate_query": {
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_by_user": {
+            "type": "boolean"
+          },
+          "force": {
+            "type": "boolean"
+          },
+          "pid": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "pid"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "force": {
+            "type": "boolean"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "pid": {
+            "type": "integer"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "accessMode",
+          "connectionId",
+          "database",
+          "force",
+          "pid",
+          "success",
+          "target"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "pid"
+      ],
+      "stateless_arguments": [
+        "approved_by_user",
+        "connection_id",
+        "database",
+        "force",
+        "pid"
+      ]
+    },
+    "test_profile": {
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": true
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "dbname": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "port": {
+            "type": "number"
+          },
+          "sslmode": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output_schema": {
+        "properties": {
+          "accessMode": {
+            "type": "string"
+          },
+          "accessNote": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "object"
+          },
+          "isSuperuser": {
+            "type": "boolean"
+          },
+          "latencyMs": {
+            "type": "integer"
+          },
+          "serverVersion": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "type": "object"
+      },
+      "required": [],
+      "stateless_arguments": [
+        "dbname",
+        "host",
+        "name",
+        "password",
+        "port",
+        "sslmode",
+        "url",
+        "user"
+      ]
+    }
+  }
+}

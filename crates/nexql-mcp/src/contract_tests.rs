@@ -6,8 +6,13 @@
 //! environment variables. Wording (descriptions, titles, help) and order are
 //! left out.
 //!
-//! To accept an intended change:
+//! Two snapshots: `contract.json` is today's surface, and any difference
+//! fails. To accept an intended change:
 //! `NEXQL_UPDATE_CONTRACT=1 cargo test -p nexql-mcp contract`
+//!
+//! `contract-1.0.json` is what docs/CONTRACT.md promises for all of 1.x.
+//! Additions pass; nothing accepts a removal or a change. It is only ever
+//! edited by hand, for 2.0 or before 1.0 is out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -26,6 +31,16 @@ use similar::TextDiff;
 use super::{Cli, CliToolProfile};
 
 const SNAPSHOT: &str = "tests/fixtures/contract.json";
+const FROZEN: &str = "tests/fixtures/contract-1.0.json";
+/// Paths in [`FROZEN`] that docs/CONTRACT.md does not promise.
+const NOT_FROZEN: &[&str] = &[
+    "cli.args.managed_extension",
+    "cli.args.protocol_preview",
+    "cli.subcommands.onboarding",
+    "cli.subcommands.tui",
+    "environment.NEXQL_MCP_MANAGED",
+    "environment.NEXQL_SKIP_MODEL_DOWNLOAD",
+];
 const UPDATE_ENV: &str = "NEXQL_UPDATE_CONTRACT";
 
 /// Names found in the sources that only test code uses.
@@ -449,6 +464,72 @@ fn changed_paths(at: &str, expected: &Value, actual: &Value, out: &mut Vec<Strin
     }
 }
 
+/// What of `frozen` is gone or different in `now`. New keys and new list
+/// entries are fine, except where they ask more of the caller or promise less.
+fn broken(at: &str, frozen: &Value, now: &Value, out: &mut Vec<String>) {
+    if NOT_FROZEN.contains(&at) || frozen == now {
+        return;
+    }
+    let join = |key: &str| match at {
+        "" => key.to_owned(),
+        _ => format!("{at}.{key}"),
+    };
+    // Lists of names: a set, whose members are frozen one by one.
+    let names = |value: &Value| -> Option<BTreeSet<String>> {
+        value
+            .as_array()?
+            .iter()
+            .map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    };
+    let leaf = at.rsplit('.').next().unwrap_or(at);
+    let is_output = at.contains(".output_schema");
+    match (frozen, now) {
+        (Value::Object(old), Value::Object(new)) => {
+            for (key, old) in old {
+                match new.get(key) {
+                    Some(new) => broken(&join(key), old, new, out),
+                    None if !NOT_FROZEN.contains(&join(key).as_str()) => {
+                        out.push(format!("{} (removed)", join(key)));
+                    }
+                    None => {}
+                }
+            }
+            // A schema that gains a rule, such as `enum`, accepts less.
+            // Below `properties` and in lists of tools or flags, keys are names.
+            let rules = at.contains("_schema") && leaf != "properties";
+            for key in new.keys().filter(|k| rules && !old.contains_key(*k)) {
+                out.push(format!("{} (new rule)", join(key)));
+            }
+        }
+        _ => match (names(frozen), names(now)) {
+            // A caller may not have to give more; a result may not hold less.
+            (Some(old), Some(new)) if leaf == "required" && !is_output => {
+                out.extend(
+                    new.difference(&old)
+                        .map(|n| format!("{at} (now needs {n})")),
+                );
+            }
+            // A reader knows the frozen kinds of a result only.
+            (Some(old), Some(new)) if is_output && matches!(leaf, "type" | "enum") => {
+                out.extend(new.difference(&old).map(|n| format!("{at} (now also {n})")));
+            }
+            (Some(old), Some(new)) => out.extend(
+                old.difference(&new)
+                    .map(|n| join(n))
+                    .filter(|path| !NOT_FROZEN.contains(&path.as_str()))
+                    .map(|path| format!("{path} (removed)")),
+            ),
+            _ => out.push(format!("{at} (changed)")),
+        },
+    }
+}
+
+fn frozen() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(FROZEN);
+    serde_json::from_str(&read(&path)).expect("snapshot is JSON")
+}
+
 // --- tests -------------------------------------------------------------------
 
 #[test]
@@ -472,6 +553,157 @@ fn contract_matches_snapshot() {
              {UPDATE_ENV}=1 cargo test -p nexql-mcp contract\n"
         );
     }
+}
+
+#[test]
+fn nothing_promised_in_1_0_is_gone() {
+    let mut gone = Vec::new();
+    broken("", &frozen(), &contract(), &mut gone);
+    assert!(
+        gone.is_empty(),
+        "docs/CONTRACT.md promises these for all of 1.x:\n  {}",
+        gone.join("\n  ")
+    );
+}
+
+#[test]
+fn additions_pass_and_breaks_do_not() {
+    let base = contract();
+    type Edit = fn(&mut Value);
+    let cases: &[(Edit, &str)] = &[
+        // Additions.
+        (|c| c["tools"]["new_tool"] = json!({"required": ["x"]}), ""),
+        (
+            |c| {
+                c["tools"]["run_select"]["input_schema"]["properties"]["new"] =
+                    json!({"type": "string"});
+            },
+            "",
+        ),
+        (
+            |c| {
+                c["tools"]["run_select"]["output_schema"]["properties"]["new"] =
+                    json!({"type": "string"});
+            },
+            "",
+        ),
+        (
+            |c| {
+                c["error_codes"]["tool"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("new"))
+            },
+            "",
+        ),
+        (|c| c["cli"]["args"]["new"] = json!({"long": "new"}), ""),
+        (|c| c["cli"]["subcommands"]["tui"] = json!({}), ""),
+        // Breaks.
+        (
+            |c| {
+                c["tools"].as_object_mut().unwrap().remove("orient");
+            },
+            "tools.orient (removed)",
+        ),
+        (
+            |c| c["tools"]["run_select"]["required"] = json!(["limit", "sql"]),
+            "tools.run_select.required (now needs limit)",
+        ),
+        (
+            |c| c["tools"]["run_select"]["hints"]["read_only"] = json!(false),
+            "tools.run_select.hints.read_only (changed)",
+        ),
+        (
+            |c| {
+                c["tools"]["run_select"]["input_schema"]["properties"]["sql"]["enum"] =
+                    json!(["SELECT 1"]);
+            },
+            "tools.run_select.input_schema.properties.sql.enum (new rule)",
+        ),
+        (
+            |c| {
+                c["tools"]["run_select"]["output_schema"]["properties"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("has_more");
+            },
+            "tools.run_select.output_schema.properties.has_more (removed)",
+        ),
+        (
+            |c| {
+                let keys = c["config_keys"]["ProfileConfig"].as_array_mut().unwrap();
+                keys.retain(|k| k != "deny_tables");
+            },
+            "config_keys.ProfileConfig.deny_tables (removed)",
+        ),
+        (
+            |c| c["error_codes"]["json_rpc"]["PARSE"] = json!(-1),
+            "error_codes.json_rpc.PARSE (changed)",
+        ),
+        (
+            |c| {
+                c["cli"]["args"].as_object_mut().unwrap().remove("max_rows");
+            },
+            "cli.args.max_rows (removed)",
+        ),
+    ];
+    for (edit, want) in cases {
+        let mut after = base.clone();
+        edit(&mut after);
+        let mut found = Vec::new();
+        broken("", &base, &after, &mut found);
+        let want: Vec<&str> = Some(*want).filter(|w| !w.is_empty()).into_iter().collect();
+        assert_eq!(found, want);
+    }
+}
+
+/// Every name in the contract is on the page people read, and the other way
+/// round for tools.
+#[test]
+fn the_contract_page_names_everything() {
+    let page = read(&crates_dir().join("../docs/CONTRACT.md"));
+    let quoted: BTreeSet<&str> = page.split('`').skip(1).step_by(2).collect();
+    let now = contract();
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    let list = |value: &Value| -> Vec<String> {
+        match value {
+            Value::Object(map) => map.keys().cloned().collect(),
+            Value::Array(items) => items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    for path in ["tools", "tool_sets", "environment"] {
+        names.extend(list(&now[path]));
+    }
+    names.extend(list(&now["error_codes"]["tool"]));
+    names.extend(list(&now["cli"]["subcommands"]));
+    for keys in now["config_keys"].as_object().unwrap().values() {
+        names.extend(list(keys));
+    }
+    for arg in now["cli"]["args"].as_object().unwrap().values() {
+        names.extend(arg["long"].as_str().map(|long| format!("--{long}")));
+    }
+    for code in now["error_codes"]["json_rpc"].as_object().unwrap().values() {
+        names.insert(code.to_string());
+    }
+    let missing: Vec<_> = names
+        .iter()
+        .filter(|n| !quoted.contains(n.as_str()))
+        .collect();
+    assert!(missing.is_empty(), "not in docs/CONTRACT.md: {missing:?}");
+
+    let section = page.split("\n## ").find(|s| s.starts_with("Tools\n"));
+    let listed: BTreeSet<&str> = section
+        .expect("a Tools section")
+        .lines()
+        .filter(|l| l.starts_with("- "))
+        .flat_map(|l| l.split('`').skip(1).step_by(2))
+        .collect();
+    let tools = list(&now["tools"]);
+    assert_eq!(listed, tools.iter().map(String::as_str).collect());
 }
 
 #[test]
