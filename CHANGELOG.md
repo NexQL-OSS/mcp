@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - Unreleased
+
 ### Added
 - Profiles can connect through an SSH server (`ssh_host`), with strict host key checks.
 - Your own read-only queries as tools, with typed parameters: `[[tools]]` in `config.toml`. `--tools custom` serves only these. See [docs/custom-tools.md](docs/custom-tools.md).

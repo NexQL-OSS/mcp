@@ -62,7 +62,7 @@ fn findings(text: &str) -> Vec<String> {
         .filter(|tool| names_tool(text, tool.old))
         .map(|tool| tool.hint.to_owned())
         .collect();
-    if text.contains("--protocol-preview") || text.contains("NEXQL_MCP_PROTOCOL_PREVIEW") {
+    if text.contains("--protocol-preview") || text.contains("MCP_PROTOCOL_PREVIEW") {
         out.push("--protocol-preview does nothing since 1.0 and can go.".into());
     }
     out
