@@ -186,6 +186,13 @@ pub async fn approve_sql(
     Ok((assessment, approved))
 }
 
+fn connection_changed(request: &ApprovalRequest) -> ToolError {
+    ToolError::Execution(format!(
+        "The connection changed while the user was asked to {}. Nothing was run. Call again.",
+        request.action
+    ))
+}
+
 /// The gate. Reads pass; everything else needs a yes, or `auto` mode.
 pub async fn require_approval(
     session: &ToolSession,
@@ -195,6 +202,7 @@ pub async fn require_approval(
     if request.is_read() {
         return Ok(Approved::NotNeeded);
     }
+    let target = session.approval_target().await;
     let ceiling = session.access_mode();
     let within_ceiling = mode_covers(ceiling, request.needs_mode);
 
@@ -203,12 +211,21 @@ pub async fn require_approval(
         && !request.critical
         && confirm_auto_for_session(session).await
     {
+        // The first write in auto mode asks too.
+        if session.approval_target().await != target {
+            return Err(connection_changed(request));
+        }
         return Ok(Approved::AutoMode);
     }
 
     let (connection, database) = session.active_context().await;
     let prompt = prompt_text(request, &connection, &database, ceiling, within_ceiling);
     match session.elicit_confirmation(&prompt).await {
+        // Another call may have switched the connection, or saved its profile
+        // with another server, while the person was reading.
+        Some(Ok(ConfirmationOutcome::Confirmed)) if session.approval_target().await != target => {
+            Err(connection_changed(request))
+        }
         Some(Ok(ConfirmationOutcome::Confirmed)) => Ok(Approved::Prompt),
         Some(Ok(ConfirmationOutcome::Declined)) => Err(ToolError::Execution(format!(
             "The user declined to {}. Nothing was run.",
@@ -498,6 +515,77 @@ mod tests {
         s.set_elicitation_backend(fake(true, Ok(ConfirmationOutcome::Declined)));
         let err = gate(&s, "DELETE FROM t", false).await.unwrap_err();
         assert!(err.to_string().contains("declined"), "{err}");
+    }
+
+    /// Says yes, after doing something else first.
+    struct Meanwhile<F>(F);
+
+    #[async_trait]
+    impl<F: Fn() -> Fut + Send + Sync, Fut: Future<Output = ()> + Send> ElicitationRequester
+        for Meanwhile<F>
+    {
+        fn supports_elicitation(&self) -> bool {
+            true
+        }
+        async fn request_confirmation(&self, _prompt: &str) -> Result<ConfirmationOutcome, String> {
+            (self.0)().await;
+            Ok(ConfirmationOutcome::Confirmed)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_yes_does_not_follow_the_connection_elsewhere() {
+        let s = session(AccessMode::Admin);
+        let register = |s: &ToolSession, name: &str, host: &str| {
+            let profile = nexql_conn::ProfileConfig {
+                host: Some(host.into()),
+                dbname: Some("appdb".into()),
+                ..Default::default()
+            };
+            let caps = nexql_policy::PolicyCaps::default();
+            s.register_profile(name, &profile, AccessMode::Admin, caps)
+                .unwrap();
+        };
+        register(&s, "conn-1", "one");
+        register(&s, "conn-2", "two");
+        s.switch("conn-1", None).await.unwrap();
+
+        let me = s.clone();
+        s.set_elicitation_backend(Arc::new(Meanwhile(move || {
+            let me = me.clone();
+            async move { me.switch("conn-2", None).await.unwrap() }
+        })));
+        let err = gate(&s, "DROP TABLE t", false).await.unwrap_err();
+        assert!(err.to_string().contains("connection changed"), "{err}");
+        // Already there: nothing moves, so the yes counts.
+        let approved = gate(&s, "DROP TABLE t", false).await.unwrap();
+        assert_eq!(approved, Approved::Prompt);
+
+        let me = s.clone();
+        s.set_elicitation_backend(Arc::new(Meanwhile(move || {
+            register(&me, "conn-2", "three");
+            async {}
+        })));
+        let err = gate(&s, "DROP TABLE t", false).await.unwrap_err();
+        assert!(err.to_string().contains("connection changed"), "{err}");
+
+        // The question before the first write in auto mode.
+        let me = s.clone();
+        s.set_elicitation_backend(Arc::new(Meanwhile(move || {
+            let me = me.clone();
+            async move { me.switch("conn-1", None).await.unwrap() }
+        })));
+        s.set_approval_state(ApprovalState {
+            mode: ApprovalMode::Auto,
+            label: "auto",
+            source: ModeSource::Tool,
+            session_confirmed: false,
+        });
+        let insert = "INSERT INTO t VALUES (1)";
+        let err = gate(&s, insert, false).await.unwrap_err();
+        assert!(err.to_string().contains("connection changed"), "{err}");
+        let approved = gate(&s, insert, false).await.unwrap();
+        assert_eq!(approved, Approved::AutoMode);
     }
 
     #[tokio::test]

@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A write or DDL statement that names a denied table asks every time, also in auto mode.
 - `deep_plan_analysis` checks called functions before it runs `EXPLAIN ANALYZE`. `export_query` uses the table rules of the connection it runs on.
 - An approval prompt sent back with "Proceed?" unticked is a no.
+- An approved statement does not run when the connection was switched, or its profile changed, while the prompt was open. The call has to be repeated.
+- After `save_profile` changed the server or login of a profile that was in use, calls kept using the old connections until a restart.
 - `--http` and the setup page check the `Host` and `Origin` headers. `--http-allowed-host` and `--http-allowed-origin` add names. Without them, a local server reached through another host name answers 403.
 
 ### Changed
