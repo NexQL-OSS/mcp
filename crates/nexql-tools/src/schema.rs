@@ -116,7 +116,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
             name: ToolName::ListDatabases,
             description: "List databases available for a connection profile.",
             input_schema: object_schema(&[(
-                "connectionId",
+                "connection_id",
                 "string",
                 false,
                 "Name of a configured connection profile, as returned by list_connections. Defaults to the active connection.",
@@ -150,7 +150,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                     "When true, list child partition tables individually. Default false groups partitioned parents.",
                 ),
                 (
-                    "connectionId",
+                    "connection_id",
                     "string",
                     false,
                     "Optional connection profile override — does not change session context.",
@@ -159,7 +159,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                     "database",
                     "string",
                     false,
-                    "Database to use instead of the current one, on connectionId or the active connection.",
+                    "Database to use instead of the current one, on connection_id or the active connection.",
                 ),
             ]),
         },
@@ -173,7 +173,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
             description: "Switch the session to another connection profile / database.",
             input_schema: object_schema(&[
                 (
-                    "connectionId",
+                    "connection_id",
                     "string",
                     false,
                     "Name of a configured connection profile, as returned by list_connections. Defaults to the active connection, so passing only `database` switches database.",
@@ -221,7 +221,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                     "Output format: \"compact\" (default columnar), \"json\", \"markdown\", or \"csv\".",
                 ),
                 (
-                    "connectionId",
+                    "connection_id",
                     "string",
                     false,
                     "Optional connection profile override — does not change session context.",
@@ -230,7 +230,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                     "database",
                     "string",
                     false,
-                    "Database to use instead of the current one, on connectionId or the active connection.",
+                    "Database to use instead of the current one, on connection_id or the active connection.",
                 ),
                 (
                     "resolve_fks",
@@ -257,7 +257,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                     "A single SELECT or WITH statement to explain (not executed).",
                 ),
                 (
-                    "connectionId",
+                    "connection_id",
                     "string",
                     false,
                     "Optional connection profile override — does not change session context.",
@@ -266,7 +266,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                     "database",
                     "string",
                     false,
-                    "Database to use instead of the current one, on connectionId or the active connection.",
+                    "Database to use instead of the current one, on connection_id or the active connection.",
                 ),
                 (
                     "deep",
@@ -307,7 +307,7 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
         },
         Def {
             name: ToolName::AddDatabase,
-            description: "Connect another Postgres database for this session and save it as a read-only profile, without the password passing through the chat. Give the connection details; this opens a one-time page on the user's computer where they check those details and type the password themselves. Never ask the user to paste a password into the chat, and never put one in a shell command or file. Tell the user what the page is for, then call again with setupId to see whether they finished.",
+            description: "Connect another Postgres database for this session and save it as a read-only profile, without the password passing through the chat. Give the connection details; this opens a one-time page on the user's computer where they check those details and type the password themselves. Never ask the user to paste a password into the chat, and never put one in a shell command or file. Tell the user what the page is for, then call again with setup_id to see whether they finished.",
             input_schema: object_schema(&[
                 (
                     "name",
@@ -337,50 +337,10 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                     "libpq sslmode, e.g. \"require\" or \"verify-full\".",
                 ),
                 (
-                    "setupId",
+                    "setup_id",
                     "string",
                     false,
                     "Check on a setup started by an earlier call instead of starting a new one.",
-                ),
-            ]),
-        },
-        Def {
-            name: ToolName::SetupConnection,
-            description: "Deprecated: use add_database. Detect or configure a database connection from environment variables, workspace files and local settings, and save it.",
-            input_schema: object_schema(&[
-                ("name", "string", false, "Profile name to assign/detect."),
-                (
-                    "url",
-                    "string",
-                    false,
-                    "Full postgres:// connection URL; if given, host/port/dbname/user/password are ignored.",
-                ),
-                ("host", "string", false, "Database server hostname."),
-                (
-                    "port",
-                    "number",
-                    false,
-                    "Database server port (default 5432).",
-                ),
-                ("dbname", "string", false, "Database name to connect to."),
-                ("user", "string", false, "Database role/username."),
-                (
-                    "password",
-                    "string",
-                    false,
-                    "Database role password. Never written to disk in plaintext — stored in the OS keyring, or the call fails with the password_command/password_file alternative.",
-                ),
-                (
-                    "sslmode",
-                    "string",
-                    false,
-                    "libpq sslmode value, e.g. \"disable\", \"require\", \"verify-full\".",
-                ),
-                (
-                    "interactive",
-                    "boolean",
-                    false,
-                    "Prompt (elicit) for missing credentials instead of failing. Default false.",
                 ),
             ]),
         },
@@ -491,34 +451,6 @@ pub fn phase2_catalog_tools() -> Vec<ToolSpec> {
                 ),
             ]),
         },
-        Def {
-            name: ToolName::ExportProfile,
-            description: "Deprecated: use the `nexql-mcp profile export` command. Export a secret-sanitized TOML configuration for team sharing with all passwords and credentials stripped.",
-            input_schema: object_schema(&[(
-                "format",
-                "string",
-                false,
-                "Output format, currently only \"toml\" is supported (default).",
-            )]),
-        },
-        Def {
-            name: ToolName::ImportProfile,
-            description: "Deprecated: use the `nexql-mcp profile import` command. Import a team configuration file (.nexql/config.toml) or TOML content into local user configuration.",
-            input_schema: object_schema(&[
-                (
-                    "content",
-                    "string",
-                    false,
-                    "Raw TOML content to import. Provide this or `path`, not both.",
-                ),
-                (
-                    "path",
-                    "string",
-                    false,
-                    "Filesystem path to a .nexql/config.toml file to import.",
-                ),
-            ]),
-        },
     ])
 }
 
@@ -536,7 +468,7 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                     "Free-text hint about the target connection: database name, environment, or host fragment.",
                 ),
                 (
-                    "objectHint",
+                    "object_hint",
                     "string",
                     false,
                     "Free-text hint about a table/view name expected to live in the target database.",
@@ -602,16 +534,6 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
             ]),
         },
         Def {
-            name: ToolName::SearchSchema,
-            description: "Deprecated: use inspect_or_search. Search the indexed schema by keywords and return matching object names with scores.",
-            input_schema: object_schema(&[(
-                "query",
-                "string",
-                true,
-                "Natural-language or keyword search, e.g. \"customer email\".",
-            )]),
-        },
-        Def {
             name: ToolName::DescribeObject,
             description: "Get structural details of a specific database object (table, view, or materialized view) including columns, data types, constraints, and indexes.",
             input_schema: object_schema(&[
@@ -634,7 +556,7 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                     "Max distinct FK values to resolve per column when resolve_refs is true. Default 20.",
                 ),
                 (
-                    "connectionId",
+                    "connection_id",
                     "string",
                     false,
                     "Optional connection profile override — does not change session context.",
@@ -643,7 +565,7 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                     "database",
                     "string",
                     false,
-                    "Database to use instead of the current one, on connectionId or the active connection.",
+                    "Database to use instead of the current one, on connection_id or the active connection.",
                 ),
             ]),
         },
@@ -682,16 +604,6 @@ pub fn phase3_index_tools() -> Vec<ToolSpec> {
                     "Column of `table` to sample values from.",
                 ),
             ]),
-        },
-        Def {
-            name: ToolName::RebuildIndex,
-            description: "Deprecated: use refresh_index with full: true. Rebuild the schema index for the active database connection.",
-            input_schema: object_schema(&[(
-                "depth",
-                "string",
-                false,
-                "Index scope: \"shallow\" (structure only) or \"full\" (structure + sample values). Default \"full\".",
-            )]),
         },
         Def {
             name: ToolName::RefreshIndex,
@@ -734,7 +646,7 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                     "Object kind hint: \"table\", \"view\", \"materialized_view\", \"function\", or \"index\". Auto-detected if omitted.",
                 ),
                 (
-                    "connectionId",
+                    "connection_id",
                     "string",
                     false,
                     "Optional connection profile override — does not change session context.",
@@ -743,7 +655,7 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                     "database",
                     "string",
                     false,
-                    "Database to use instead of the current one, on connectionId or the active connection.",
+                    "Database to use instead of the current one, on connection_id or the active connection.",
                 ),
             ]),
         },
@@ -758,7 +670,7 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                     "Table as \"schema.name\" (e.g. \"public.orders\"); a bare name is resolved if unambiguous.",
                 ),
                 (
-                    "connectionId",
+                    "connection_id",
                     "string",
                     false,
                     "Optional connection profile override — does not change session context.",
@@ -767,7 +679,7 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                     "database",
                     "string",
                     false,
-                    "Database to use instead of the current one, on connectionId or the active connection.",
+                    "Database to use instead of the current one, on connection_id or the active connection.",
                 ),
             ]),
         },
@@ -831,11 +743,6 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
             input_schema: object_schema(&[]),
         },
         Def {
-            name: ToolName::ListExtensions,
-            description: "Deprecated: use server_settings with include: [\"extensions\"]. List installed PostgreSQL extensions (name, version, schema).",
-            input_schema: object_schema(&[]),
-        },
-        Def {
             name: ToolName::ServerSettings,
             description: "Key PostgreSQL server settings from pg_settings (memory, connections, timeouts, autovacuum, version). include: [\"extensions\"] also lists installed extensions.",
             input_schema: object_schema(&[(
@@ -868,16 +775,6 @@ pub fn phase4_tools() -> Vec<ToolSpec> {
                     "With sql, execute it (read-only, rolled back) for actual timings. Default false.",
                 ),
             ]),
-        },
-        Def {
-            name: ToolName::FindUnusedIndexes,
-            description: "Deprecated: use index_usage with unused_only: true. List indexes with idx_scan = 0 (never used since stats reset), excluding primary keys, unique indexes, and constraint-backed indexes.",
-            input_schema: object_schema(&[(
-                "limit",
-                "number",
-                false,
-                "Maximum number of indexes to return. Default 10.",
-            )]),
         },
         Def {
             name: ToolName::BloatReport,
@@ -940,40 +837,17 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
             )]),
         },
         Def {
-            name: ToolName::DbDashboard,
-            description: "Deprecated: use db_health_check with detail: \"full\". One-shot live metrics bundle: DB size/owner, connection-state breakdown, top tables by size, object counts, active queries, and blocking locks. Soft-fails per section.",
-            input_schema: object_schema(&[]),
-        },
-        Def {
-            name: ToolName::DeepPlanAnalysis,
-            description: "Deprecated: use explain_query with deep: true. Run EXPLAIN (ANALYZE by default) and return parsed plan metrics and severity-graded findings.",
-            input_schema: object_schema(&[
-                (
-                    "sql",
-                    "string",
-                    true,
-                    "A single SELECT or WITH statement to analyze.",
-                ),
-                (
-                    "analyze",
-                    "boolean",
-                    false,
-                    "If false, use plan-only estimates without executing the query. Default true.",
-                ),
-            ]),
-        },
-        Def {
             name: ToolName::SchemaDiff,
-            description: "Compare two schemas of the current database: table/column/constraint/index differences, or with output: \"migration\" the SQL that turns sourceSchema into targetSchema. Read-only: nothing is applied.",
+            description: "Compare two schemas of the current database: table/column/constraint/index differences, or with output: \"migration\" the SQL that turns source_schema into target_schema. Read-only: nothing is applied.",
             input_schema: object_schema(&[
                 (
-                    "sourceSchema",
+                    "source_schema",
                     "string",
                     true,
                     "Name of the schema to treat as the baseline, e.g. \"public\".",
                 ),
                 (
-                    "targetSchema",
+                    "target_schema",
                     "string",
                     true,
                     "Name of the schema to diff against the baseline, e.g. \"staging\".",
@@ -982,37 +856,9 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
                     "output",
                     "string",
                     false,
-                    "\"diff\" (default): structured differences. \"migration\": SQL that turns sourceSchema into targetSchema.",
+                    "\"diff\" (default): structured differences. \"migration\": SQL that turns source_schema into target_schema.",
                 ),
             ]),
-        },
-        Def {
-            name: ToolName::GenerateMigration,
-            description: "Deprecated: use schema_diff with output: \"migration\". Emit migration SQL to evolve sourceSchema toward targetSchema. Read-only: returns SQL text, never executes it. Destructive drops are commented out.",
-            input_schema: object_schema(&[
-                (
-                    "sourceSchema",
-                    "string",
-                    true,
-                    "Name of the schema to migrate from, e.g. \"public\".",
-                ),
-                (
-                    "targetSchema",
-                    "string",
-                    true,
-                    "Name of the schema to migrate towards, e.g. \"staging\".",
-                ),
-            ]),
-        },
-        Def {
-            name: ToolName::AutoTuneQuery,
-            description: "Deprecated: use suggest_indexes with sql and analyze: true. Runs EXPLAIN ANALYZE on the query and returns the plan, index suggestions and a summary.",
-            input_schema: object_schema(&[(
-                "sql",
-                "string",
-                true,
-                "A single SELECT or WITH statement to tune. It executes for real.",
-            )]),
         },
         Def {
             name: ToolName::CheckDdlSafety,
@@ -1147,34 +993,10 @@ pub fn phase9_write_tools() -> Vec<ToolSpec> {
                     "Only for clients that cannot show an approval prompt: set true after you showed the user exactly what will run and they said yes. Never set it on your own. Ignored for statements beyond the connection's access mode or that reach outside the database; those need a real prompt.",
                 ),
                 (
-                    "confirm_destructive",
-                    "boolean",
-                    false,
-                    "Older name for approved_by_user.",
-                ),
-                (
                     "timeout_ms",
                     "number",
                     false,
                     "Override statement_timeout for this call, in milliseconds. Unlike run_select, may exceed the profile's configured ceiling — useful for bulk INSERT/DDL. Bounded by NEXQL_MCP_MAX_TIMEOUT_MS.",
-                ),
-            ]),
-        },
-        Def {
-            name: ToolName::CreateIndexConcurrently,
-            description: "Deprecated: use apply_ddl. Run CREATE INDEX CONCURRENTLY outside a transaction (non-blocking index build). Writes and serious commands wait for the user's approval (an MCP prompt), unless the user confirmed auto/turbo mode this session (set_approval_mode).",
-            input_schema: object_schema(&[
-                (
-                    "sql",
-                    "string",
-                    true,
-                    "A single CREATE INDEX CONCURRENTLY statement.",
-                ),
-                (
-                    "approved_by_user",
-                    "boolean",
-                    false,
-                    "Only for clients that cannot show an approval prompt: set true after you showed the user exactly what will run and they said yes. Never set it on your own. Ignored for statements beyond the connection's access mode or that reach outside the database; those need a real prompt.",
                 ),
             ]),
         },
@@ -1318,9 +1140,9 @@ mod tests {
     use crate::registry::ToolName;
 
     #[test]
-    fn active_tools_lists_fifty_six() {
+    fn active_tools_lists_forty_four() {
         let specs = active_tools();
-        assert_eq!(specs.len(), 56);
+        assert_eq!(specs.len(), 44);
         assert_eq!(specs.len(), ToolName::ACTIVE.len());
         for (spec, name) in specs.iter().zip(ToolName::ACTIVE.iter()) {
             assert_eq!(spec.name, *name);
@@ -1391,19 +1213,19 @@ mod tests {
     #[test]
     fn profile_tools_filtering() {
         let query_specs = tools_for_profile(ToolProfile::Query);
-        assert_eq!(query_specs.len(), 23);
+        assert_eq!(query_specs.len(), 21);
 
         let dba_specs = tools_for_profile(ToolProfile::Dba);
-        assert_eq!(dba_specs.len(), 29);
+        assert_eq!(dba_specs.len(), 22);
 
         let core_specs = tools_for_profile(ToolProfile::Core);
         assert_eq!(core_specs.len(), 13);
 
         let meta_specs = tools_for_profile(ToolProfile::Meta);
-        assert_eq!(meta_specs.len(), 15);
+        assert_eq!(meta_specs.len(), 13);
 
         let full_specs = tools_for_profile(ToolProfile::Full);
-        assert_eq!(full_specs.len(), 56);
+        assert_eq!(full_specs.len(), 44);
     }
 
     /// Regression guard for Issue 1: every tool parameter must carry a non-empty

@@ -24,7 +24,7 @@ struct ToolSmokeCase {
     expect: SmokeExpect,
 }
 
-fn all_tool_cases(url: &str) -> Vec<ToolSmokeCase> {
+fn all_tool_cases() -> Vec<ToolSmokeCase> {
     vec![
         ToolSmokeCase {
             name: "list_connections",
@@ -89,11 +89,6 @@ fn all_tool_cases(url: &str) -> Vec<ToolSmokeCase> {
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
-            name: "setup_connection",
-            args: json!({ "name": "default", "url": url }),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
             name: "save_profile",
             args: json!({
                 "name": "smoke_alt",
@@ -106,18 +101,6 @@ fn all_tool_cases(url: &str) -> Vec<ToolSmokeCase> {
         ToolSmokeCase {
             name: "test_profile",
             args: json!({ "name": "default" }),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
-            name: "export_profile",
-            args: json!({}),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
-            name: "import_profile",
-            args: json!({
-                "content": "[profiles.imported]\nhost = \"127.0.0.1\"\ndbname = \"postgres\"\nuser = \"spike\"\n"
-            }),
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
@@ -141,11 +124,6 @@ fn all_tool_cases(url: &str) -> Vec<ToolSmokeCase> {
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
-            name: "search_schema",
-            args: json!({ "query": "users" }),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
             name: "describe_object",
             args: json!({ "table": "public.users" }),
             expect: SmokeExpect::Success,
@@ -158,11 +136,6 @@ fn all_tool_cases(url: &str) -> Vec<ToolSmokeCase> {
         ToolSmokeCase {
             name: "sample_values",
             args: json!({ "table": "public.users", "column": "email" }),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
-            name: "rebuild_index",
-            args: json!({ "depth": "shallow" }),
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
@@ -212,22 +185,12 @@ fn all_tool_cases(url: &str) -> Vec<ToolSmokeCase> {
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
-            name: "list_extensions",
-            args: json!({}),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
             name: "server_settings",
             args: json!({}),
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
             name: "suggest_indexes",
-            args: json!({ "limit": 5 }),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
-            name: "find_unused_indexes",
             args: json!({ "limit": 5 }),
             expect: SmokeExpect::Success,
         },
@@ -252,28 +215,8 @@ fn all_tool_cases(url: &str) -> Vec<ToolSmokeCase> {
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
-            name: "db_dashboard",
-            args: json!({}),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
-            name: "deep_plan_analysis",
-            args: json!({ "sql": "SELECT 1", "analyze": false }),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
             name: "schema_diff",
             args: json!({ "sourceSchema": "public", "targetSchema": "staging" }),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
-            name: "generate_migration",
-            args: json!({ "sourceSchema": "public", "targetSchema": "staging" }),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
-            name: "auto_tune_query",
-            args: json!({ "sql": "SELECT COUNT(*) FROM public.users" }),
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
@@ -313,15 +256,6 @@ fn all_tool_cases(url: &str) -> Vec<ToolSmokeCase> {
             expect: SmokeExpect::Success,
         },
         ToolSmokeCase {
-            name: "create_index_concurrently",
-            args: json!({
-                "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_nexql_smoke_users_email ON public.users (email)",
-                // No prompt in this harness; stands in for the user's yes.
-                "approved_by_user": true
-            }),
-            expect: SmokeExpect::Success,
-        },
-        ToolSmokeCase {
             name: "run_maintenance",
             args: json!({ "action": "analyze", "table": "public.users", "approved_by_user": true }),
             expect: SmokeExpect::Success,
@@ -346,7 +280,7 @@ async fn all_active_tools_respond_to_minimal_calls() {
         return;
     };
 
-    let cases = all_tool_cases(&env.url);
+    let cases = all_tool_cases();
     assert_eq!(
         cases.len(),
         ToolName::ACTIVE.len(),
@@ -473,9 +407,8 @@ fn every_tool_has_a_title_hints_and_an_output_schema() {
         let schema = tool.output_schema.as_ref().expect(name);
         assert_eq!(schema["type"], "object", "{name}");
         assert!(schema.get("additionalProperties").is_none(), "{name}");
-        assert_eq!(
-            tool.description.starts_with("Deprecated: use "),
-            tool.name.deprecation().is_some(),
+        assert!(
+            !tool.description.starts_with("Deprecated"),
             "{name}: {}",
             tool.description
         );
@@ -521,9 +454,6 @@ fn check_output(name: &str, args: &Value, out: &ToolOutcome, failures: &mut Vec<
     };
     if let Err(e) = common::check_schema(&schema, structured, "$") {
         failures.push(format!("{name} {args}: {e}\n  {structured}"));
-    }
-    if structured.get("deprecated").and_then(Value::as_str) != tool.deprecation() {
-        failures.push(format!("{name} {args}: wrong deprecated note"));
     }
 }
 
@@ -606,13 +536,15 @@ async fn every_result_shape_fits_its_output_schema() {
             "export_query",
             json!({ "sql": two, "format": "sqlinsert", "table": "public.users" }),
         ),
-        ("export_profile", json!({ "format": "project" })),
         ("add_database", json!({})),
         (
             "test_profile",
             json!({ "url": "postgres://nobody@127.0.0.1:1/none" }),
         ),
-        ("search_schema", json!({ "query": "" })),
+        (
+            "inspect_or_search",
+            json!({ "query": "users", "include_columns": false, "limit_objects": 10 }),
+        ),
         ("inspect_or_search", json!({ "query": "zzzz_nothing" })),
         (
             "describe_object",
@@ -674,7 +606,7 @@ async fn every_result_shape_fits_its_output_schema() {
 
     let mut failures = Vec::new();
     // Every tool once, as in the minimal-call table, then the variations.
-    for case in all_tool_cases(&env.url) {
+    for case in all_tool_cases() {
         let out = env.router.call(case.name, case.args.clone()).await;
         if !out.is_error {
             check_output(case.name, &case.args, &out, &mut failures);

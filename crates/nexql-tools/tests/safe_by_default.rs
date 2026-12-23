@@ -146,7 +146,10 @@ async fn read_tools_call_only_functions_that_change_nothing() {
     for (tool, args) in [
         ("explain_query", json!({"sql": "SELECT app.plain(1)"})),
         ("export_query", json!({"sql": "SELECT app.plain(1)"})),
-        ("deep_plan_analysis", json!({"sql": "SELECT app.plain(1)"})),
+        (
+            "explain_query",
+            json!({"sql": "SELECT app.plain(1)", "deep": true, "analyze": true}),
+        ),
     ] {
         let out = router.call(tool, args).await;
         assert!(out.is_error && out.text.contains("app.plain"), "{tool}");
@@ -358,7 +361,7 @@ async fn masked_values_do_not_come_back_another_way() {
         ("find_blocking_locks", json!({})),
         ("slow_queries", json!({})),
         ("db_health_check", json!({})),
-        ("db_dashboard", json!({})),
+        ("db_health_check", json!({"detail": "full"})),
         ("suggest_indexes", json!({})),
     ] {
         let out = router.call(tool, args.clone()).await;

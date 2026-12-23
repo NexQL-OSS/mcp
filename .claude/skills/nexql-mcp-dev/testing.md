@@ -203,7 +203,7 @@ Track parity in `docs/TEST_PARITY.md`:
 
 Resources: `nexql://` URIs, cursor -32602, unknown -32002.
 Prompts: list/get, missing arg rejected.
-Errors: actionable — `"Object X not found — call search_schema(...)"`.
+Errors: actionable — `"Object X not found — call inspect_or_search(...)"`.
 
 ### Phase 5 — embeddings
 

@@ -62,4 +62,4 @@ Some columns (emails, phones, names, secrets) may come back masked as <redacted>
 save_profile merges into the existing named profile by default — omitted fields are preserved. Pass replace: true to wholesale-replace instead.
 CREATE DATABASE and DROP DATABASE work through apply_ddl, outside a transaction. They affect the whole server, so use them only when the user asked for exactly that.
 For bulk INSERT/UPDATE/DDL that may exceed the default statement timeout, pass timeout_ms rather than retrying repeatedly.
-apply_ddl asks the human directly (via MCP elicitation) before running a CRITICAL-risk statement when your client supports it — do not pre-emptively pass confirm_destructive: true to skip that prompt, and do not retry after a human declines.";
+apply_ddl asks the human directly (via MCP elicitation) before running a CRITICAL-risk statement when your client supports it — do not pre-emptively pass approved_by_user: true to skip that prompt, and do not retry after a human declines.";

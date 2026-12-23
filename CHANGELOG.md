@@ -13,9 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The server instructions and `check_ddl_safety` said that `CREATE DATABASE` and `DROP DATABASE` are always refused. They run once the user approves, as since 0.7.0, and the texts say so.
 
+### Removed
+- Twelve tool names that 0.8 replaced. Calling one returns the code `tool_renamed` and the new call; nothing runs. See [docs/tools/README.md](docs/tools/README.md#renamed-in-10).
+
 ### Changed
 - MCP 2026-07-28 is on by default, on stdio and HTTP. Clients on 2024-11-05, 2025-03-26 and 2025-06-18 keep working. `--protocol-preview` is accepted and does nothing; `NEXQL_MCP_PROTOCOL_PREVIEW` is ignored.
 - Approval prompts also work over HTTP for clients on 2025-06-18: the question comes on the event stream of the call.
+- Tools list their arguments in snake_case: `connection_id`, `object_hint`, `source_schema`, `target_schema`, `setup_id`. The older names (`connectionId` and so on, and `confirm_destructive`) keep working in all of 1.x and are not listed.
 - An answer to an approval prompt counts as yes only with `confirm: true`, in every protocol version. A client that sends `accept` alone is told that nothing ran, and why.
 
 ## [0.9.0] - Unreleased

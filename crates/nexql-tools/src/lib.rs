@@ -46,7 +46,7 @@ pub use error::{ErrorCode, ToolError};
 pub use exec::{ToolOutcome, ToolRouter};
 pub use password_page::{OpenedPage, PasswordForm, PasswordPage, SubmitPassword};
 pub use prompts::{PromptCatalog, PromptError, PromptGetResult, PromptInfo};
-pub use registry::{ToolHints, ToolName, ToolProfile};
+pub use registry::{RenamedTool, ToolHints, ToolName, ToolProfile, renamed};
 pub use resources::{
     McpResource, ResourceError, ResourceListResult, ResourceProvider, ResourceReadResult,
     decode_cursor, encode_cursor_state, parse_uri,

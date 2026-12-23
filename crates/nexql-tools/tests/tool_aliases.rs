@@ -1,19 +1,207 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 NexQL-OSS Team
 
-//! Each replaced tool name and the call that replaces it give the same content.
-//! `export_profile` and `import_profile` are replaced by CLI commands and are
-//! covered in the binary's tests.
+//! The twelve tool names removed in 1.0 return `tool_renamed` and run nothing,
+//! and the call each one names does the work. The CLI commands that replace
+//! `export_profile` and `import_profile` are covered in the binary's tests.
 
 mod common;
 
-use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use common::{SmokeEnv, smoke_env};
-use nexql_tools::{OpenedPage, PasswordForm, PasswordPage};
+use nexql_tools::audit::{AuditRecord, AuditSink, Verdict};
+use nexql_tools::{
+    OpenedPage, PasswordForm, PasswordPage, ToolName, ToolOutcome, ToolProfile, ToolRouter,
+    ToolSession, active_tools, renamed, tools_for_profile,
+};
 use serde_json::{Value, json};
+
+/// Each removed name and its `replacement`.
+fn removed() -> Vec<(&'static str, Value)> {
+    let tool = |tool: &str, arguments: Value| json!({ "tool": tool, "arguments": arguments });
+    vec![
+        (
+            "search_schema",
+            tool(
+                "inspect_or_search",
+                json!({ "include_columns": false, "limit_objects": 10 }),
+            ),
+        ),
+        (
+            "find_unused_indexes",
+            tool("index_usage", json!({ "unused_only": true })),
+        ),
+        (
+            "db_dashboard",
+            tool("db_health_check", json!({ "detail": "full" })),
+        ),
+        (
+            "deep_plan_analysis",
+            tool("explain_query", json!({ "deep": true, "analyze": true })),
+        ),
+        (
+            "auto_tune_query",
+            tool("suggest_indexes", json!({ "analyze": true })),
+        ),
+        (
+            "generate_migration",
+            tool("schema_diff", json!({ "output": "migration" })),
+        ),
+        (
+            "list_extensions",
+            tool("server_settings", json!({ "include": ["extensions"] })),
+        ),
+        (
+            "rebuild_index",
+            tool("refresh_index", json!({ "full": true })),
+        ),
+        ("create_index_concurrently", tool("apply_ddl", json!({}))),
+        ("setup_connection", tool("add_database", json!({}))),
+        (
+            "export_profile",
+            json!({ "command": "nexql-mcp profile export --format full" }),
+        ),
+        (
+            "import_profile",
+            json!({ "command": "nexql-mcp profile import <file>" }),
+        ),
+    ]
+}
+
+fn assert_renamed(out: &ToolOutcome, name: &str, replacement: &Value) {
+    assert!(out.is_error, "{name}: {}", out.text);
+    let entry = renamed(name).expect(name);
+    assert_eq!(
+        out.structured.as_ref().expect("structured content"),
+        &json!({
+            "error": entry.message(),
+            "code": "tool_renamed",
+            "replacement": replacement,
+        }),
+        "{name}"
+    );
+    assert_eq!(out.text, entry.message(), "{name}");
+    assert!(out.text.ends_with("Nothing was run."), "{}", out.text);
+}
+
+#[test]
+fn removed_names_are_listed_nowhere() {
+    let profiles = [
+        ToolProfile::Core,
+        ToolProfile::Query,
+        ToolProfile::Dba,
+        ToolProfile::Meta,
+        ToolProfile::Full,
+    ];
+    let router = ToolRouter::new(ToolSession::empty());
+    let listed: Vec<_> = profiles
+        .into_iter()
+        .flat_map(tools_for_profile)
+        .chain(router.specs().to_vec())
+        .chain(router.stateless_specs())
+        .collect();
+    for (name, _) in removed() {
+        assert!(ToolName::parse(name).is_none(), "{name}");
+        assert!(listed.iter().all(|s| s.name.as_str() != name), "{name}");
+    }
+}
+
+#[test]
+fn every_replacement_is_a_tool_that_takes_the_fixed_arguments() {
+    for (name, replacement) in removed() {
+        let entry = renamed(name).expect(name);
+        assert_eq!(entry.replacement(), replacement, "{name}");
+        let Some(tool) = entry.tool else {
+            continue;
+        };
+        let spec = active_tools()
+            .into_iter()
+            .find(|s| s.name.as_str() == tool)
+            .unwrap_or_else(|| panic!("{name}: no tool {tool}"));
+        assert!(ToolName::ACTIVE.contains(&spec.name));
+        for (key, value) in replacement["arguments"].as_object().unwrap() {
+            let property = &spec.input_schema["properties"][key];
+            let kinds: &[&str] = match value {
+                Value::Bool(_) => &["boolean"],
+                Value::Number(_) => &["number", "integer"],
+                Value::String(_) => &["string"],
+                Value::Array(_) => &["array"],
+                _ => &["object"],
+            };
+            let kind = property["type"].as_str().unwrap_or_default();
+            assert!(kinds.contains(&kind), "{tool}.{key}: {property}");
+            let allowed = |schema: &Value, value: &Value| {
+                schema["enum"]
+                    .as_array()
+                    .is_none_or(|all| all.contains(value))
+            };
+            assert!(allowed(property, value), "{tool}.{key}: {value}");
+            for item in value.as_array().into_iter().flatten() {
+                assert!(allowed(&property["items"], item), "{tool}.{key}: {item}");
+            }
+        }
+    }
+}
+
+/// With no connection at all, and in both kinds of client.
+#[tokio::test]
+async fn removed_names_answer_before_any_connection_exists() {
+    let base = ToolSession::empty();
+    for (name, replacement) in removed() {
+        let router = ToolRouter::new(base.clone());
+        assert_renamed(&router.call(name, json!({})).await, name, &replacement);
+        for args in [json!({}), json!({ "connection_id": "nowhere" })] {
+            let router = ToolRouter::new(base.new_request_session().await);
+            let out = router.call_stateless(name, args).await;
+            assert_renamed(&out, name, &replacement);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Kept(Mutex<Vec<AuditRecord>>);
+
+impl AuditSink for Kept {
+    fn record(&self, record: &AuditRecord) {
+        self.0.lock().unwrap().push(record.clone());
+    }
+}
+
+#[tokio::test]
+async fn a_removed_name_is_audited_as_an_error_without_values() {
+    let kept = Arc::new(Kept::default());
+    let router = ToolRouter::new(ToolSession::empty()).with_audit(kept.clone());
+    let args = json!({
+        "name": "n",
+        "host": "db.example.com",
+        "password": "hunter2secret",
+        "url": "postgres://u:urlsecret@db.example.com/x",
+    });
+    let out = router.call("setup_connection", args.clone()).await;
+    let shown = format!("{} {:?}", out.text, out.structured);
+    assert!(!shown.contains("secret"), "{shown}");
+    router.call_stateless("setup_connection", args).await;
+    router
+        .call(
+            "create_index_concurrently",
+            json!({ "sql": "CREATE INDEX CONCURRENTLY i ON t (a) WHERE a = 'sqlsecret'" }),
+        )
+        .await;
+
+    let kept = kept.0.lock().unwrap();
+    assert_eq!(kept.len(), 3);
+    assert_eq!(kept[0].tool, "setup_connection");
+    for record in kept.iter() {
+        assert_eq!(record.verdict, Verdict::Error);
+        assert_eq!(record.code.as_deref(), Some("tool_renamed"));
+        let line = serde_json::to_string(record).unwrap();
+        for value in ["secret", "db.example.com"] {
+            assert!(!line.contains(value), "{line}");
+        }
+    }
+}
 
 async fn env() -> Option<SmokeEnv> {
     let env = smoke_env().await;
@@ -27,41 +215,6 @@ async fn ok(env: &SmokeEnv, name: &str, args: Value) -> Value {
     let out = env.router.call(name, args.clone()).await;
     assert!(!out.is_error, "{name} {args}: {}", out.text);
     out.structured.expect("structured content")
-}
-
-/// Both results, with the old one's `deprecated` note checked and removed.
-async fn pair(env: &SmokeEnv, old: (&str, Value), new: (&str, Value)) -> (Value, Value) {
-    let new_result = ok(env, new.0, new.1).await;
-    let mut old_result = ok(env, old.0, old.1).await;
-    let note = old_result
-        .as_object_mut()
-        .and_then(|o| o.remove("deprecated"))
-        .expect("deprecated note");
-    assert!(note.as_str().unwrap().starts_with(old.0), "{note}");
-    assert!(new_result.get("deprecated").is_none(), "{new_result}");
-    (old_result, new_result)
-}
-
-/// Drop what differs between two runs of the same work.
-fn without_timings(mut value: Value) -> Value {
-    match &mut value {
-        Value::Object(map) => {
-            map.retain(|key, _| {
-                !(key.contains("Time") || key.ends_with("_ms") || key.ends_with(" Blocks"))
-                    || key == "statement_timeout_ms"
-            });
-            for v in map.values_mut() {
-                *v = without_timings(v.take());
-            }
-        }
-        Value::Array(items) => {
-            for v in items.iter_mut() {
-                *v = without_timings(v.take());
-            }
-        }
-        _ => {}
-    }
-    value
 }
 
 /// `{columns, rows}` back to one object per row.
@@ -85,33 +238,83 @@ fn records(table: &Value) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn search_schema_matches_inspect_or_search() {
+async fn removed_names_change_nothing() {
     let Some(env) = env().await else { return };
-    let (old, new) = pair(
-        &env,
-        ("search_schema", json!({ "query": "users" })),
-        (
-            "inspect_or_search",
-            json!({ "query": "users", "include_columns": false, "limit_objects": 10 }),
-        ),
-    )
-    .await;
-    let hits = |rows: Vec<Value>| -> Vec<(Value, Value, Value)> {
-        let mut hits: Vec<_> = rows
-            .iter()
-            .map(|r| (r["ref"].clone(), r["kind"].clone(), r["score"].clone()))
-            .collect();
-        // Equal scores come in no fixed order.
-        hits.sort_by_key(|hit| hit.0.to_string());
-        hits
+    let params = nexql_conn::params_from_url(&env.url).unwrap();
+    let client = nexql_conn::connect_once(&params).await.unwrap();
+    let config = env.config_dir.path().join("config.toml");
+    let indexed_at = ok(&env, "get_index_status", json!({})).await["indexedAt"].clone();
+    let connections = ok(&env, "list_connections", json!({})).await;
+
+    // Arguments with which the old tools would have done their work.
+    let args = |name: &str| match name {
+        "create_index_concurrently" => json!({
+            "sql": "CREATE INDEX CONCURRENTLY renamed_idx ON public.users (email)",
+            "approved_by_user": true,
+        }),
+        "setup_connection" => json!({
+            "name": "by_setup", "host": params.host, "port": params.port,
+            "dbname": params.dbname, "user": params.user, "sslmode": "disable",
+        }),
+        "import_profile" => json!({ "content": "[profiles.imported]\nhost = \"h\"\n" }),
+        "rebuild_index" => json!({ "depth": "shallow" }),
+        _ => json!({ "sql": "SELECT 1", "query": "users" }),
     };
-    let old = hits(records(&old));
-    assert!(!old.is_empty());
-    assert_eq!(old, hits(records(&new["matches"])));
+    for (name, replacement) in removed() {
+        let out = env.router.call(name, args(name)).await;
+        assert_renamed(&out, name, &replacement);
+        let request = env.router.session().new_request_session().await;
+        let router = env.router.for_session(request);
+        for connection in [None, Some("default"), Some("nowhere")] {
+            let mut args = args(name);
+            if let Some(id) = connection {
+                args["connection_id"] = json!(id);
+            }
+            let out = router.call_stateless(name, args).await;
+            assert_renamed(&out, name, &replacement);
+        }
+    }
+
+    let rows = client
+        .query(
+            "SELECT 1 FROM pg_indexes WHERE indexname = 'renamed_idx'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(rows.is_empty(), "an index was created");
+    assert!(!config.exists(), "a profile was saved");
+    assert_eq!(
+        ok(&env, "list_connections", json!({})).await,
+        connections,
+        "a connection was added"
+    );
+    assert_eq!(
+        ok(&env, "get_index_status", json!({})).await["indexedAt"],
+        indexed_at,
+        "the index was rebuilt"
+    );
 }
 
 #[tokio::test]
-async fn find_unused_indexes_matches_index_usage() {
+async fn inspect_or_search_finds_names_without_columns() {
+    let Some(env) = env().await else { return };
+    let found = ok(
+        &env,
+        "inspect_or_search",
+        json!({ "query": "users", "include_columns": false, "limit_objects": 10 }),
+    )
+    .await;
+    let hits = records(&found["matches"]);
+    assert!(hits.iter().any(|h| h["ref"] == "public.users"), "{found}");
+    for hit in &hits {
+        assert!(hit["score"].is_number(), "{found}");
+        assert!(hit.get("columns").is_none(), "{found}");
+    }
+}
+
+#[tokio::test]
+async fn index_usage_lists_unused_indexes() {
     let Some(env) = env().await else { return };
     let params = nexql_conn::params_from_url(&env.url).unwrap();
     let client = nexql_conn::connect_once(&params).await.unwrap();
@@ -119,14 +322,10 @@ async fn find_unused_indexes_matches_index_usage() {
         .batch_execute("CREATE INDEX orders_total_idx ON public.orders (total)")
         .await
         .unwrap();
-    let (old, new) = pair(
-        &env,
-        ("find_unused_indexes", json!({})),
-        ("index_usage", json!({ "unused_only": true })),
-    )
-    .await;
-    assert_eq!(old, new);
-    assert_eq!(records(&new["indexes"]).len(), 1, "{new}");
+    let new = ok(&env, "index_usage", json!({ "unused_only": true })).await;
+    let indexes = records(&new["indexes"]);
+    assert_eq!(indexes.len(), 1, "{new}");
+    assert!(new["indexes"].to_string().contains("orders_total_idx"));
     let other = ok(
         &env,
         "index_usage",
@@ -137,162 +336,135 @@ async fn find_unused_indexes_matches_index_usage() {
 }
 
 #[tokio::test]
-async fn db_dashboard_matches_full_health_check() {
+async fn full_health_check_has_the_dashboard() {
     let Some(env) = env().await else { return };
-    let (old, new) = pair(
-        &env,
-        ("db_dashboard", json!({})),
-        ("db_health_check", json!({ "detail": "full" })),
-    )
-    .await;
-    let keys = |v: &Value| {
-        v.as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<BTreeSet<_>>()
-    };
-    assert_eq!(keys(&old), keys(&new));
-    // The other sections are live counters.
+    let report = ok(&env, "db_health_check", json!({ "detail": "full" })).await;
     for section in [
+        "db_info",
+        "connection_states",
         "top_tables",
         "object_counts",
+        "active_queries",
+        "blocking_locks",
         "max_connections",
         "extension_count",
+        "cache",
     ] {
-        assert_eq!(old[section], new[section], "{section}");
+        let value = &report[section];
+        assert!(!value.is_null() && value.get("error").is_none(), "{report}");
     }
+    assert!(!records(&report["top_tables"]).is_empty(), "{report}");
 }
 
 #[tokio::test]
-async fn deep_plan_analysis_matches_deep_explain() {
+async fn deep_explain_runs_the_query_only_when_asked() {
     let Some(env) = env().await else { return };
     let sql = "SELECT * FROM public.users WHERE id = 1";
     for analyze in [false, true] {
-        let (old, new) = pair(
+        let plan = ok(
             &env,
-            (
-                "deep_plan_analysis",
-                json!({ "sql": sql, "analyze": analyze }),
-            ),
-            (
-                "explain_query",
-                json!({ "sql": sql, "deep": true, "analyze": analyze }),
-            ),
+            "explain_query",
+            json!({ "sql": sql, "deep": true, "analyze": analyze }),
         )
         .await;
-        assert_eq!(new["analyzed"], analyze);
-        if analyze {
-            assert_eq!(
-                old["metrics"]["sequentialScans"],
-                new["metrics"]["sequentialScans"]
-            );
-            assert!(new["deep"].is_object());
-        } else {
-            assert_eq!(without_timings(old), without_timings(new));
-        }
+        assert_eq!(plan["analyzed"], analyze);
+        assert!(plan["deep"].is_object(), "{plan}");
+        assert!(plan["metrics"].is_object(), "{plan}");
     }
 }
 
 #[tokio::test]
-async fn auto_tune_query_matches_suggest_indexes_with_sql() {
+async fn suggest_indexes_with_sql_tunes_the_query() {
     let Some(env) = env().await else { return };
     let sql = "SELECT g FROM generate_series(1, 3) g";
-    let (old, new) = pair(
+    let tuned = ok(
         &env,
-        ("auto_tune_query", json!({ "sql": sql })),
-        ("suggest_indexes", json!({ "sql": sql, "analyze": true })),
+        "suggest_indexes",
+        json!({ "sql": sql, "analyze": true }),
     )
     .await;
-    assert_eq!(new["target_query"], old["target_query"]);
-    assert_eq!(new["deep_plan_analysis"]["analyzed"], true);
-    assert_eq!(
-        without_timings(old["deep_plan_analysis"]["deep"].clone())
-            .as_object()
-            .map(|o| o.len()),
-        without_timings(new["deep_plan_analysis"]["deep"].clone())
-            .as_object()
-            .map(|o| o.len()),
+    assert_eq!(tuned["target_query"], sql);
+    assert_eq!(tuned["deep_plan_analysis"]["analyzed"], true);
+    assert!(tuned["deep_plan_analysis"]["deep"].is_object(), "{tuned}");
+    for key in ["high_seq_scan_tables", "unindexed_fk_columns"] {
+        assert!(tuned.get(key).is_some(), "{key}: {tuned}");
+    }
+    assert!(
+        tuned["tuning_summary"].as_str().unwrap().contains("ms."),
+        "{tuned}"
     );
-    // Everything the old tool listed as suggestions is in the new result.
-    for (key, value) in old["index_suggestions"].as_object().unwrap() {
-        if ["connectionId", "database"].contains(&key.as_str()) {
-            continue;
-        }
-        assert_eq!(
-            without_timings(new[key].clone()),
-            without_timings(value.clone()),
-            "{key}"
-        );
-    }
-    let summary = |v: &Value| {
-        let text = v["tuning_summary"].as_str().unwrap().to_owned();
-        text.split_once("ms. ")
-            .map(|(_, rest)| rest.to_owned())
-            .unwrap_or(text)
-    };
-    assert_eq!(summary(&old), summary(&new));
 }
 
 #[tokio::test]
-async fn generate_migration_matches_schema_diff_output() {
+async fn schema_diff_writes_the_migration() {
     let Some(env) = env().await else { return };
-    let args = json!({ "sourceSchema": "public", "targetSchema": "staging" });
-    let mut with_output = args.clone();
-    with_output["output"] = json!("migration");
-    let (old, new) = pair(
+    let migration = ok(
         &env,
-        ("generate_migration", args),
-        ("schema_diff", with_output),
+        "schema_diff",
+        json!({ "sourceSchema": "public", "targetSchema": "staging", "output": "migration" }),
     )
     .await;
-    assert_eq!(old, new);
+    assert!(
+        migration["statementCount"].as_u64().unwrap() > 0,
+        "{migration}"
+    );
+    assert!(
+        migration["sql"].as_str().unwrap().contains("orders"),
+        "{migration}"
+    );
 }
 
 #[tokio::test]
-async fn list_extensions_matches_server_settings_include() {
+async fn server_settings_includes_extensions() {
     let Some(env) = env().await else { return };
-    let (old, new) = pair(
+    let settings = ok(
         &env,
-        ("list_extensions", json!({})),
-        ("server_settings", json!({ "include": ["extensions"] })),
+        "server_settings",
+        json!({ "include": ["extensions"] }),
     )
     .await;
-    let found = records(&new["extensions"]);
-    assert!(!found.is_empty());
-    assert_eq!(records(&old), found);
+    assert!(!records(&settings["extensions"]).is_empty(), "{settings}");
 }
 
 #[tokio::test]
-async fn rebuild_index_matches_full_refresh() {
+async fn refresh_index_rebuilds_in_full() {
     let Some(env) = env().await else { return };
-    let (old, new) = pair(
+    let built = ok(
         &env,
-        ("rebuild_index", json!({ "depth": "shallow" })),
-        ("refresh_index", json!({ "full": true, "depth": "shallow" })),
+        "refresh_index",
+        json!({ "full": true, "depth": "shallow" }),
     )
     .await;
-    assert_eq!(without_timings(old), without_timings(new));
+    assert_eq!(built["status"], "completed", "{built}");
+    assert!(built["counts"]["tables"].as_u64().unwrap() > 0, "{built}");
 }
 
 #[tokio::test]
-async fn create_index_concurrently_matches_apply_ddl() {
+async fn apply_ddl_creates_an_index_concurrently() {
     let Some(env) = env().await else { return };
-    let call = |name: &str| {
+    let applied = ok(
+        &env,
+        "apply_ddl",
         json!({
-            "sql": format!("CREATE INDEX CONCURRENTLY {name} ON public.users (email)"),
+            "sql": "CREATE INDEX CONCURRENTLY users_email_a ON public.users (email)",
             "approved_by_user": true
-        })
-    };
-    let (old, new) = pair(
-        &env,
-        ("create_index_concurrently", call("users_email_a")),
-        ("apply_ddl", call("users_email_b")),
+        }),
     )
     .await;
-    for (key, value) in old.as_object().unwrap() {
-        assert_eq!(&new[key], value, "{key}");
-    }
+    assert!(
+        applied["note"].as_str().unwrap().contains("CONCURRENTLY"),
+        "{applied}"
+    );
+    let params = nexql_conn::params_from_url(&env.url).unwrap();
+    let client = nexql_conn::connect_once(&params).await.unwrap();
+    let rows = client
+        .query(
+            "SELECT 1 FROM pg_indexes WHERE indexname = 'users_email_a'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
 }
 
 /// Submits an empty password as soon as the page would open.
@@ -312,22 +484,21 @@ impl PasswordPage for FilledPage {
 }
 
 #[tokio::test]
-async fn setup_connection_and_add_database_end_in_the_same_connection() {
+async fn add_database_ends_in_a_connection() {
     let Some(env) = env().await else { return };
     let page = Arc::new(FilledPage(Mutex::new(None)));
     env.router.session().set_password_page(page.clone());
     let params = nexql_conn::params_from_url(&env.url).unwrap();
-    let details = |name: &str| {
+    let added = ok(
+        &env,
+        "add_database",
         json!({
-            "name": name, "host": params.host, "port": params.port,
+            "name": "by_add", "host": params.host, "port": params.port,
             "dbname": params.dbname, "user": params.user, "sslmode": "disable"
-        })
-    };
-    let old = ok(&env, "setup_connection", details("by_setup")).await;
-    assert_eq!(old["status"], "configured", "{old}");
-    assert!(old["deprecated"].as_str().unwrap().contains("add_database"));
-    let new = ok(&env, "add_database", details("by_add")).await;
-    assert_eq!(new["status"], "waiting_for_user", "{new}");
+        }),
+    )
+    .await;
+    assert_eq!(added["status"], "waiting_for_user", "{added}");
     let submitted = page.0.lock().unwrap().take().expect("page opened");
     submitted.await.unwrap().expect("connected");
 
@@ -336,5 +507,5 @@ async fn setup_connection_and_add_database_end_in_the_same_connection() {
         let c = connections.iter().find(|c| c["id"] == id).expect(id);
         (c["host"].clone(), c["port"].clone(), c["database"].clone())
     };
-    assert_eq!(place("by_setup"), place("by_add"));
+    assert_eq!(place("default"), place("by_add"));
 }

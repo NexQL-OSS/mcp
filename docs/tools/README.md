@@ -1,4 +1,4 @@
-Active catalog (56 tools across Schema, Query, Context, Perf, Write, Admin, and Meta):
+Active catalog (44 tools across Schema, Query, Context, Perf, Write, Admin, and Meta):
 
 nexql-mcp is a standalone Postgres MCP server: schema-aware SQL exploration, query
 tuning, index/DDL safety, and live database diagnostics for an LLM agent talking to
@@ -28,7 +28,7 @@ connection may do:
   `inspect_or_search`, `describe_object`, `get_join_path`, `run_select`,
   `explain_query`, `list_connections`, `switch_connection`, `add_database`,
   `discover_tools`, `execute_sql`, `get_ddl`
-- `query` (default, 23 tools): discovery and read-only queries
+- `query` (default, 21 tools): discovery and read-only queries
 - `dba`: monitoring and maintenance
 - `meta`: discovery plus `discover_tools`
 - `full`: every tool
@@ -36,36 +36,16 @@ connection may do:
 Every tool has a `title`, the four MCP hints, and an `outputSchema` for its
 `structuredContent`.
 
-## Replaced names
-
-These names still work and stay listed. Their results carry `deprecated`, a
-sentence with the new call.
-
-| Old | New |
-|-----|-----|
-| `search_schema` | `inspect_or_search` |
-| `find_unused_indexes` | `index_usage` with `unused_only: true` (`table` optional) |
-| `db_dashboard` | `db_health_check` with `detail: "full"` |
-| `deep_plan_analysis` | `explain_query` with `deep: true`, and `analyze: true` to run the query |
-| `auto_tune_query` | `suggest_indexes` with `sql` and `analyze: true` |
-| `generate_migration` | `schema_diff` with `output: "migration"` |
-| `list_extensions` | `server_settings` with `include: ["extensions"]` |
-| `rebuild_index` | `refresh_index` with `full: true`, `depth` |
-| `create_index_concurrently` | `apply_ddl` |
-| `setup_connection` | `add_database` |
-| `export_profile` | `nexql-mcp profile export --format full` (or `project`) |
-| `import_profile` | `nexql-mcp profile import <file>` |
-
 ## Tool categories
 
-- **Schema:** `search_schema`, `inspect_or_search`, `search_all_databases`, `describe_object`, `get_join_path`, `sample_values`, `get_ddl`, `list_schemas`, `list_objects`, `list_databases`, `list_extensions`, `find_missing_fks`, `list_roles`, `schema_diff`, `generate_migration`, `resolve_target`, `orient`
-- **Query:** `run_select`, `explain_query`, `export_query`, `deep_plan_analysis`, `auto_tune_query`
-- **Context:** `list_connections`, `get_current_context`, `switch_connection`, `set_approval_mode`, `get_index_status`, `server_settings`, `db_dashboard`
-- **Perf:** `table_stats`, `index_usage`, `list_running_queries`, `find_blocking_locks`, `slow_queries`, `db_health_check`, `suggest_indexes`, `find_unused_indexes`, `bloat_report`
+- **Schema:** `inspect_or_search`, `search_all_databases`, `describe_object`, `get_join_path`, `sample_values`, `get_ddl`, `list_schemas`, `list_objects`, `list_databases`, `find_missing_fks`, `list_roles`, `schema_diff`, `resolve_target`, `orient`
+- **Query:** `run_select`, `explain_query`, `export_query`
+- **Context:** `list_connections`, `get_current_context`, `switch_connection`, `set_approval_mode`, `get_index_status`, `server_settings`
+- **Perf:** `table_stats`, `index_usage`, `list_running_queries`, `find_blocking_locks`, `slow_queries`, `db_health_check`, `suggest_indexes`, `bloat_report`
 - **Write (Write+):** `execute_sql`, `edit_row`, `import_data`, `check_ddl_safety`
-- **Admin:** `apply_ddl`, `create_index_concurrently`, `run_maintenance`, `terminate_query`
-- **Index maintenance:** `rebuild_index`, `refresh_index`
-- **Connection setup:** `add_database` (the user types the password on a one-time local page, never in chat), `setup_connection`, `save_profile`, `test_profile`, `export_profile`, `import_profile`
+- **Admin:** `apply_ddl`, `run_maintenance`, `terminate_query`
+- **Index maintenance:** `refresh_index`
+- **Connection setup:** `add_database` (the user types the password on a one-time local page, never in chat), `save_profile`, `test_profile`
 - **Meta:** `discover_tools` (lazy tool activation for the `meta` tool profile), `run_doctor`
 
 ## Approval instead of refusal
@@ -106,6 +86,7 @@ A failed call has `isError: true` and, in `structuredContent`, `error` (for peop
 | `access_denied` | A schema or table the profile denies |
 | `approval_required` | Needs a person's approval, and this client could not ask for it |
 | `approval_declined` | The person said no, or did not answer |
+| `tool_renamed` | A name removed in 1.0; `replacement` has the new call. Nothing ran |
 | `connection_failed`, `index_missing` | No database, or no schema index yet |
 | `postgres_error` | PostgreSQL reported it; `sqlstate` has its code |
 | `timeout`, `cancelled` | Stopped by the time limit, or by the client |
@@ -127,7 +108,6 @@ A `run_select` or `explain_query` result over 20,000 characters has rows left ou
 | `edit_row` | Parameterized insert/update/delete by PK columns; asks |
 | `import_data` | Batched INSERT from JSON `rows` array; asks |
 | `apply_ddl` | DDL, including CREATE/DROP DATABASE (autocommit). The prompt includes `check_ddl_safety`'s findings. `confirm_destructive` is the older name of `approved_by_user`. `timeout_ms` may raise the statement timeout — see [docs/bulk-operations.md](../bulk-operations.md) |
-| `create_index_concurrently` | **No transaction** — `CREATE INDEX CONCURRENTLY` only; asks |
 | `run_maintenance` | **No transaction** — `VACUUM` / `ANALYZE` / `REINDEX`; asks |
 | `terminate_query` | `pg_cancel_backend` or `pg_terminate_backend` by pid; asks, and a superuser's backend always asks. Refuses only its own session |
 | `set_approval_mode` | `prompt`, `auto` or `turbo`. Auto/turbo asks the user once for the session |
@@ -137,8 +117,28 @@ A `run_select` or `explain_query` result over 20,000 characters has rows left ou
 | Tool | Approach |
 |------|----------|
 | `suggest_indexes` | High seq-scan tables (`pg_stat_user_tables`) + unindexed FK columns; optional `pg_stat_statements` slow queries; optional `sql` → EXPLAIN plan heuristics |
-| `find_unused_indexes` | `pg_stat_user_indexes` where `idx_scan = 0`, excluding PK / UNIQUE / constraint-backed indexes |
+| `index_usage` with `unused_only: true` | `pg_stat_user_indexes` where `idx_scan = 0`, excluding PK / UNIQUE / constraint-backed indexes |
 | `bloat_report` | Simplified dead-tuple ratio from `pg_stat_user_tables` (`method: dead_tuple_ratio`) — not physical page bloat |
 | `find_missing_fks` | Prefer schema-index join-graph `inferred` edges; catalog fallback: `*_id` columns without FK matching a single-column PK |
 
 Schemas ported from `ToolSpec.ts` (Phase 4) plus the four free advisory tools above.
+
+## Renamed in 1.0
+
+These names are gone. They are not listed and do not run. Calling one returns the
+code `tool_renamed`, with the new call in `replacement`.
+
+| Old name | New call |
+|-----|-----|
+| `search_schema` | `inspect_or_search` |
+| `find_unused_indexes` | `index_usage` with `unused_only: true` (`table` optional) |
+| `db_dashboard` | `db_health_check` with `detail: "full"` |
+| `deep_plan_analysis` | `explain_query` with `deep: true`, and `analyze: true` to run the query |
+| `auto_tune_query` | `suggest_indexes` with `sql` and `analyze: true` |
+| `generate_migration` | `schema_diff` with `output: "migration"` |
+| `list_extensions` | `server_settings` with `include: ["extensions"]` |
+| `rebuild_index` | `refresh_index` with `full: true`, `depth` |
+| `create_index_concurrently` | `apply_ddl` |
+| `setup_connection` | `add_database` |
+| `export_profile` | `nexql-mcp profile export --format full` (or `project`) |
+| `import_profile` | `nexql-mcp profile import <file>` |

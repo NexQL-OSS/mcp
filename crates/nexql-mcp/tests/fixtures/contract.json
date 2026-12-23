@@ -1612,6 +1612,7 @@
       "postgres_error",
       "sql_rejected",
       "timeout",
+      "tool_renamed",
       "unknown_tool"
     ]
   },
@@ -1625,7 +1626,6 @@
   ],
   "tools": {
     "add_database": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": false,
@@ -1647,7 +1647,7 @@
           "port": {
             "type": "number"
           },
-          "setupId": {
+          "setup_id": {
             "type": "string"
           },
           "sslmode": {
@@ -1675,9 +1675,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -1716,14 +1713,13 @@
         "host",
         "name",
         "port",
-        "setupId",
+        "setup_id",
         "sslmode",
         "url",
         "user"
       ]
     },
     "apply_ddl": {
-      "deprecated": false,
       "hints": {
         "destructive": true,
         "idempotent": false,
@@ -1734,9 +1730,6 @@
         "additionalProperties": false,
         "properties": {
           "approved_by_user": {
-            "type": "boolean"
-          },
-          "confirm_destructive": {
             "type": "boolean"
           },
           "dry_run": {
@@ -1773,9 +1766,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "dry_run": {
@@ -1821,7 +1811,6 @@
       ],
       "stateless_arguments": [
         "approved_by_user",
-        "confirm_destructive",
         "connection_id",
         "database",
         "dry_run",
@@ -1829,84 +1818,7 @@
         "timeout_ms"
       ]
     },
-    "auto_tune_query": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": true,
-        "open_world": true,
-        "read_only": true
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "sql": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "sql"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deep_plan_analysis": {
-            "type": "object"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "index_suggestions": {
-            "type": "object"
-          },
-          "suggestions_error": {
-            "type": "string"
-          },
-          "target_query": {
-            "type": "string"
-          },
-          "tuning_summary": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "accessMode",
-          "connectionId",
-          "database",
-          "deep_plan_analysis",
-          "index_suggestions",
-          "target_query",
-          "tuning_summary"
-        ],
-        "type": "object"
-      },
-      "required": [
-        "sql"
-      ],
-      "stateless_arguments": [
-        "connection_id",
-        "database",
-        "sql"
-      ]
-    },
     "bloat_report": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -1935,9 +1847,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -1998,7 +1907,6 @@
       ]
     },
     "check_ddl_safety": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -2029,9 +1937,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -2105,154 +2010,7 @@
         "ddl"
       ]
     },
-    "create_index_concurrently": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": false,
-        "open_world": true,
-        "read_only": false
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "approved_by_user": {
-            "type": "boolean"
-          },
-          "sql": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "sql"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "indexStale": {
-            "type": "boolean"
-          },
-          "note": {
-            "type": "string"
-          },
-          "rows": {
-            "type": "array"
-          },
-          "rows_affected": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "accessMode",
-          "connectionId",
-          "database",
-          "indexStale",
-          "note",
-          "rows",
-          "rows_affected"
-        ],
-        "type": "object"
-      },
-      "required": [
-        "sql"
-      ],
-      "stateless_arguments": [
-        "approved_by_user",
-        "connection_id",
-        "database",
-        "sql"
-      ]
-    },
-    "db_dashboard": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": true,
-        "open_world": true,
-        "read_only": true
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "active_queries": {},
-          "blocking_locks": {},
-          "cache": {},
-          "connectionId": {
-            "type": "string"
-          },
-          "connection_states": {},
-          "database": {
-            "type": "string"
-          },
-          "db_info": {},
-          "deprecated": {
-            "type": "string"
-          },
-          "extension_count": {},
-          "freshness": {
-            "type": "object"
-          },
-          "max_connections": {},
-          "object_counts": {},
-          "top_tables": {}
-        },
-        "required": [
-          "accessMode",
-          "active_queries",
-          "blocking_locks",
-          "cache",
-          "connectionId",
-          "connection_states",
-          "database",
-          "db_info",
-          "extension_count",
-          "max_connections",
-          "object_counts",
-          "top_tables"
-        ],
-        "type": "object"
-      },
-      "required": [],
-      "stateless_arguments": [
-        "connection_id",
-        "database"
-      ]
-    },
     "db_health_check": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -2334,9 +2092,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           }
@@ -2355,81 +2110,7 @@
         "detail"
       ]
     },
-    "deep_plan_analysis": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": true,
-        "open_world": true,
-        "read_only": true
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "analyze": {
-            "type": "boolean"
-          },
-          "sql": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "sql"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "analyzed": {
-            "type": "boolean"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deep": {
-            "type": "object"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "metrics": {},
-          "plan": {}
-        },
-        "required": [
-          "accessMode",
-          "analyzed",
-          "connectionId",
-          "database",
-          "deep",
-          "metrics",
-          "plan"
-        ],
-        "type": "object"
-      },
-      "required": [
-        "sql"
-      ],
-      "stateless_arguments": [
-        "analyze",
-        "connection_id",
-        "database",
-        "sql"
-      ]
-    },
     "describe_object": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -2439,7 +2120,7 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "connectionId": {
+          "connection_id": {
             "type": "string"
           },
           "database": {
@@ -2508,9 +2189,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -2539,7 +2217,6 @@
       ]
     },
     "discover_tools": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -2575,9 +2252,6 @@
             "type": "integer"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -2634,7 +2308,6 @@
       ]
     },
     "edit_row": {
-      "deprecated": false,
       "hints": {
         "destructive": true,
         "idempotent": false,
@@ -2764,9 +2437,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "diff": {
             "anyOf": [
               {
@@ -2852,7 +2522,6 @@
       ]
     },
     "execute_sql": {
-      "deprecated": false,
       "hints": {
         "destructive": true,
         "idempotent": false,
@@ -2972,9 +2641,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "dry_run": {
             "type": "boolean"
           },
@@ -3023,7 +2689,6 @@
       ]
     },
     "explain_query": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -3036,7 +2701,7 @@
           "analyze": {
             "type": "boolean"
           },
-          "connectionId": {
+          "connection_id": {
             "type": "string"
           },
           "database": {
@@ -3124,9 +2789,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -3155,74 +2817,7 @@
         "sql"
       ]
     },
-    "export_profile": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": true,
-        "open_world": false,
-        "read_only": true
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "format": {
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "content": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "filename": {
-            "type": "string"
-          },
-          "format": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "profileCount": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "content",
-          "description",
-          "format"
-        ],
-        "type": "object"
-      },
-      "required": [],
-      "stateless_arguments": [
-        "format"
-      ]
-    },
     "export_query": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -3270,9 +2865,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "format": {
             "type": "string"
           },
@@ -3315,7 +2907,6 @@
       ]
     },
     "find_blocking_locks": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -3380,9 +2971,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           }
@@ -3401,7 +2989,6 @@
       ]
     },
     "find_missing_fks": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -3466,9 +3053,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -3492,185 +3076,7 @@
         "limit"
       ]
     },
-    "find_unused_indexes": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": true,
-        "open_world": true,
-        "read_only": true
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "limit": {
-            "type": "number"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "hint": {
-            "type": "string"
-          },
-          "indexes": {
-            "anyOf": [
-              {
-                "properties": {
-                  "allNullColumns": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "columns": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "rows": {
-                    "items": {
-                      "type": "array"
-                    },
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "columns",
-                  "rows"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "array"
-              }
-            ]
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "accessMode",
-          "connectionId",
-          "database",
-          "indexes"
-        ],
-        "type": "object"
-      },
-      "required": [],
-      "stateless_arguments": [
-        "connection_id",
-        "database",
-        "limit"
-      ]
-    },
-    "generate_migration": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": true,
-        "open_world": true,
-        "read_only": true
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "sourceSchema": {
-            "type": "string"
-          },
-          "targetSchema": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "sourceSchema",
-          "targetSchema"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "hint": {
-            "type": "string"
-          },
-          "sourceSchema": {
-            "type": "string"
-          },
-          "sql": {
-            "type": "string"
-          },
-          "statementCount": {
-            "type": "integer"
-          },
-          "targetSchema": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "accessMode",
-          "connectionId",
-          "database",
-          "hint",
-          "sourceSchema",
-          "sql",
-          "statementCount",
-          "targetSchema"
-        ],
-        "type": "object"
-      },
-      "required": [
-        "sourceSchema",
-        "targetSchema"
-      ],
-      "stateless_arguments": [
-        "connection_id",
-        "database",
-        "sourceSchema",
-        "targetSchema"
-      ]
-    },
     "get_current_context": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -3709,9 +3115,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -3740,7 +3143,6 @@
       "stateless_arguments": []
     },
     "get_ddl": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -3750,7 +3152,7 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "connectionId": {
+          "connection_id": {
             "type": "string"
           },
           "database": {
@@ -3921,9 +3323,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           }
@@ -3946,7 +3345,6 @@
       ]
     },
     "get_index_status": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -3974,9 +3372,6 @@
             "type": "object"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "drift": {
@@ -4021,7 +3416,6 @@
       ]
     },
     "get_join_path": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -4058,9 +3452,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -4094,7 +3485,6 @@
       ]
     },
     "import_data": {
-      "deprecated": false,
       "hints": {
         "destructive": true,
         "idempotent": false,
@@ -4153,9 +3543,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -4189,88 +3576,7 @@
         "table"
       ]
     },
-    "import_profile": {
-      "deprecated": true,
-      "hints": {
-        "destructive": true,
-        "idempotent": true,
-        "open_world": false,
-        "read_only": false
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "content": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "backup": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "configPath": {
-            "type": "string"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "imported_profiles": {
-            "type": "integer"
-          },
-          "profiles": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "sessionReloaded": {
-            "type": "boolean"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "configPath",
-          "imported_profiles",
-          "profiles",
-          "status"
-        ],
-        "type": "object"
-      },
-      "required": [],
-      "stateless_arguments": [
-        "content",
-        "path"
-      ]
-    },
     "index_usage": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -4378,9 +3684,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           }
@@ -4402,7 +3705,6 @@
       ]
     },
     "inspect_or_search": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -4439,9 +3741,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -4506,7 +3805,6 @@
       ]
     },
     "list_connections": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -4545,9 +3843,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -4564,7 +3859,6 @@
       "stateless_arguments": []
     },
     "list_databases": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -4574,7 +3868,7 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "connectionId": {
+          "connection_id": {
             "type": "string"
           }
         },
@@ -4605,9 +3899,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -4630,72 +3921,7 @@
         "connection_id"
       ]
     },
-    "list_extensions": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": true,
-        "open_world": true,
-        "read_only": true
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "allNullColumns": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "columns": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "rows": {
-            "type": "array"
-          }
-        },
-        "required": [
-          "accessMode",
-          "connectionId",
-          "database",
-          "rows"
-        ],
-        "type": "object"
-      },
-      "required": [],
-      "stateless_arguments": [
-        "connection_id",
-        "database"
-      ]
-    },
     "list_objects": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -4705,7 +3931,7 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "connectionId": {
+          "connection_id": {
             "type": "string"
           },
           "database": {
@@ -4750,9 +3976,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -4778,7 +4001,6 @@
       ]
     },
     "list_roles": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -4951,9 +4173,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           }
@@ -4973,7 +4192,6 @@
       ]
     },
     "list_running_queries": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -5010,9 +4228,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -5037,7 +4252,6 @@
       ]
     },
     "list_schemas": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -5076,9 +4290,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -5101,7 +4312,6 @@
       ]
     },
     "orient": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -5130,9 +4340,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "enums": {
@@ -5181,81 +4388,7 @@
         "focus"
       ]
     },
-    "rebuild_index": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": true,
-        "open_world": true,
-        "read_only": false
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "depth": {
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "build_ms": {
-            "type": "integer"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "connection_id": {
-            "type": "string"
-          },
-          "counts": {
-            "type": "object"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "schema_fingerprint": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "accessMode",
-          "build_ms",
-          "connectionId",
-          "connection_id",
-          "counts",
-          "database",
-          "schema_fingerprint",
-          "status"
-        ],
-        "type": "object"
-      },
-      "required": [],
-      "stateless_arguments": [
-        "connection_id",
-        "database",
-        "depth"
-      ]
-    },
     "refresh_index": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -5298,9 +4431,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -5332,7 +4462,6 @@
       ]
     },
     "resolve_target": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -5345,7 +4474,7 @@
           "hint": {
             "type": "string"
           },
-          "objectHint": {
+          "object_hint": {
             "type": "string"
           }
         },
@@ -5442,9 +4571,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           }
@@ -5459,11 +4585,10 @@
       "required": [],
       "stateless_arguments": [
         "hint",
-        "objectHint"
+        "object_hint"
       ]
     },
     "run_doctor": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -5494,9 +4619,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -5561,7 +4683,6 @@
       ]
     },
     "run_maintenance": {
-      "deprecated": false,
       "hints": {
         "destructive": true,
         "idempotent": false,
@@ -5612,9 +4733,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -5655,7 +4773,6 @@
       ]
     },
     "run_select": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -5665,7 +4782,7 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "connectionId": {
+          "connection_id": {
             "type": "string"
           },
           "count": {
@@ -5809,9 +4926,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "format": {
             "type": "string"
           },
@@ -5869,7 +4983,6 @@
       ]
     },
     "sample_values": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -5904,9 +5017,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -5948,7 +5058,6 @@
       ]
     },
     "save_profile": {
-      "deprecated": false,
       "hints": {
         "destructive": true,
         "idempotent": true,
@@ -6023,9 +5132,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -6066,7 +5172,6 @@
       ]
     },
     "schema_diff": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -6079,16 +5184,16 @@
           "output": {
             "type": "string"
           },
-          "sourceSchema": {
+          "source_schema": {
             "type": "string"
           },
-          "targetSchema": {
+          "target_schema": {
             "type": "string"
           }
         },
         "required": [
-          "sourceSchema",
-          "targetSchema"
+          "source_schema",
+          "target_schema"
         ],
         "type": "object"
       },
@@ -6181,9 +5286,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -6204,19 +5306,18 @@
         "type": "object"
       },
       "required": [
-        "sourceSchema",
-        "targetSchema"
+        "source_schema",
+        "target_schema"
       ],
       "stateless_arguments": [
         "connection_id",
         "database",
         "output",
-        "sourceSchema",
-        "targetSchema"
+        "source_schema",
+        "target_schema"
       ]
     },
     "search_all_databases": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -6253,9 +5354,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -6389,81 +5487,7 @@
         "query"
       ]
     },
-    "search_schema": {
-      "deprecated": true,
-      "hints": {
-        "destructive": false,
-        "idempotent": true,
-        "open_world": true,
-        "read_only": true
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "query": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "allNullColumns": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "columns": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "rows": {
-            "type": "array"
-          }
-        },
-        "required": [
-          "accessMode",
-          "connectionId",
-          "database",
-          "rows"
-        ],
-        "type": "object"
-      },
-      "required": [
-        "query"
-      ],
-      "stateless_arguments": [
-        "connection_id",
-        "database",
-        "query"
-      ]
-    },
     "server_settings": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -6510,9 +5534,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "extensions": {
@@ -6572,7 +5593,6 @@
       ]
     },
     "set_approval_mode": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -6608,9 +5628,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -6629,144 +5646,7 @@
       ],
       "stateless_arguments": null
     },
-    "setup_connection": {
-      "deprecated": true,
-      "hints": {
-        "destructive": true,
-        "idempotent": true,
-        "open_world": true,
-        "read_only": false
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "dbname": {
-            "type": "string"
-          },
-          "host": {
-            "type": "string"
-          },
-          "interactive": {
-            "type": "boolean"
-          },
-          "name": {
-            "type": "string"
-          },
-          "password": {
-            "type": "string"
-          },
-          "port": {
-            "type": "number"
-          },
-          "sslmode": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
-          "user": {
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "output_schema": {
-        "properties": {
-          "accessMode": {
-            "type": "string"
-          },
-          "accessNote": {
-            "type": "string"
-          },
-          "configPath": {
-            "type": "string"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "database": {
-            "type": "string"
-          },
-          "deprecated": {
-            "type": "string"
-          },
-          "detectedCandidates": {
-            "anyOf": [
-              {
-                "properties": {
-                  "allNullColumns": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "columns": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "rows": {
-                    "items": {
-                      "type": "array"
-                    },
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "columns",
-                  "rows"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "array"
-              }
-            ]
-          },
-          "error": {
-            "type": "string"
-          },
-          "freshness": {
-            "type": "object"
-          },
-          "message": {
-            "type": "string"
-          },
-          "missingFields": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "profileName": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "required": [],
-      "stateless_arguments": [
-        "dbname",
-        "host",
-        "interactive",
-        "name",
-        "password",
-        "port",
-        "sslmode",
-        "url",
-        "user"
-      ]
-    },
     "slow_queries": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -6835,9 +5715,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           }
@@ -6857,7 +5734,6 @@
       ]
     },
     "suggest_indexes": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -6927,9 +5803,6 @@
           "deep_plan_analysis": {
             "type": "object"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -6960,7 +5833,6 @@
       ]
     },
     "switch_connection": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -6970,7 +5842,7 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "connectionId": {
+          "connection_id": {
             "type": "string"
           },
           "database": {
@@ -7001,9 +5873,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "freshness": {
@@ -7039,7 +5908,6 @@
       ]
     },
     "table_stats": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -7049,7 +5917,7 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "connectionId": {
+          "connection_id": {
             "type": "string"
           },
           "database": {
@@ -7118,9 +5986,6 @@
           "database": {
             "type": "string"
           },
-          "deprecated": {
-            "type": "string"
-          },
           "freshness": {
             "type": "object"
           },
@@ -7151,7 +6016,6 @@
       ]
     },
     "terminate_query": {
-      "deprecated": false,
       "hints": {
         "destructive": true,
         "idempotent": false,
@@ -7188,9 +6052,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "force": {
@@ -7232,7 +6093,6 @@
       ]
     },
     "test_profile": {
-      "deprecated": false,
       "hints": {
         "destructive": false,
         "idempotent": true,
@@ -7282,9 +6142,6 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
-          },
-          "deprecated": {
             "type": "string"
           },
           "error": {

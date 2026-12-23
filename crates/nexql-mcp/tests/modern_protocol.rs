@@ -586,7 +586,7 @@ async fn the_tool_list_asks_for_the_connection() {
     let listed = client.modern("tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     let find = |name: &str| tools.iter().find(|t| t["name"] == name);
-    assert_eq!(tools.len(), 55);
+    assert_eq!(tools.len(), 43);
     assert!(find("set_approval_mode").is_none());
     for tool in tools {
         let properties = &tool["inputSchema"]["properties"];
@@ -604,4 +604,27 @@ async fn the_tool_list_asks_for_the_connection() {
     }
     let everywhere = &find("search_all_databases").unwrap()["inputSchema"]["properties"];
     assert!(everywhere.get("connection_id").is_none());
+}
+
+/// A removed name is answered with its replacement, not as an unknown tool.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_tool_name_says_what_to_call() {
+    let Some(env) = Env::new().await else {
+        eprintln!("skip: initdb/postgres unavailable");
+        return;
+    };
+    let (_server, mut http) = Http::start(&mut env.command());
+    let mut stdio = StdioClient::start(&mut env.command());
+    for client in [&mut http as &mut dyn Client, &mut stdio] {
+        for arguments in [json!({}), json!({"connection_id": "nowhere"})] {
+            let reply = client.tool("rebuild_index", arguments);
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            let result = &reply["result"]["structuredContent"];
+            assert_eq!(result["code"], "tool_renamed", "{reply}");
+            assert_eq!(
+                result["replacement"],
+                json!({"tool": "refresh_index", "arguments": {"full": true}})
+            );
+        }
+    }
 }

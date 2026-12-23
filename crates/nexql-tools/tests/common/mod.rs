@@ -224,16 +224,19 @@ pub async fn smoke_env() -> Option<SmokeEnv> {
     let router = Arc::new(ToolRouter::with_index_store(session, Some(store)));
 
     let build = router
-        .call("rebuild_index", serde_json::json!({ "depth": "shallow" }))
+        .call(
+            "refresh_index",
+            serde_json::json!({ "full": true, "depth": "shallow" }),
+        )
         .await;
     if build.is_error {
         if live_pg_required() {
             panic!(
-                "NEXQL_REQUIRE_LIVE_PG=1 but rebuild_index failed: {}",
+                "NEXQL_REQUIRE_LIVE_PG=1 but refresh_index failed: {}",
                 build.text
             );
         }
-        eprintln!("skip: rebuild_index failed: {}", build.text);
+        eprintln!("skip: refresh_index failed: {}", build.text);
         return None;
     }
 

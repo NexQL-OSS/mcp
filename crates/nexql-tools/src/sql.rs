@@ -359,7 +359,7 @@ LIMIT 20
     .trim()
 }
 
-pub fn list_extensions() -> &'static str {
+pub fn extensions() -> &'static str {
     r#"
 SELECT e.extname AS name,
        e.extversion AS version,
@@ -632,7 +632,7 @@ LIMIT {capped}
 /// Unused indexes: `idx_scan = 0`, excluding PK / UNIQUE / constraint-backed
 /// (matches Pro `DashboardData` unusedIndexes query).
 /// `table` must come from `parse_ref`, which limits it to identifier characters.
-pub fn find_unused_indexes(limit: u32, table: Option<(&str, &str)>) -> String {
+pub fn unused_indexes(limit: u32, table: Option<(&str, &str)>) -> String {
     let capped = clamp_report_limit(limit);
     let only = table.map_or_else(String::new, |(schema, name)| {
         format!("\n  AND s.schemaname = '{schema}' AND s.relname = '{name}'")

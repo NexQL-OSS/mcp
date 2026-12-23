@@ -9,6 +9,10 @@ pub enum ToolError {
     #[error("unknown tool: {0}")]
     Unknown(String),
 
+    /// A tool name removed in 1.0; nothing was run.
+    #[error("{}", .0.message())]
+    Renamed(&'static crate::registry::RenamedTool),
+
     #[error("invalid arguments: {0}")]
     InvalidArgs(String),
 
@@ -41,6 +45,8 @@ pub enum ToolError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
     UnknownTool,
+    /// A removed tool name; `replacement` says what to call instead.
+    ToolRenamed,
     InvalidArguments,
     /// The statement is of a kind, or calls a function, the tool does not run.
     SqlRejected,
@@ -64,6 +70,7 @@ impl ErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::UnknownTool => "unknown_tool",
+            Self::ToolRenamed => "tool_renamed",
             Self::InvalidArguments => "invalid_arguments",
             Self::SqlRejected => "sql_rejected",
             Self::AccessDenied => "access_denied",
@@ -93,6 +100,7 @@ impl ToolError {
         use nexql_policy::PolicyError;
         match self {
             Self::Unknown(_) => ErrorCode::UnknownTool,
+            Self::Renamed(_) => ErrorCode::ToolRenamed,
             Self::InvalidArgs(_) => ErrorCode::InvalidArguments,
             Self::Execution(_) => ErrorCode::ExecutionFailed,
             Self::Coded(code, _) => *code,

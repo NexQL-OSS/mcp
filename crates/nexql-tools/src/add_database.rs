@@ -144,7 +144,7 @@ fn status_json(id: &str, setup: &Setup) -> Value {
             "accessMode": "read",
             "serverVersion": server_version,
             "message": format!(
-                "The user connected \"{}\". Query it by passing connectionId \"{}\", or switch_connection to it.",
+                "The user connected \"{}\". Query it by passing connection_id \"{}\", or switch_connection to it.",
                 setup.name, setup.name
             ),
         }),
@@ -388,7 +388,7 @@ pub(crate) async fn add_database(
         "expiresInSeconds": opened.expires_in_secs,
         "terminalCommand": terminal,
         "message": format!(
-            "{how} Tell the user to check the details on it and type the password there, not in this chat. When they say they're done, call add_database with setupId to confirm. If they can't use the page, they can run terminalCommand in their own terminal instead, then restart nexql-mcp."
+            "{how} Tell the user to check the details on it and type the password there, not in this chat. When they say they're done, call add_database with setup_id to confirm. If they can't use the page, they can run terminalCommand in their own terminal instead, then restart nexql-mcp."
         ),
     })))
 }

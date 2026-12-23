@@ -12,7 +12,7 @@
 #   /usr/bin/time -v timeout 2 target/release/nexql-mcp postgres://… </dev/null
 #   # or: ps -o rss= -p <pid> while the server is idle on stdio
 #
-# search_schema p95 warm (<5 ms) deferred to criterion benches on a golden
+# inspect_or_search p95 warm (<5 ms) deferred to criterion benches on a golden
 # IndexStore fixture (no PG) — not part of this smoke script.
 #
 # Usage:
@@ -95,7 +95,7 @@ idle RSS: not measured by this script (needs a connected stdio server).
   product budget: <25 MB without candle embeddings resident
   local check: start the server against a real URL, then inspect RSS via
     /usr/bin/time -v …   or   ps -o rss= -p <pid>
-search_schema warm p95 (<5 ms): deferred to criterion benches on golden fixtures.
+inspect_or_search warm p95 (<5 ms): deferred to criterion benches on golden fixtures.
 EOF
 
 echo "perf_smoke: ok"

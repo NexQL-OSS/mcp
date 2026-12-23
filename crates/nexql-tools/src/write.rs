@@ -819,40 +819,6 @@ pub async fn apply_ddl(
 
 const CONCURRENT_INDEX_NOTE: &str = "CREATE INDEX CONCURRENTLY runs outside a transaction.";
 
-/// `CREATE INDEX CONCURRENTLY` — must run outside a transaction.
-pub async fn create_index_concurrently(
-    session: &Arc<ToolSession>,
-    sql: &str,
-    approved_by_user: bool,
-) -> Result<ToolOutcome, ToolError> {
-    if !is_concurrent_index(sql)? {
-        return Err(ToolError::InvalidArgs(
-            "sql must be one CREATE INDEX CONCURRENTLY statement".into(),
-        ));
-    }
-    let assessment = nexql_policy::assess_sql(sql)?;
-    let mut request =
-        ApprovalRequest::from_assessment("create an index concurrently", sql, &assessment);
-    request.check_tables(&session.filter(), &schemas_on(session, sql).await);
-    require_approval(session, &request, approved_by_user).await?;
-
-    let client = session.checkout().await?;
-    if check_routines(session, &client, sql, &assessment, &mut request).await? {
-        require_approval(session, &request, approved_by_user).await?;
-    }
-
-    let (_, rows_affected) = run_autocommit(&client, sql).await?;
-    let (connection_id, database) = session.active_context().await;
-    session.mark_index_stale(&connection_id, &database);
-    Ok(ToolOutcome::ok_json(json!({
-        "rows_affected": rows_affected,
-        "rows": [],
-        "note": CONCURRENT_INDEX_NOTE,
-        "indexStale": true,
-    })))
-}
-
-/// True when `sql` is exactly one `CREATE INDEX CONCURRENTLY`.
 fn is_concurrent_index(sql: &str) -> Result<bool, ToolError> {
     let parsed = nexql_policy::parse_statement(sql)?;
     let [statement] = parsed.protobuf.stmts.as_slice() else {

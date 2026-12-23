@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 NexQL-OSS Team
 
-//! `export_profile` and `import_profile` are replaced by CLI commands: both
-//! ways give the same content, and neither prints a password.
+//! `export_profile` and `import_profile` were replaced by CLI commands, which
+//! print no password.
 
 use std::path::Path;
 use std::process::Command;
 
-use nexql_tools::{ToolRouter, ToolSession};
-use serde_json::{Value, json};
+use nexql_conn::ConfigFile;
 
 const CONFIG: &str = r#"default_profile = "reporting"
 
@@ -42,55 +41,51 @@ fn cli(config: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).expect("utf-8")
 }
 
-async fn tool(name: &str, args: Value) -> Value {
-    let out = ToolRouter::new(ToolSession::empty()).call(name, args).await;
-    assert!(!out.is_error, "{name}: {}", out.text);
-    let structured = out.structured.expect("structured content");
-    assert!(
-        structured["deprecated"]
-            .as_str()
-            .is_some_and(|s| s.contains("nexql-mcp profile")),
-        "{structured}"
-    );
-    structured
+fn parsed(text: &str) -> toml::Value {
+    toml::from_str(text).expect("TOML")
 }
 
-// One test: the tools read the config path from this process's environment.
-#[tokio::test]
-async fn profile_export_and_import_match_the_replaced_tools() {
+#[test]
+fn profile_export_and_import() {
     let dir = tempfile::TempDir::new().unwrap();
     let source = dir.path().join("config.toml");
     std::fs::write(&source, CONFIG).unwrap();
-    // SAFETY: this binary has one test, so nothing else reads the environment.
-    unsafe { std::env::set_var("NEXQL_MCP_CONFIG", &source) };
 
-    for (format, args) in [
-        ("full", json!({})),
-        ("project", json!({ "format": "project" })),
-    ] {
-        let from_tool = tool("export_profile", args).await;
-        let from_cli = cli(&source, &["profile", "export", "--format", format]);
-        assert_eq!(
-            from_cli.trim_end(),
-            from_tool["content"].as_str().unwrap().trim_end(),
-            "{format}"
-        );
-        assert!(!from_cli.contains("print-the-secret"), "{from_cli}");
-    }
+    let full = cli(&source, &["profile", "export", "--format", "full"]);
+    assert!(!full.contains("print-the-secret"), "{full}");
+    let profile = &parsed(&full)["profiles"]["reporting"];
+    assert_eq!(profile["host"].as_str(), Some("db.example.com"));
+    assert_eq!(profile["user"].as_str(), Some("analyst"));
+    let (config, _) = ConfigFile::load_path_migrated(&source).unwrap();
+    assert_eq!(
+        full.trim_end(),
+        config
+            .export_full_sanitized()
+            .to_toml_string()
+            .unwrap()
+            .trim_end()
+    );
+
+    let project = cli(&source, &["profile", "export", "--format", "project"]);
+    assert!(!project.contains("print-the-secret"), "{project}");
+    assert_eq!(
+        project.trim_end(),
+        toml::to_string_pretty(&config.export_shareable())
+            .unwrap()
+            .trim_end()
+    );
 
     let shared = dir.path().join("shared.toml");
     std::fs::write(&shared, SHARED).unwrap();
-    let by_cli = dir.path().join("by-cli.toml");
-    let by_tool = dir.path().join("by-tool.toml");
-    std::fs::write(&by_cli, CONFIG).unwrap();
-    std::fs::write(&by_tool, CONFIG).unwrap();
-    cli(&by_cli, &["profile", "import", shared.to_str().unwrap()]);
-    // SAFETY: as above.
-    unsafe { std::env::set_var("NEXQL_MCP_CONFIG", &by_tool) };
-    let imported = tool("import_profile", json!({ "path": shared })).await;
-    assert_eq!(imported["imported_profiles"], 1);
-    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
-    let parsed = |p: &Path| toml::from_str::<toml::Value>(&read(p)).unwrap();
-    assert_eq!(parsed(&by_cli), parsed(&by_tool));
-    assert!(read(&by_cli).contains("billing.example.com"));
+    cli(&source, &["profile", "import", shared.to_str().unwrap()]);
+    let imported = parsed(&std::fs::read_to_string(&source).unwrap());
+    assert_eq!(imported["default_profile"].as_str(), Some("reporting"));
+    assert_eq!(
+        imported["profiles"]["reporting"]["host"].as_str(),
+        Some("db.example.com")
+    );
+    assert_eq!(
+        imported["profiles"]["billing"]["host"].as_str(),
+        Some("billing.example.com")
+    );
 }

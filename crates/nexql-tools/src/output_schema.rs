@@ -89,7 +89,6 @@ fn result(database_tool: bool, props: Vec<(&str, Value)>, required: &[&str]) -> 
         ("accessMode", string()),
         ("freshness", object()),
         ("accessNote", string()),
-        ("deprecated", string()),
     ]);
     all.extend(properties(props));
     let mut required = required.to_vec();
@@ -221,7 +220,7 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
     match tool {
         T::ListConnections => rows_result(false),
         T::ListDatabases | T::ListSchemas | T::ListObjects => rows_result(true),
-        T::ListRunningQueries | T::ListExtensions => rows_result(true),
+        T::ListRunningQueries => rows_result(true),
         T::GetCurrentContext => result(
             false,
             vec![
@@ -277,16 +276,6 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
             schema["properties"]["piiRedactedColumns"] = strings();
             schema
         }
-        T::DeepPlanAnalysis => result(
-            true,
-            vec![
-                ("deep", object()),
-                ("metrics", any()),
-                ("plan", any()),
-                ("analyzed", boolean()),
-            ],
-            &["deep", "metrics", "plan", "analyzed"],
-        ),
         T::DiscoverTools => result(
             false,
             vec![
@@ -338,19 +327,6 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
             ],
             &["status"],
         ),
-        T::SetupConnection => result(
-            false,
-            vec![
-                ("status", string()),
-                ("message", string()),
-                ("error", string()),
-                ("missingFields", strings()),
-                ("detectedCandidates", table()),
-                ("profileName", string()),
-                ("configPath", string()),
-            ],
-            &["status"],
-        ),
         T::SaveProfile => result(
             false,
             vec![
@@ -372,29 +348,6 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
                 ("latencyMs", integer()),
             ],
             &["success"],
-        ),
-        T::ExportProfile => result(
-            false,
-            vec![
-                ("format", string()),
-                ("description", string()),
-                ("content", string()),
-                ("filename", string()),
-                ("profileCount", integer()),
-            ],
-            &["format", "description", "content"],
-        ),
-        T::ImportProfile => result(
-            false,
-            vec![
-                ("status", string()),
-                ("imported_profiles", integer()),
-                ("profiles", strings()),
-                ("configPath", string()),
-                ("backup", nullable("string")),
-                ("sessionReloaded", boolean()),
-            ],
-            &["status", "imported_profiles", "profiles", "configPath"],
         ),
         T::ResolveTarget => one_of(
             true,
@@ -445,7 +398,6 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
             ],
             &["query", "hits", "searched_pairs"],
         ),
-        T::SearchSchema => rows_result(true),
         T::DescribeObject => result(
             true,
             vec![("kind", string()), ("columns", table())],
@@ -507,15 +459,6 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
                 ),
             ],
         ),
-        T::FindUnusedIndexes => result(
-            true,
-            vec![
-                ("indexes", table()),
-                ("message", string()),
-                ("hint", string()),
-            ],
-            &["indexes"],
-        ),
         T::FindBlockingLocks => one_of(
             true,
             vec![
@@ -538,16 +481,6 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
             ],
         ),
         T::DbHealthCheck => one_of(true, vec![health_report(), dashboard()]),
-        T::DbDashboard => {
-            let mut schema = result(true, Vec::new(), &[]);
-            for field in dashboard_fields() {
-                schema["properties"][field] = any();
-                if let Some(required) = schema["required"].as_array_mut() {
-                    required.push(json!(field));
-                }
-            }
-            schema
-        }
         T::GetIndexStatus => result(
             true,
             vec![
@@ -661,33 +594,6 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
             }
             schema
         }
-        T::GenerateMigration => result(
-            true,
-            migration_fields(),
-            &[
-                "sourceSchema",
-                "targetSchema",
-                "statementCount",
-                "sql",
-                "hint",
-            ],
-        ),
-        T::AutoTuneQuery => result(
-            true,
-            vec![
-                ("target_query", string()),
-                ("deep_plan_analysis", object()),
-                ("index_suggestions", object()),
-                ("tuning_summary", string()),
-                ("suggestions_error", string()),
-            ],
-            &[
-                "target_query",
-                "deep_plan_analysis",
-                "index_suggestions",
-                "tuning_summary",
-            ],
-        ),
         T::CheckDdlSafety => result(
             true,
             vec![
@@ -765,16 +671,6 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
                 ],
             )
         }
-        T::CreateIndexConcurrently => result(
-            true,
-            vec![
-                ("rows_affected", nullable("integer")),
-                ("rows", array()),
-                ("note", string()),
-                ("indexStale", boolean()),
-            ],
-            &["rows_affected", "rows", "note", "indexStale"],
-        ),
         T::RunMaintenance => result(
             true,
             vec![
@@ -796,7 +692,7 @@ pub(crate) fn output_schema(tool: ToolName) -> Value {
             ],
             &["pid", "force", "success", "target"],
         ),
-        T::RebuildIndex | T::RefreshIndex => index_build(),
+        T::RefreshIndex => index_build(),
         T::SetApprovalMode => result(
             false,
             vec![("approval", object()), ("message", string())],

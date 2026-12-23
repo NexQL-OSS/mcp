@@ -229,9 +229,9 @@ async fn cancelling_an_index_build_does_not_fail_its_joiners() {
             .is_empty()
     };
 
-    let leader = start(&router, "rebuild_index", json!({}));
+    let leader = start(&router, "refresh_index", json!({"full": true}));
     wait_for("the build blocks", Duration::from_secs(5), waiting).await;
-    let joiner = start(&router, "rebuild_index", json!({}));
+    let joiner = start(&router, "refresh_index", json!({"full": true}));
     tokio::time::sleep(Duration::from_millis(200)).await;
     leader.stop.send(()).unwrap();
     wait_for("the build stops", Duration::from_secs(2), async || {

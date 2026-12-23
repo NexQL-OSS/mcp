@@ -116,7 +116,6 @@ fn tool_entry(spec: &ToolSpec) -> Value {
             "idempotent": hints.idempotent,
             "open_world": hints.open_world,
         },
-        "deprecated": spec.name.deprecation().is_some(),
     })
 }
 
@@ -296,7 +295,8 @@ fn tool_error_codes() -> Vec<&'static str> {
     use ErrorCode as E;
     // The match is exhaustive: a new variant does not compile until listed.
     let all = std::iter::successors(Some(E::UnknownTool), |code| match code {
-        E::UnknownTool => Some(E::InvalidArguments),
+        E::UnknownTool => Some(E::ToolRenamed),
+        E::ToolRenamed => Some(E::InvalidArguments),
         E::InvalidArguments => Some(E::SqlRejected),
         E::SqlRejected => Some(E::AccessDenied),
         E::AccessDenied => Some(E::ApprovalRequired),

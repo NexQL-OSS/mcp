@@ -30,40 +30,6 @@ impl DetectedCandidate {
             && self.dbname.is_some()
             && self.user.is_some();
     }
-
-    /// Secret-safe view for model-facing responses — never expose passwords or URL credentials.
-    pub fn redacted_json(&self) -> serde_json::Value {
-        use serde_json::json;
-        let redacted_url = self.url.as_ref().map(|u| redact_url_credentials(u));
-        json!({
-            "source": self.source,
-            "url": redacted_url,
-            "host": self.host,
-            "port": self.port,
-            "dbname": self.dbname,
-            "user": self.user,
-            "password": self.password.as_ref().map(|_| "<redacted>"),
-            "sslmode": self.sslmode,
-            "isComplete": self.is_complete,
-        })
-    }
-}
-
-fn redact_url_credentials(url: &str) -> String {
-    let Some(scheme_end) = url.find("://") else {
-        return url.to_string();
-    };
-    let Some(at_idx) = url[scheme_end + 3..].find('@') else {
-        return url.to_string();
-    };
-    let cred_start = scheme_end + 3;
-    let cred_end = cred_start + at_idx;
-    let creds = &url[cred_start..cred_end];
-    let Some(colon) = creds.find(':') else {
-        return url.to_string();
-    };
-    let user = &creds[..colon];
-    format!("{}://{}@{}", &url[..scheme_end], user, &url[cred_end + 1..])
 }
 
 pub struct ConnectionDetector;

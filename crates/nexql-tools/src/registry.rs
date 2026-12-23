@@ -3,6 +3,8 @@
 
 //! Tool name catalog for the MCP surface.
 
+use serde_json::{Value, json};
+
 /// Tool surface preset profiles to control context window overhead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolProfile {
@@ -54,7 +56,6 @@ pub enum ToolName {
     Orient,
     InspectOrSearch,
     SearchAllDatabases,
-    SearchSchema,
     DescribeObject,
     GetJoinPath,
     SampleValues,
@@ -74,36 +75,25 @@ pub enum ToolName {
     SlowQueries,
     DbHealthCheck,
     GetIndexStatus,
-    ListExtensions,
     ServerSettings,
     SuggestIndexes,
-    FindUnusedIndexes,
     BloatReport,
     FindMissingFks,
     ExportQuery,
     ListRoles,
-    DbDashboard,
-    DeepPlanAnalysis,
     SchemaDiff,
-    GenerateMigration,
     ExecuteSql,
     EditRow,
     ImportData,
     ApplyDdl,
-    CreateIndexConcurrently,
     RunMaintenance,
     TerminateQuery,
     DiscoverTools,
-    AutoTuneQuery,
     CheckDdlSafety,
-    RebuildIndex,
     RefreshIndex,
     RunDoctor,
-    SetupConnection,
     SaveProfile,
     TestProfile,
-    ExportProfile,
-    ImportProfile,
     AddDatabase,
     SetApprovalMode,
 }
@@ -120,11 +110,8 @@ impl ToolName {
                 | Self::DiscoverTools
                 | Self::SetApprovalMode
                 | Self::AddDatabase
-                | Self::SetupConnection
                 | Self::SaveProfile
                 | Self::TestProfile
-                | Self::ExportProfile
-                | Self::ImportProfile
         )
     }
 
@@ -140,25 +127,20 @@ impl ToolName {
         Self::DiscoverTools,
         Self::RunDoctor,
         Self::AddDatabase,
-        Self::SetupConnection,
         Self::SaveProfile,
         Self::TestProfile,
-        Self::ExportProfile,
-        Self::ImportProfile,
         Self::SetApprovalMode,
     ];
 
-    /// Index-backed tools (require `nexql-mcp index build` or `rebuild_index`).
+    /// Index-backed tools (require `nexql-mcp index build` or `refresh_index`).
     pub const PHASE3: &'static [ToolName] = &[
         Self::ResolveTarget,
         Self::Orient,
         Self::InspectOrSearch,
         Self::SearchAllDatabases,
-        Self::SearchSchema,
         Self::DescribeObject,
         Self::GetJoinPath,
         Self::SampleValues,
-        Self::RebuildIndex,
         Self::RefreshIndex,
     ];
 
@@ -172,10 +154,8 @@ impl ToolName {
         Self::SlowQueries,
         Self::DbHealthCheck,
         Self::GetIndexStatus,
-        Self::ListExtensions,
         Self::ServerSettings,
         Self::SuggestIndexes,
-        Self::FindUnusedIndexes,
         Self::BloatReport,
         Self::FindMissingFks,
     ];
@@ -184,11 +164,7 @@ impl ToolName {
     pub const PHASE4B: &'static [ToolName] = &[
         Self::ExportQuery,
         Self::ListRoles,
-        Self::DbDashboard,
-        Self::DeepPlanAnalysis,
         Self::SchemaDiff,
-        Self::GenerateMigration,
-        Self::AutoTuneQuery,
         Self::CheckDdlSafety,
     ];
 
@@ -199,7 +175,6 @@ impl ToolName {
         Self::EditRow,
         Self::ImportData,
         Self::ApplyDdl,
-        Self::CreateIndexConcurrently,
         Self::RunMaintenance,
         Self::TerminateQuery,
     ];
@@ -217,20 +192,15 @@ impl ToolName {
         Self::DiscoverTools,
         Self::RunDoctor,
         Self::AddDatabase,
-        Self::SetupConnection,
         Self::SaveProfile,
         Self::TestProfile,
-        Self::ExportProfile,
-        Self::ImportProfile,
         Self::ResolveTarget,
         Self::Orient,
         Self::InspectOrSearch,
         Self::SearchAllDatabases,
-        Self::SearchSchema,
         Self::DescribeObject,
         Self::GetJoinPath,
         Self::SampleValues,
-        Self::RebuildIndex,
         Self::RefreshIndex,
         Self::GetDdl,
         Self::TableStats,
@@ -240,25 +210,18 @@ impl ToolName {
         Self::SlowQueries,
         Self::DbHealthCheck,
         Self::GetIndexStatus,
-        Self::ListExtensions,
         Self::ServerSettings,
         Self::SuggestIndexes,
-        Self::FindUnusedIndexes,
         Self::BloatReport,
         Self::FindMissingFks,
         Self::ExportQuery,
         Self::ListRoles,
-        Self::DbDashboard,
-        Self::DeepPlanAnalysis,
         Self::SchemaDiff,
-        Self::GenerateMigration,
-        Self::AutoTuneQuery,
         Self::CheckDdlSafety,
         Self::ExecuteSql,
         Self::EditRow,
         Self::ImportData,
         Self::ApplyDdl,
-        Self::CreateIndexConcurrently,
         Self::RunMaintenance,
         Self::TerminateQuery,
         Self::SetApprovalMode,
@@ -278,11 +241,9 @@ impl ToolName {
         Self::DiscoverTools,
         Self::RunDoctor,
         Self::TestProfile,
-        Self::ExportProfile,
         Self::Orient,
         Self::InspectOrSearch,
         Self::SearchAllDatabases,
-        Self::SearchSchema,
         Self::DescribeObject,
         Self::GetJoinPath,
         Self::SampleValues,
@@ -294,19 +255,13 @@ impl ToolName {
         Self::SlowQueries,
         Self::DbHealthCheck,
         Self::GetIndexStatus,
-        Self::ListExtensions,
         Self::ServerSettings,
         Self::SuggestIndexes,
-        Self::FindUnusedIndexes,
         Self::BloatReport,
         Self::FindMissingFks,
         Self::ExportQuery,
         Self::ListRoles,
-        Self::DbDashboard,
-        Self::DeepPlanAnalysis,
         Self::SchemaDiff,
-        Self::GenerateMigration,
-        Self::AutoTuneQuery,
         Self::CheckDdlSafety,
     ];
 
@@ -343,11 +298,9 @@ impl ToolName {
         Self::Orient,
         Self::InspectOrSearch,
         Self::SearchAllDatabases,
-        Self::SearchSchema,
         Self::DescribeObject,
         Self::GetJoinPath,
         Self::SampleValues,
-        Self::RebuildIndex,
         Self::RefreshIndex,
         Self::RunDoctor,
         Self::GetDdl,
@@ -368,21 +321,14 @@ impl ToolName {
         Self::SlowQueries,
         Self::DbHealthCheck,
         Self::GetIndexStatus,
-        Self::ListExtensions,
         Self::ServerSettings,
         Self::SuggestIndexes,
-        Self::FindUnusedIndexes,
         Self::BloatReport,
         Self::FindMissingFks,
-        Self::DbDashboard,
-        Self::DeepPlanAnalysis,
         Self::SchemaDiff,
-        Self::GenerateMigration,
-        Self::AutoTuneQuery,
         Self::CheckDdlSafety,
         Self::RunMaintenance,
         Self::TerminateQuery,
-        Self::RebuildIndex,
         Self::RefreshIndex,
         Self::RunDoctor,
         Self::SetApprovalMode,
@@ -395,13 +341,11 @@ impl ToolName {
         Self::Orient,
         Self::InspectOrSearch,
         Self::SearchAllDatabases,
-        Self::SearchSchema,
         Self::DescribeObject,
         Self::RunSelect,
         Self::DiscoverTools,
         Self::RunDoctor,
         Self::AddDatabase,
-        Self::SetupConnection,
         Self::SaveProfile,
         Self::TestProfile,
         Self::SetApprovalMode,
@@ -424,7 +368,6 @@ impl ToolName {
             Self::Orient => "orient",
             Self::InspectOrSearch => "inspect_or_search",
             Self::SearchAllDatabases => "search_all_databases",
-            Self::SearchSchema => "search_schema",
             Self::DescribeObject => "describe_object",
             Self::GetJoinPath => "get_join_path",
             Self::SampleValues => "sample_values",
@@ -445,37 +388,26 @@ impl ToolName {
             Self::SlowQueries => "slow_queries",
             Self::DbHealthCheck => "db_health_check",
             Self::GetIndexStatus => "get_index_status",
-            Self::ListExtensions => "list_extensions",
             Self::ServerSettings => "server_settings",
             Self::SuggestIndexes => "suggest_indexes",
-            Self::FindUnusedIndexes => "find_unused_indexes",
             Self::BloatReport => "bloat_report",
             Self::FindMissingFks => "find_missing_fks",
             Self::ExportQuery => "export_query",
             Self::ListRoles => "list_roles",
-            Self::DbDashboard => "db_dashboard",
-            Self::DeepPlanAnalysis => "deep_plan_analysis",
             Self::SchemaDiff => "schema_diff",
-            Self::GenerateMigration => "generate_migration",
-            Self::AutoTuneQuery => "auto_tune_query",
             Self::CheckDdlSafety => "check_ddl_safety",
             Self::ExecuteSql => "execute_sql",
             Self::EditRow => "edit_row",
             Self::ImportData => "import_data",
             Self::ApplyDdl => "apply_ddl",
-            Self::CreateIndexConcurrently => "create_index_concurrently",
             Self::RunMaintenance => "run_maintenance",
             Self::TerminateQuery => "terminate_query",
             Self::DiscoverTools => "discover_tools",
-            Self::RebuildIndex => "rebuild_index",
             Self::RefreshIndex => "refresh_index",
             Self::RunDoctor => "run_doctor",
             Self::AddDatabase => "add_database",
-            Self::SetupConnection => "setup_connection",
             Self::SaveProfile => "save_profile",
             Self::TestProfile => "test_profile",
-            Self::ExportProfile => "export_profile",
-            Self::ImportProfile => "import_profile",
         }
     }
 
@@ -485,7 +417,7 @@ impl ToolName {
 
     /// True for a name a tool of the user's own may not have.
     pub fn is_taken(name: &str) -> bool {
-        Self::parse(name).is_some()
+        Self::parse(name).is_some() || renamed(name).is_some()
     }
 
     /// Lowest access mode that runs this tool without a per-call prompt in
@@ -494,10 +426,7 @@ impl ToolName {
         use nexql_policy::AccessMode;
         match self {
             Self::ExecuteSql | Self::EditRow | Self::ImportData => AccessMode::Write,
-            Self::ApplyDdl
-            | Self::CreateIndexConcurrently
-            | Self::RunMaintenance
-            | Self::TerminateQuery => AccessMode::Admin,
+            Self::ApplyDdl | Self::RunMaintenance | Self::TerminateQuery => AccessMode::Admin,
             _ => AccessMode::Read,
         }
     }
@@ -525,19 +454,14 @@ impl ToolName {
                 | Self::ExecuteSql
                 | Self::RunMaintenance
                 | Self::TerminateQuery
-                | Self::SetupConnection
                 | Self::SaveProfile
-                | Self::ImportProfile
         );
         let idempotent = read_only
             || matches!(
                 self,
                 Self::SwitchConnection
-                    | Self::SetupConnection
                     | Self::SaveProfile
-                    | Self::ImportProfile
                     | Self::ResolveTarget
-                    | Self::RebuildIndex
                     | Self::RefreshIndex
                     | Self::SetApprovalMode
             );
@@ -549,8 +473,6 @@ impl ToolName {
                 | Self::DiscoverTools
                 | Self::CheckDdlSafety
                 | Self::SaveProfile
-                | Self::ExportProfile
-                | Self::ImportProfile
                 | Self::SetApprovalMode
         );
         ToolHints {
@@ -568,7 +490,6 @@ impl ToolName {
             Self::Orient => "Overview of the database",
             Self::InspectOrSearch => "Search the schema",
             Self::SearchAllDatabases => "Search all databases",
-            Self::SearchSchema => "Search object names",
             Self::DescribeObject => "Describe a table or view",
             Self::GetJoinPath => "Find how two tables join",
             Self::SampleValues => "Sample column values",
@@ -588,84 +509,165 @@ impl ToolName {
             Self::SlowQueries => "List slow queries",
             Self::DbHealthCheck => "Check database health",
             Self::GetIndexStatus => "Schema index status",
-            Self::ListExtensions => "List extensions",
             Self::ServerSettings => "Show server settings",
             Self::SuggestIndexes => "Suggest indexes",
-            Self::FindUnusedIndexes => "Find unused indexes",
             Self::BloatReport => "Estimate table bloat",
             Self::FindMissingFks => "Find missing foreign keys",
             Self::ExportQuery => "Export query results",
             Self::ListRoles => "List roles",
-            Self::DbDashboard => "Live database dashboard",
-            Self::DeepPlanAnalysis => "Analyze a query plan",
             Self::SchemaDiff => "Compare two schemas",
-            Self::GenerateMigration => "Draft a migration script",
             Self::ExecuteSql => "Run SQL",
             Self::EditRow => "Edit one row",
             Self::ImportData => "Import rows",
             Self::ApplyDdl => "Change the schema",
-            Self::CreateIndexConcurrently => "Build an index without blocking",
             Self::RunMaintenance => "Vacuum, analyze or reindex",
             Self::TerminateQuery => "Cancel or stop a query",
             Self::DiscoverTools => "Find more tools",
-            Self::AutoTuneQuery => "Tune a query",
             Self::CheckDdlSafety => "Check DDL for risk",
-            Self::RebuildIndex => "Rebuild the schema index",
             Self::RefreshIndex => "Refresh the schema index",
             Self::RunDoctor => "Diagnose the connection",
-            Self::SetupConnection => "Set up a connection",
             Self::SaveProfile => "Save a connection profile",
             Self::TestProfile => "Test a connection",
-            Self::ExportProfile => "Export connection profiles",
-            Self::ImportProfile => "Import connection profiles",
             Self::AddDatabase => "Add a database",
             Self::SetApprovalMode => "Set approval mode",
         }
     }
+}
 
-    /// For a name kept only for older clients: the `deprecated` sentence added
-    /// to its results, naming the call that replaces it.
-    pub fn deprecation(self) -> Option<&'static str> {
-        Some(match self {
-            Self::SearchSchema => {
-                "search_schema is deprecated: call inspect_or_search with the same query (include_columns: false and limit_objects: 10 give the same matches)."
-            }
-            Self::FindUnusedIndexes => {
-                "find_unused_indexes is deprecated: call index_usage with unused_only: true."
-            }
-            Self::DbDashboard => {
-                "db_dashboard is deprecated: call db_health_check with detail: \"full\"."
-            }
-            Self::DeepPlanAnalysis => {
-                "deep_plan_analysis is deprecated: call explain_query with deep: true (and analyze: true to run the query, which this tool does by default)."
-            }
-            Self::AutoTuneQuery => {
-                "auto_tune_query is deprecated: call suggest_indexes with sql (and analyze: true to run the query, which this tool does)."
-            }
-            Self::GenerateMigration => {
-                "generate_migration is deprecated: call schema_diff with output: \"migration\" and the same arguments."
-            }
-            Self::ListExtensions => {
-                "list_extensions is deprecated: call server_settings with include: [\"extensions\"]."
-            }
-            Self::RebuildIndex => {
-                "rebuild_index is deprecated: call refresh_index with full: true and the same depth."
-            }
-            Self::CreateIndexConcurrently => {
-                "create_index_concurrently is deprecated: call apply_ddl with the same sql."
-            }
-            Self::SetupConnection => {
-                "setup_connection is deprecated: call add_database, which asks the user for the password outside the chat."
-            }
-            Self::ExportProfile => {
-                "export_profile is deprecated: run `nexql-mcp profile export --format full` in a terminal (--format project for format: \"project\")."
-            }
-            Self::ImportProfile => {
-                "import_profile is deprecated: run `nexql-mcp profile import <file>` in a terminal."
-            }
-            _ => return None,
-        })
+/// A tool name that was removed in 1.0. Calling it runs nothing and returns
+/// the `tool_renamed` error, which names the call that replaces it.
+#[derive(Debug, Clone, Copy)]
+pub struct RenamedTool {
+    pub old: &'static str,
+    /// The sentence shown to the caller, without the closing "Nothing was run."
+    pub hint: &'static str,
+    /// The tool to call instead; `None` when a CLI command replaces the name.
+    pub tool: Option<&'static str>,
+    /// Arguments to add to the caller's own when calling `tool`.
+    pub arguments: fn() -> Value,
+    /// The CLI command to run instead, when `tool` is `None`.
+    pub command: Option<&'static str>,
+}
+
+impl RenamedTool {
+    pub fn message(&self) -> String {
+        format!("{} Nothing was run.", self.hint)
     }
+
+    /// The `replacement` of the structured error. Holds nothing the caller sent.
+    pub fn replacement(&self) -> Value {
+        match self.tool {
+            Some(tool) => json!({ "tool": tool, "arguments": (self.arguments)() }),
+            None => json!({ "command": self.command }),
+        }
+    }
+}
+
+fn no_arguments() -> Value {
+    json!({})
+}
+
+const fn by_tool(
+    old: &'static str,
+    tool: &'static str,
+    arguments: fn() -> Value,
+    hint: &'static str,
+) -> RenamedTool {
+    RenamedTool {
+        old,
+        hint,
+        tool: Some(tool),
+        arguments,
+        command: None,
+    }
+}
+
+const fn by_command(old: &'static str, command: &'static str, hint: &'static str) -> RenamedTool {
+    RenamedTool {
+        old,
+        hint,
+        tool: None,
+        arguments: no_arguments,
+        command: Some(command),
+    }
+}
+
+const RENAMED: &[RenamedTool] = &[
+    by_tool(
+        "search_schema",
+        "inspect_or_search",
+        || json!({ "include_columns": false, "limit_objects": 10 }),
+        "search_schema was renamed in 1.0: call inspect_or_search with the same query (include_columns: false and limit_objects: 10 give the same matches).",
+    ),
+    by_tool(
+        "find_unused_indexes",
+        "index_usage",
+        || json!({ "unused_only": true }),
+        "find_unused_indexes was renamed in 1.0: call index_usage with unused_only: true.",
+    ),
+    by_tool(
+        "db_dashboard",
+        "db_health_check",
+        || json!({ "detail": "full" }),
+        "db_dashboard was renamed in 1.0: call db_health_check with detail: \"full\".",
+    ),
+    by_tool(
+        "deep_plan_analysis",
+        "explain_query",
+        || json!({ "deep": true, "analyze": true }),
+        "deep_plan_analysis was renamed in 1.0: call explain_query with deep: true (and analyze: true to run the query, which the old tool did by default).",
+    ),
+    by_tool(
+        "auto_tune_query",
+        "suggest_indexes",
+        || json!({ "analyze": true }),
+        "auto_tune_query was renamed in 1.0: call suggest_indexes with sql (and analyze: true to run the query, which the old tool did).",
+    ),
+    by_tool(
+        "generate_migration",
+        "schema_diff",
+        || json!({ "output": "migration" }),
+        "generate_migration was renamed in 1.0: call schema_diff with output: \"migration\" and the same arguments.",
+    ),
+    by_tool(
+        "list_extensions",
+        "server_settings",
+        || json!({ "include": ["extensions"] }),
+        "list_extensions was renamed in 1.0: call server_settings with include: [\"extensions\"].",
+    ),
+    by_tool(
+        "rebuild_index",
+        "refresh_index",
+        || json!({ "full": true }),
+        "rebuild_index was renamed in 1.0: call refresh_index with full: true and the same depth.",
+    ),
+    by_tool(
+        "create_index_concurrently",
+        "apply_ddl",
+        no_arguments,
+        "create_index_concurrently was renamed in 1.0: call apply_ddl with the same sql.",
+    ),
+    by_tool(
+        "setup_connection",
+        "add_database",
+        no_arguments,
+        "setup_connection was renamed in 1.0: call add_database, which asks the user for the password outside the chat.",
+    ),
+    by_command(
+        "export_profile",
+        "nexql-mcp profile export --format full",
+        "export_profile was removed in 1.0: run `nexql-mcp profile export --format full` in a terminal (--format project for format: \"project\").",
+    ),
+    by_command(
+        "import_profile",
+        "nexql-mcp profile import <file>",
+        "import_profile was removed in 1.0: run `nexql-mcp profile import <file>` in a terminal.",
+    ),
+];
+
+/// The entry for a removed tool name.
+pub fn renamed(name: &str) -> Option<&'static RenamedTool> {
+    RENAMED.iter().find(|tool| tool.old == name)
 }
 
 /// Hints surfaced as MCP `tools/list` annotations.
@@ -722,8 +724,8 @@ mod tests {
     }
 
     #[test]
-    fn read_only_is_forty_one_tools() {
-        assert_eq!(ToolName::READ_ONLY.len(), 40);
+    fn read_only_is_thirty_two_tools() {
+        assert_eq!(ToolName::READ_ONLY.len(), 32);
     }
 
     #[test]
@@ -741,20 +743,15 @@ mod tests {
             ("discover_tools", true, false),
             ("run_doctor", true, false),
             ("add_database", false, false),
-            ("setup_connection", false, true),
             ("save_profile", false, true),
             ("test_profile", true, false),
-            ("export_profile", true, false),
-            ("import_profile", false, true),
             ("resolve_target", false, false),
             ("orient", true, false),
             ("inspect_or_search", true, false),
             ("search_all_databases", true, false),
-            ("search_schema", true, false),
             ("describe_object", true, false),
             ("get_join_path", true, false),
             ("sample_values", true, false),
-            ("rebuild_index", false, false),
             ("refresh_index", false, false),
             ("get_ddl", true, false),
             ("table_stats", true, false),
@@ -764,25 +761,18 @@ mod tests {
             ("slow_queries", true, false),
             ("db_health_check", true, false),
             ("get_index_status", true, false),
-            ("list_extensions", true, false),
             ("server_settings", true, false),
             ("suggest_indexes", true, false),
-            ("find_unused_indexes", true, false),
             ("bloat_report", true, false),
             ("find_missing_fks", true, false),
             ("export_query", true, false),
             ("list_roles", true, false),
-            ("db_dashboard", true, false),
-            ("deep_plan_analysis", true, false),
             ("schema_diff", true, false),
-            ("generate_migration", true, false),
-            ("auto_tune_query", true, false),
             ("check_ddl_safety", true, false),
             ("execute_sql", false, true),
             ("edit_row", false, true),
             ("import_data", false, true),
             ("apply_ddl", false, true),
-            ("create_index_concurrently", false, false),
             ("run_maintenance", false, true),
             ("terminate_query", false, true),
             ("set_approval_mode", false, false),
@@ -829,7 +819,6 @@ mod tests {
             "import_data",
             "terminate_query",
             "run_maintenance",
-            "create_index_concurrently",
         ] {
             assert!(
                 !ToolName::QUERY_PROFILE
@@ -868,28 +857,26 @@ mod tests {
     }
 
     #[test]
-    fn replaced_names_point_to_a_tool_that_is_not_replaced() {
-        let replaced: Vec<&str> = ToolName::ACTIVE
-            .iter()
-            .filter(|t| t.deprecation().is_some())
-            .map(|t| t.as_str())
-            .collect();
-        assert_eq!(replaced.len(), 12, "{replaced:?}");
-        for tool in ToolName::ACTIVE {
-            if let Some(sentence) = tool.deprecation() {
-                assert!(sentence.starts_with(tool.as_str()), "{sentence}");
+    fn removed_names_are_not_tools() {
+        assert_eq!(super::RENAMED.len(), 12);
+        for entry in super::RENAMED {
+            assert!(ToolName::parse(entry.old).is_none(), "{}", entry.old);
+            assert!(entry.hint.starts_with(entry.old), "{}", entry.hint);
+            assert_eq!(entry.tool.is_some(), entry.command.is_none());
+            if let Some(tool) = entry.tool {
+                assert!(ToolName::parse(tool).is_some(), "{tool}");
             }
         }
     }
 
     #[test]
-    fn phase9_has_seven_tools() {
-        assert_eq!(ToolName::PHASE9.len(), 7);
+    fn phase9_has_six_tools() {
+        assert_eq!(ToolName::PHASE9.len(), 6);
     }
 
     #[test]
-    fn active_surface_is_fifty_six_tools() {
-        assert_eq!(ToolName::ACTIVE.len(), 56);
+    fn active_surface_is_forty_four_tools() {
+        assert_eq!(ToolName::ACTIVE.len(), 44);
     }
 
     #[test]

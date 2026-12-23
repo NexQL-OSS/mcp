@@ -180,7 +180,7 @@ const PROMPTS: &[PromptDef] = &[
             let target = args.get("targetSchema").map(String::as_str).unwrap_or("");
             [
                 format!("Compare schema \"{source}\" to \"{target}\":"),
-                "1. Run schema_diff with sourceSchema and targetSchema.".into(),
+                "1. Run schema_diff with source_schema and target_schema.".into(),
                 "2. Summarize added/removed/changed tables and the highest-risk column/constraint changes.".into(),
                 "3. Optionally run schema_diff with output: \"migration\" for review-only SQL (do not execute).".into(),
             ]

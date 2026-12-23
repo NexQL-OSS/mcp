@@ -34,12 +34,8 @@ use crate::schema::{ToolSpec, active_tools};
 use crate::session::{CheckoutTarget, ScopedContext, ToolSession};
 use crate::sql::{self, REPORT_LIMIT_DEFAULT, SLOW_QUERIES_DEFAULT, parse_ref};
 use crate::write::{
-    apply_ddl, create_index_concurrently, edit_row, execute_sql, import_data, run_maintenance,
-    terminate_query,
+    apply_ddl, edit_row, execute_sql, import_data, run_maintenance, terminate_query,
 };
-
-/// Default hit cap for `search_schema` (matches TS ToolExecutor).
-const SEARCH_SCHEMA_LIMIT: usize = 10;
 
 /// Default row cap for `run_select` when `limit` is omitted (agent-friendly).
 const RUN_SELECT_DEFAULT_LIMIT: u32 = 50;
@@ -127,7 +123,7 @@ pub struct ToolRouter {
     session: Arc<ToolSession>,
     /// Optional override; when `None`, uses `session.index_store`.
     index_override: Option<Option<IndexStore>>,
-    /// When true and an embedder is set, `search_schema` fuses via RRF.
+    /// When true and an embedder is set, `inspect_or_search` fuses via RRF.
     use_semantic: bool,
     embedder: Option<Arc<dyn Embedder>>,
     specs: Vec<ToolSpec>,
@@ -140,6 +136,36 @@ pub struct ToolRouter {
     custom: CustomTools,
     /// Serve nothing but `custom`.
     custom_only: bool,
+}
+
+/// Documented argument names, and what the same arguments were called before
+/// 1.0. Callers may use either for all of 1.x.
+const ARGUMENT_NAMES: &[(&str, &str)] = &[
+    ("connection_id", "connectionId"),
+    ("object_hint", "objectHint"),
+    ("source_schema", "sourceSchema"),
+    ("target_schema", "targetSchema"),
+    ("setup_id", "setupId"),
+];
+
+/// Give arguments the older names, which the tools read. Both names with
+/// different values is an error: one of them would be ignored.
+fn settle_argument_names(args: &mut Value) -> Result<(), ToolError> {
+    let Some(args) = args.as_object_mut() else {
+        return Ok(());
+    };
+    for (name, older) in ARGUMENT_NAMES {
+        let Some(value) = args.shift_remove(*name) else {
+            continue;
+        };
+        if args.get(*older).is_some_and(|other| *other != value) {
+            return Err(ToolError::InvalidArgs(format!(
+                "{name} and {older} are the same argument, and differ"
+            )));
+        }
+        args.insert((*older).into(), value);
+    }
+    Ok(())
 }
 
 /// `approved_by_user`, or the older `confirm_destructive`, from tool args.
@@ -209,7 +235,7 @@ impl ToolRouter {
         &self.session
     }
 
-    /// Enable semantic RRF fusion for `search_schema` (requires embeddings on disk + embedder).
+    /// Enable semantic RRF fusion for `inspect_or_search` (requires embeddings on disk + embedder).
     pub fn with_semantic(
         mut self,
         use_semantic: bool,
@@ -259,9 +285,9 @@ impl ToolRouter {
         self.session.is_stateless() && !self.custom_only && tool.connection().is_none()
     }
 
-    /// Whether [`Self::call`] knows `name`.
+    /// Whether [`Self::call`] knows `name`, if only to say what replaced it.
     pub fn has_tool(&self, name: &str) -> bool {
-        self.custom.get(name).is_some() || (!self.custom_only && ToolName::parse(name).is_some())
+        self.custom.get(name).is_some() || (!self.custom_only && ToolName::is_taken(name))
     }
 
     /// Kept for callers. Write and admin tools stay listed whatever the
@@ -282,13 +308,7 @@ impl ToolRouter {
     pub fn with_managed_extension(mut self, enabled: bool) -> Self {
         self.managed_extension = enabled;
         if enabled {
-            const BLOCKED: &[ToolName] = &[
-                ToolName::SetupConnection,
-                ToolName::SaveProfile,
-                ToolName::TestProfile,
-                ToolName::ExportProfile,
-                ToolName::ImportProfile,
-            ];
+            const BLOCKED: &[ToolName] = &[ToolName::SaveProfile, ToolName::TestProfile];
             self.specs.retain(|s| !BLOCKED.contains(&s.name));
         }
         self
@@ -415,7 +435,12 @@ impl ToolRouter {
         ready: Result<(), ToolError>,
     ) -> ToolOutcome {
         let Some(sink) = self.audit.clone() else {
-            return self.serve(name, sent_args, ready).await;
+            let mut args = sent_args;
+            let ready = match self.custom.get(name) {
+                Some(_) => ready,
+                None => ready.and_then(|()| settle_argument_names(&mut args)),
+            };
+            return self.serve(name, args, ready).await;
         };
         if let Some(tool) = self.custom.get(name) {
             let args = json!({ "sql": tool.sql() });
@@ -428,7 +453,8 @@ impl ToolRouter {
             let call = Box::pin(self.serve(name, sent_args, ready));
             return crate::audit::recorded(sink, name, &args, context, call).await;
         }
-        let args = sent_args;
+        let mut args = sent_args;
+        let ready = ready.and_then(|()| settle_argument_names(&mut args));
         let (active, database) = self.session.active_context().await;
         let named = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
         let context = (
@@ -453,6 +479,16 @@ impl ToolRouter {
         };
         let outcome = match result {
             Ok(out) => out,
+            // Returned as it is: no connection was used, so there is no
+            // context to add.
+            Err(e @ ToolError::Renamed(renamed)) => {
+                let mut out = ToolOutcome::err(e.to_string());
+                if let Some(structured) = out.structured.as_mut() {
+                    structured["code"] = json!(e.code().as_str());
+                    structured["replacement"] = renamed.replacement();
+                }
+                return out;
+            }
             Err(e) => {
                 let (code, sqlstate) = (e.code(), e.sqlstate());
                 let mut out = self.error_outcome(e, &sent).await;
@@ -492,8 +528,8 @@ impl ToolRouter {
     /// for `run_select`, since `outcome.text` is what `content[0].text`
     /// sends to the model. Placed here (the single choke point every tool's
     /// result passes through before the MCP transport) rather than in each
-    /// handler: internal tool-to-tool reuse (`auto_tune_query` calling
-    /// `self.suggest_indexes(...)` directly, `deep_plan_analysis` reading
+    /// handler: internal tool-to-tool reuse (`suggest_indexes` reading
+    /// `plan_analysis`, `plan_analysis` reading
     /// `run_explain_in_transaction`'s row-objects) goes through direct method
     /// calls, never `call()`/`call_inner()` — so those internal consumers
     /// keep seeing the original row-object shape they depend on, and only
@@ -593,6 +629,12 @@ impl ToolRouter {
     }
 
     async fn call_inner(&self, name: &str, args: Value) -> Result<ToolOutcome, ToolError> {
+        // First of all: a removed name runs nothing and opens no connection.
+        if !self.custom_only
+            && let Some(renamed) = crate::registry::renamed(name)
+        {
+            return Err(ToolError::Renamed(renamed));
+        }
         let custom = self.custom.get(name);
         let tool = match ToolName::parse(name) {
             Some(tool) if custom.is_none() && !self.custom_only => Some(tool),
@@ -633,16 +675,12 @@ impl ToolRouter {
             ToolName::AddDatabase => {
                 crate::add_database::add_database(&self.session, &self.setups, &args).await
             }
-            ToolName::SetupConnection => self.setup_connection_tool(&args).await,
             ToolName::SaveProfile => self.save_profile_tool(&args).await,
             ToolName::TestProfile => self.test_profile_tool(&args).await,
-            ToolName::ExportProfile => self.export_profile_tool(&args).await,
-            ToolName::ImportProfile => self.import_profile_tool(&args).await,
             ToolName::ResolveTarget => self.resolve_target(&args).await,
             ToolName::Orient => self.orient(&args).await,
             ToolName::InspectOrSearch => self.inspect_or_search(&args).await,
             ToolName::SearchAllDatabases => self.search_all_databases(&args).await,
-            ToolName::SearchSchema => self.search_schema(&args).await,
             ToolName::DescribeObject => self.describe_object(&args).await,
             ToolName::GetJoinPath => self.get_join_path(&args).await,
             ToolName::SampleValues => self.sample_values(&args).await,
@@ -654,42 +692,29 @@ impl ToolRouter {
             ToolName::SlowQueries => self.slow_queries(&args).await,
             ToolName::DbHealthCheck => self.db_health_check(&args).await,
             ToolName::GetIndexStatus => self.get_index_status().await,
-            ToolName::ListExtensions => self.list_extensions().await,
             ToolName::ServerSettings => self.server_settings(&args).await,
             ToolName::SuggestIndexes => self.suggest_indexes(&args).await,
-            ToolName::FindUnusedIndexes => self.find_unused_indexes(&args).await,
             ToolName::BloatReport => self.bloat_report(&args).await,
             ToolName::FindMissingFks => self.find_missing_fks(&args).await,
             ToolName::ExportQuery => self.export_query(&args).await,
             ToolName::ListRoles => self.list_roles(&args).await,
-            ToolName::DbDashboard => self.db_dashboard().await,
-            ToolName::DeepPlanAnalysis => self.deep_plan_analysis(&args).await,
             ToolName::SchemaDiff => self.schema_diff(&args).await,
-            ToolName::GenerateMigration => self.generate_migration(&args).await,
             ToolName::ExecuteSql => self.execute_sql_tool(&args).await,
             ToolName::EditRow => self.edit_row_tool(&args).await,
             ToolName::ImportData => self.import_data_tool(&args).await,
             ToolName::ApplyDdl => self.apply_ddl_tool(&args).await,
-            ToolName::CreateIndexConcurrently => self.create_index_concurrently_tool(&args).await,
             ToolName::RunMaintenance => self.run_maintenance_tool(&args).await,
             ToolName::TerminateQuery => self.terminate_query_tool(&args).await,
             ToolName::SetApprovalMode => {
                 let payload = crate::approval::set_approval_mode(&self.session, &args).await?;
                 Ok(ToolOutcome::ok_json(payload))
             }
-            ToolName::AutoTuneQuery => self.auto_tune_query(&args).await,
             ToolName::CheckDdlSafety => self.check_ddl_safety_tool(&args).await,
-            ToolName::RebuildIndex => self.rebuild_index_tool(&args).await,
             ToolName::RefreshIndex => self.refresh_index_tool(&args).await,
         };
         let mut outcome = outcome?;
         if self.session.is_stateless() {
             crate::stateless::attach_context(tool, &mut outcome);
-        }
-        if let Some(sentence) = tool.deprecation()
-            && let Some(obj) = outcome.structured.as_mut().and_then(Value::as_object_mut)
-        {
-            obj.insert("deprecated".into(), json!(sentence));
         }
         Ok(outcome)
     }
@@ -804,14 +829,6 @@ impl ToolRouter {
         .await
     }
 
-    async fn create_index_concurrently_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        let sql = args
-            .get("sql")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
-        create_index_concurrently(&self.session, sql, approved_by_user(args)).await
-    }
-
     async fn run_maintenance_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         run_maintenance(&self.session, args).await
     }
@@ -872,7 +889,7 @@ impl ToolRouter {
             .filter(|s| !s.is_empty());
         if hint.is_none() && object_hint.is_none() {
             return Err(ToolError::InvalidArgs(
-                "At least one of \"hint\" or \"objectHint\" is required.".into(),
+                "At least one of \"hint\" or \"object_hint\" is required.".into(),
             ));
         }
 
@@ -1534,38 +1551,6 @@ impl ToolRouter {
         }
     }
 
-    async fn auto_tune_query(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        let sql = args
-            .get("sql")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
-
-        let deep_plan = self
-            .deep_plan_analysis(&json!({ "sql": sql, "analyze": true }))
-            .await?;
-
-        let suggestions_res = self.index_report(&json!({ "sql": sql })).await;
-        let (suggestions_data, suggestions_error) = match suggestions_res {
-            Ok(outcome) => (outcome.structured.unwrap_or(json!([])), None),
-            Err(e) => (json!([]), Some(e.to_string())),
-        };
-
-        let summary_text = Self::build_tuning_summary(&deep_plan.structured, &suggestions_data);
-
-        let mut payload = json!({
-            "target_query": sql,
-            "deep_plan_analysis": deep_plan.structured,
-            "index_suggestions": suggestions_data,
-            "tuning_summary": summary_text,
-        });
-
-        if let Some(err) = suggestions_error {
-            payload["suggestions_error"] = json!(err);
-        }
-
-        Ok(ToolOutcome::ok_json(payload))
-    }
-
     async fn check_ddl_safety_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         let ddl = args
             .get("ddl")
@@ -1576,7 +1561,7 @@ impl ToolRouter {
         Ok(ToolOutcome::ok_json(report))
     }
 
-    async fn rebuild_index_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+    async fn full_index_build(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         let store = self
             .index_store()
             .ok_or_else(|| ToolError::Execution("Index store unavailable".into()))?;
@@ -1622,7 +1607,7 @@ impl ToolRouter {
         let full = optional_bool(args, "full")?.unwrap_or(false);
         let depth = optional_choice(args, "depth", &["structure", "shallow", "profiles", "full"])?;
         if full {
-            return self.rebuild_index_tool(args).await;
+            return self.full_index_build(args).await;
         }
         if depth.is_some() {
             return Err(ToolError::InvalidArgs(
@@ -1762,124 +1747,6 @@ impl ToolRouter {
             .map_err(|e| ToolError::Execution(e.to_string()))
     }
 
-    async fn setup_connection_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        let profile_name = args
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("default");
-
-        let candidates = crate::detect::ConnectionDetector::detect_all(None);
-
-        let url = args.get("url").and_then(|v| v.as_str());
-        let host = args.get("host").and_then(|v| v.as_str());
-        let port = args.get("port").and_then(|v| v.as_u64()).map(|n| n as u16);
-        let dbname = args.get("dbname").and_then(|v| v.as_str());
-        let user = args.get("user").and_then(|v| v.as_str());
-        let password = args.get("password").and_then(|v| v.as_str());
-        let sslmode = args.get("sslmode").and_then(|v| v.as_str());
-
-        let best_cand = candidates
-            .iter()
-            .find(|c| c.is_complete)
-            .or_else(|| candidates.first());
-
-        let res_host = host.or_else(|| best_cand.and_then(|c| c.host.as_deref()));
-        let res_port = port.or_else(|| best_cand.and_then(|c| c.port));
-        let res_dbname = dbname.or_else(|| best_cand.and_then(|c| c.dbname.as_deref()));
-        let res_user = user.or_else(|| best_cand.and_then(|c| c.user.as_deref()));
-        let res_password = password.or_else(|| best_cand.and_then(|c| c.password.as_deref()));
-        let res_url = url.or_else(|| best_cand.and_then(|c| c.url.as_deref()));
-        let res_sslmode = sslmode.or_else(|| best_cand.and_then(|c| c.sslmode.as_deref()));
-
-        if res_url.is_none() && (res_host.is_none() || res_dbname.is_none() || res_user.is_none()) {
-            let missing: Vec<&str> = vec![
-                if res_host.is_none() {
-                    Some("host")
-                } else {
-                    None
-                },
-                if res_dbname.is_none() {
-                    Some("dbname")
-                } else {
-                    None
-                },
-                if res_user.is_none() {
-                    Some("user")
-                } else {
-                    None
-                },
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-
-            return Ok(ToolOutcome::ok_json(json!({
-                "status": "needs_input",
-                "message": "Insufficient connection details. Please supply missing fields.",
-                "detectedCandidates": candidates.iter().map(|c| c.redacted_json()).collect::<Vec<_>>(),
-                "missingFields": missing
-            })));
-        }
-
-        let params = nexql_conn::ConnectionParams {
-            url: res_url.map(String::from),
-            host: res_host.map(String::from),
-            port: res_port,
-            dbname: res_dbname.map(String::from),
-            user: res_user.map(String::from),
-            password: res_password.map(String::from),
-            sslmode: res_sslmode.map(String::from),
-            ..Default::default()
-        };
-
-        match nexql_conn::test_connection(&params).await {
-            Ok(report) => {
-                let routed =
-                    Self::route_password_to_keyring(profile_name, params.password.as_deref())?;
-                let p_config = nexql_conn::ProfileConfig {
-                    url: params.url.clone(),
-                    host: params.host.clone(),
-                    port: params.port,
-                    dbname: params.dbname.clone(),
-                    user: params.user.clone(),
-                    password: routed.password,
-                    sslmode: params.sslmode.clone(),
-                    credential_provider: routed.credential_provider,
-                    password_file: routed.password_file,
-                    ..Default::default()
-                };
-
-                let path = nexql_conn::ConfigFile::default_path().ok_or_else(|| {
-                    ToolError::Execution("Could not resolve config directory".into())
-                })?;
-                let mut cfg = nexql_conn::ConfigFile::load_path_migrated(&path)
-                    .map(|(c, _)| c)
-                    .unwrap_or_default();
-                cfg.upsert_profile(profile_name, p_config.clone());
-                let backup = cfg
-                    .save(&path)
-                    .map_err(|e| ToolError::Execution(e.to_string()))?;
-                self.register_profile_in_session(profile_name, &p_config)?;
-
-                Ok(ToolOutcome::ok_json(json!({
-                    "status": "configured",
-                    "profileName": profile_name,
-                    "serverVersion": report.server_version,
-                    "isSuperuser": report.is_superuser,
-                    "latencyMs": report.latency.as_millis(),
-                    "configPath": path.to_string_lossy().to_string(),
-                    "backup": backup.map(|b| b.to_string_lossy().to_string()),
-                    "sessionReloaded": true,
-                })))
-            }
-            Err(e) => Ok(ToolOutcome::ok_json(json!({
-                "status": "failed",
-                "error": e.to_string(),
-                "detectedCandidates": candidates.iter().map(|c| c.redacted_json()).collect::<Vec<_>>()
-            }))),
-        }
-    }
-
     async fn save_profile_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         let name = args
             .get("name")
@@ -2017,90 +1884,6 @@ impl ToolRouter {
                 "error": e.to_string()
             }))),
         }
-    }
-
-    async fn export_profile_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        let format = args
-            .get("format")
-            .and_then(|v| v.as_str())
-            .unwrap_or("full");
-        let path = nexql_conn::ConfigFile::default_path()
-            .ok_or_else(|| ToolError::Execution("Could not resolve config directory".into()))?;
-        let cfg = nexql_conn::ConfigFile::load_path_migrated(&path)
-            .map(|(c, _)| c)
-            .unwrap_or_default();
-
-        if format == "project" {
-            let proj = cfg.export_shareable();
-            let toml_str =
-                toml::to_string_pretty(&proj).map_err(|e| ToolError::Execution(e.to_string()))?;
-            Ok(ToolOutcome::ok_json(json!({
-                "format": "project",
-                "filename": ".nexql/config.toml",
-                "description": "Project policy overlay (no credentials). Use format=full for shareable connection profiles.",
-                "content": toml_str,
-            })))
-        } else {
-            let sanitized = cfg.export_full_sanitized();
-            let toml_str = sanitized
-                .to_toml_string()
-                .map_err(|e| ToolError::Execution(e.to_string()))?;
-            Ok(ToolOutcome::ok_json(json!({
-                "format": "full",
-                "description": "Full user config with passwords and secrets stripped — suitable for team sharing.",
-                "profileCount": sanitized.profiles.len(),
-                "content": toml_str,
-            })))
-        }
-    }
-
-    async fn import_profile_tool(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        let content = if let Some(c) = args.get("content").and_then(|v| v.as_str()) {
-            c.to_string()
-        } else if let Some(p) = args.get("path").and_then(|v| v.as_str()) {
-            std::fs::read_to_string(p)
-                .map_err(|e| ToolError::Execution(format!("failed to read file {p}: {e}")))?
-        } else {
-            return Err(ToolError::Execution(
-                "either 'content' or 'path' must be specified".into(),
-            ));
-        };
-
-        let path = nexql_conn::ConfigFile::default_path()
-            .ok_or_else(|| ToolError::Execution("Could not resolve config directory".into()))?;
-        let mut cfg = nexql_conn::ConfigFile::load_path_migrated(&path)
-            .map(|(c, _)| c)
-            .unwrap_or_default();
-
-        let imported: nexql_conn::ConfigFile = toml::from_str(&content)
-            .map_err(|e| ToolError::Execution(format!("failed to parse TOML content: {e}")))?;
-
-        let mut count = 0;
-        let mut imported_names: Vec<String> = Vec::new();
-        for (name, prof) in imported.profiles {
-            let prepared = nexql_conn::prepare_profile_for_persist(&name, prof)
-                .map_err(|e| ToolError::Execution(e.to_string()))?;
-            cfg.upsert_profile(name.clone(), prepared.clone());
-            self.register_profile_in_session(&name, &prepared)?;
-            imported_names.push(name);
-            count += 1;
-        }
-        if imported.default_profile.is_some() {
-            cfg.default_profile = imported.default_profile;
-        }
-
-        let backup = cfg
-            .save(&path)
-            .map_err(|e| ToolError::Execution(e.to_string()))?;
-
-        Ok(ToolOutcome::ok_json(json!({
-            "status": "imported",
-            "imported_profiles": count,
-            "profiles": imported_names,
-            "configPath": path.to_string_lossy().to_string(),
-            "backup": backup.map(|b| b.to_string_lossy().to_string()),
-            "sessionReloaded": true,
-        })))
     }
 
     /// Build a structure-only index when none exists for the given connection/database.
@@ -2344,40 +2127,6 @@ impl ToolRouter {
         }
         let svc = IndexQueryService::new(store, &connection_id, &database);
         Self::resolve_indexed_ref_soft(&svc, ref_)
-    }
-
-    async fn search_schema(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        let query = args
-            .get("query")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim();
-        if query.is_empty() {
-            return Ok(ToolOutcome::ok_json(json!([])));
-        }
-        let (store, connection_id, database) = self.index_service().await?;
-        let svc = IndexQueryService::new(store, &connection_id, &database);
-        let filter = self.query_filter();
-        let hits = svc.search_schema(
-            query,
-            SEARCH_SCHEMA_LIMIT,
-            Some(&filter),
-            SearchOptions {
-                use_semantic: self.use_semantic,
-                embedder: self.embedder.as_deref(),
-            },
-        )?;
-        let rows: Vec<Value> = hits
-            .into_iter()
-            .map(|h| {
-                json!({
-                    "ref": h.ref_,
-                    "score": round_score(h.score),
-                    "kind": h.kind,
-                })
-            })
-            .collect();
-        Ok(ToolOutcome::ok_json(json!(rows)))
     }
 
     async fn inspect_or_search(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
@@ -2944,7 +2693,7 @@ impl ToolRouter {
             None if database.is_some() => self.session.active_context().await.0,
             None => {
                 return Err(ToolError::InvalidArgs(
-                    "pass connectionId, database, or both".into(),
+                    "pass connection_id, database, or both".into(),
                 ));
             }
         };
@@ -3544,7 +3293,7 @@ impl ToolRouter {
 
     async fn db_health_check(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         if optional_choice(args, "detail", &["summary", "full"])? == Some("full") {
-            return self.db_dashboard().await;
+            return self.full_health_report().await;
         }
         let client = self.session.checkout().await?;
         let sections: &[(&str, &str)] = &[
@@ -3676,12 +3425,6 @@ impl ToolRouter {
         })))
     }
 
-    async fn list_extensions(&self) -> Result<ToolOutcome, ToolError> {
-        let client = self.session.checkout().await?;
-        let rows = client.query(sql::list_extensions(), &[]).await?;
-        Ok(ToolOutcome::ok_json(rows_to_json(&rows)))
-    }
-
     async fn server_settings(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         let extensions = match args.get("include") {
             None | Some(Value::Null) => false,
@@ -3700,7 +3443,7 @@ impl ToolRouter {
         let rows = client.query(sql::server_settings(), &[]).await?;
         let mut payload = ensure_structured_object(rows_to_json(&rows));
         if extensions {
-            let rows = client.query(sql::list_extensions(), &[]).await?;
+            let rows = client.query(sql::extensions(), &[]).await?;
             payload["extensions"] = rows_to_json(&rows);
         }
         Ok(ToolOutcome::ok_json(payload))
@@ -3714,9 +3457,10 @@ impl ToolRouter {
             return Ok(report);
         };
         let suggestions = report.structured.unwrap_or(Value::Null);
-        let plan = self
-            .deep_plan_analysis(&json!({ "sql": sql, "analyze": analyze }))
-            .await;
+        let plan = match self.execution_scope_from_args(&json!({})).await {
+            Ok(scope) => self.plan_analysis(sql, analyze, &scope).await,
+            Err(e) => Err(e),
+        };
         let mut payload = suggestions.clone();
         match plan {
             Ok(plan) => {
@@ -3851,10 +3595,6 @@ impl ToolRouter {
         Ok(ToolOutcome::ok_json(payload))
     }
 
-    async fn find_unused_indexes(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        self.unused_indexes(args, None).await
-    }
-
     async fn unused_indexes(
         &self,
         args: &Value,
@@ -3868,7 +3608,7 @@ impl ToolRouter {
         let client = self.session.checkout().await?;
         let table = table.as_ref().map(|(s, t)| (s.as_str(), t.as_str()));
         let rows = client
-            .query(&sql::find_unused_indexes(limit, table), &[])
+            .query(&sql::unused_indexes(limit, table), &[])
             .await?;
         let indexes = rows_to_json(&rows);
         if indexes.as_array().map(|a| a.is_empty()).unwrap_or(true) {
@@ -4123,7 +3863,7 @@ impl ToolRouter {
         Ok(ToolOutcome::ok_json(payload))
     }
 
-    async fn db_dashboard(&self) -> Result<ToolOutcome, ToolError> {
+    async fn full_health_report(&self) -> Result<ToolOutcome, ToolError> {
         let client = self.session.checkout().await?;
         let sections: &[(&str, &str)] = &[
             ("db_info", sql::dashboard_db_info()),
@@ -4170,19 +3910,6 @@ impl ToolRouter {
         Ok(ToolOutcome::ok_json(Value::Object(report)))
     }
 
-    async fn deep_plan_analysis(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        let sql = args
-            .get("sql")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ToolError::InvalidArgs("sql is required".into()))?;
-        let analyze = args
-            .get("analyze")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-        let scope = self.execution_scope_from_args(&json!({})).await?;
-        self.plan_analysis(sql, analyze, &scope).await
-    }
-
     async fn plan_analysis(
         &self,
         sql: &str,
@@ -4218,7 +3945,7 @@ impl ToolRouter {
 
     async fn schema_diff(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         if optional_choice(args, "output", &["diff", "migration"])? == Some("migration") {
-            return self.generate_migration(args).await;
+            return self.migration_script(args).await;
         }
         let source_schema = args
             .get("sourceSchema")
@@ -4248,7 +3975,7 @@ impl ToolRouter {
         })))
     }
 
-    async fn generate_migration(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+    async fn migration_script(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         let source_schema = args
             .get("sourceSchema")
             .and_then(|v| v.as_str())
@@ -4956,6 +4683,30 @@ fn sql_param_boxes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arguments_go_by_their_older_names_too() {
+        for (name, older) in ARGUMENT_NAMES {
+            for given in [
+                json!({ *name: "x" }),
+                json!({ *older: "x" }),
+                json!({ *name: "x", *older: "x" }),
+            ] {
+                let mut args = given;
+                settle_argument_names(&mut args).unwrap();
+                assert_eq!(args, json!({ *older: "x" }));
+            }
+            let mut differ = json!({ *name: "x", *older: "y" });
+            assert!(settle_argument_names(&mut differ).is_err());
+            // The documented name is the one tools list.
+            let listed = |key: &str| {
+                active_tools()
+                    .iter()
+                    .any(|t| t.input_schema["properties"].get(key).is_some())
+            };
+            assert!(listed(name) && !listed(older), "{name}");
+        }
+    }
     use crate::plan::build_explain_sql;
     use nexql_policy::PolicyFilter;
     use serde_json::json;
@@ -5073,25 +4824,20 @@ mod tests {
         let router = ToolRouter::with_index_store(session, None);
         assert_eq!(router.specs().len(), ToolName::ACTIVE.len());
         let names: Vec<_> = router.specs().iter().map(|s| s.name.as_str()).collect();
-        assert!(names.contains(&"search_schema"));
+        assert!(names.contains(&"inspect_or_search"));
         assert!(names.contains(&"get_ddl"));
-        assert!(names.contains(&"deep_plan_analysis"));
+        assert!(names.contains(&"explain_query"));
         assert!(names.contains(&"get_index_status"));
-        assert!(names.contains(&"list_extensions"));
         assert!(names.contains(&"server_settings"));
         assert!(names.contains(&"suggest_indexes"));
-        assert!(names.contains(&"find_unused_indexes"));
         assert!(names.contains(&"bloat_report"));
         assert!(names.contains(&"find_missing_fks"));
         assert!(names.contains(&"export_query"));
         assert!(names.contains(&"list_roles"));
-        assert!(names.contains(&"db_dashboard"));
-        assert!(names.contains(&"deep_plan_analysis"));
         assert!(names.contains(&"execute_sql"));
         assert!(names.contains(&"edit_row"));
         assert!(names.contains(&"import_data"));
         assert!(names.contains(&"apply_ddl"));
-        assert!(names.contains(&"create_index_concurrently"));
         assert!(names.contains(&"run_maintenance"));
         assert!(names.contains(&"terminate_query"));
     }
@@ -5109,7 +4855,7 @@ mod tests {
                 json!({ "sql": "DROP TABLE t", "approved_by_user": true }),
             ),
             (
-                "create_index_concurrently",
+                "apply_ddl",
                 json!({ "sql": "CREATE INDEX CONCURRENTLY i ON t (a)", "approved_by_user": true }),
             ),
             (
@@ -5211,7 +4957,7 @@ mod tests {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
         let router = ToolRouter::with_index_store(session, None);
         let out = router
-            .call("search_schema", json!({ "query": "users" }))
+            .call("inspect_or_search", json!({ "query": "users" }))
             .await;
         assert!(out.is_error, "{}", out.text);
         assert!(
@@ -5401,7 +5147,7 @@ mod tests {
         let outcome = ToolOutcome::ok_json(json!({
             "rows": [{ "name": "pgcrypto" }, { "name": "pg_stat_statements" }]
         }));
-        let out = ToolRouter::columnarize_outcome("list_extensions", outcome);
+        let out = ToolRouter::columnarize_outcome("server_settings", outcome);
         let structured = out.structured.unwrap();
         assert_eq!(structured["columns"], json!(["name"]));
         assert_eq!(
@@ -5417,7 +5163,7 @@ mod tests {
     }
 
     /// Regression guard for the exact risk found while planning full Issue 5:
-    /// `auto_tune_query` reads `suggestions.get("high_seq_scan_tables")` etc.
+    /// `suggest_indexes` reads `suggestions.get("high_seq_scan_tables")` etc.
     /// as an array directly (`build_tuning_summary`, exec.rs) — if that ever
     /// went through the columnar choke point it would silently become an
     /// object and `.as_array()` would return `None`, zeroing the count. This
@@ -5752,7 +5498,7 @@ mod tests {
 
     /// Issue 4: `orient` should answer "what tables/joins exist" in one call
     /// from the same fixture that previously needed `list_objects` +
-    /// `search_schema` + `get_join_path` ×N to piece together.
+    /// `inspect_or_search` + `get_join_path` ×N to piece together.
     #[tokio::test]
     async fn orient_lists_tables_and_declared_joins() {
         let router = join_path_router();
@@ -5927,7 +5673,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn setup_connection_returns_needs_input_when_incomplete() {
+    async fn add_database_returns_needs_input_when_incomplete() {
         unsafe {
             std::env::remove_var("DATABASE_URL");
             std::env::remove_var("POSTGRES_URL");
@@ -5935,7 +5681,7 @@ mod tests {
         }
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
         let router = ToolRouter::new(session);
-        let out = router.call("setup_connection", json!({})).await;
+        let out = router.call("add_database", json!({})).await;
         let structured = out.structured.expect("structured outcome");
         assert!(structured.get("status").is_some());
     }
@@ -5975,7 +5721,7 @@ mod tests {
         );
     }
 
-    /// Second-review finding: setup_connection/save_profile copied the raw
+    /// Second-review finding: the save paths copied the raw
     /// password arg verbatim into the persisted TOML config (plus a plaintext
     /// `.bak-<ts>` backup on every overwrite). Environment-independent
     /// invariant (keyring backend availability varies by host, e.g. CI): the

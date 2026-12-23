@@ -34,10 +34,9 @@ trial and error, which is what this doc exists to save you from.
    the raise budget before picking a batch size.
 
 4. **For DDL, prefer `check_ddl_safety` first.** `apply_ddl` gates CRITICAL-risk
-   statements (`DROP TABLE`, `TRUNCATE`, …) behind `confirm_destructive: true`
-   — call `check_ddl_safety` to see the classification before deciding whether
-   to pass it, or use `dry_run: true` to preview without executing (dry-run
-   calls never need `confirm_destructive`).
+   statements (`DROP TABLE`, `TRUNCATE`, …) behind the user's approval. Call
+   `check_ddl_safety` to see the classification first, or use `dry_run: true`
+   to run the statement and roll it back.
 
 ## Server-side ceiling
 
