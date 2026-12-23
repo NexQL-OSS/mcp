@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::{CommandFactory, ValueEnum};
-use nexql_conn::{ConfigFile, ProfileConfig, ProjectConfigFile};
+use nexql_conn::{ConfigFile, CustomToolConfig, CustomToolParam, ProfileConfig, ProjectConfigFile};
 use nexql_proto::ProtoError;
 use nexql_tools::schema::{ToolSpec, tools_for_profile};
 use nexql_tools::{ErrorCode, ToolName, ToolProfile};
@@ -45,6 +45,8 @@ fn contract() -> Value {
         "cli": command(&cli),
         "config_keys": {
             "ConfigFile": struct_fields::<ConfigFile>(),
+            "CustomToolConfig": struct_fields::<CustomToolConfig>(),
+            "CustomToolParam": struct_fields::<CustomToolParam>(),
             "ProfileConfig": struct_fields::<ProfileConfig>(),
             "ProjectConfigFile": struct_fields::<ProjectConfigFile>(),
         },

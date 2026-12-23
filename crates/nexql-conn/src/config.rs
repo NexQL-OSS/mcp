@@ -19,8 +19,39 @@ pub struct ConfigFile {
     /// folder. Unset (the default) keeps no log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audit_log: Option<String>,
+    /// The user's own queries offered as tools. Each entry is a
+    /// [`CustomToolConfig`], read on its own so that a mistake in one does not
+    /// make the whole file unreadable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<toml::Table>,
     #[serde(default)]
     pub profiles: HashMap<String, ProfileConfig>,
+}
+
+/// One `[[tools]]` entry: a read-only query offered as a tool.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CustomToolConfig {
+    pub name: String,
+    pub description: String,
+    /// One read-only statement. `$1` is the first of `params`.
+    pub sql: String,
+    /// Profile the query always runs on. Unset: the current connection.
+    pub connection: Option<String>,
+    #[serde(default)]
+    pub params: Vec<CustomToolParam>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CustomToolParam {
+    pub name: String,
+    /// `text`, `integer`, `number`, `boolean`, `date`, `timestamp` or `uuid`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub description: Option<String>,
+    /// `false`: may be left out, and is NULL then. Default `true`.
+    pub required: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -244,6 +275,8 @@ const PROJECT_FORBIDDEN_KEYS: &[&str] = &[
     "unmask_columns",
     "personal_data_heuristics",
     "sensitive_name_heuristics",
+    // Tools run SQL the user chose, so only the user's own config defines them.
+    "tools",
 ];
 
 /// Load and sanitize a project config file.
@@ -812,6 +845,23 @@ max_rows = 200
         let loaded = ConfigFile::load_path(&path).unwrap();
         assert_eq!(loaded.default_profile.as_deref(), Some("local"));
         assert_eq!(loaded.profiles["local"].max_rows, Some(500));
+    }
+
+    #[test]
+    fn saving_a_profile_keeps_the_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        // The second one is wrong, and still the user's.
+        let text = "[[tools]]\nname = \"a\"\ndescription = \"d\"\nsql = \"SELECT $1\"\nparams = [{ name = \"v\", type = \"text\" }]\n\n[[tools]]\nnmae = \"b\"\n";
+        std::fs::write(&path, text).unwrap();
+        let mut cfg = ConfigFile::load_path(&path).unwrap();
+        let before = cfg.tools.clone();
+        assert_eq!(before.len(), 2);
+        cfg.upsert_profile("local", ProfileConfig::default());
+        cfg.save(&path).unwrap();
+        let after = ConfigFile::load_path(&path).unwrap();
+        assert_eq!(after.tools, before);
+        assert!(after.profiles.contains_key("local"));
     }
 
     /// A profile without `folder`/`tags` serializes exactly as before those

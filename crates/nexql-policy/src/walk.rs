@@ -43,6 +43,8 @@ pub(crate) struct SqlFacts {
     /// A `SELECT … INTO` appears somewhere.
     pub select_into: bool,
     pub copies: Vec<CopyRef>,
+    /// The number of every `$n`.
+    pub parameters: BTreeSet<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -460,7 +462,11 @@ impl Serializer for &mut Walker {
         Ok(())
     }
 
-    fn serialize_i32(self, _: i32) -> Result<(), WalkError> {
+    fn serialize_i32(self, value: i32) -> Result<(), WalkError> {
+        let frame = self.top()?;
+        if (frame.name, frame.field) == ("ParamRef", "number") {
+            self.facts.parameters.insert(value);
+        }
         Ok(())
     }
     fn serialize_i64(self, _: i64) -> Result<(), WalkError> {

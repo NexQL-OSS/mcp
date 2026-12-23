@@ -11,6 +11,14 @@ default_profile = "local"
 # new file is started and five old ones are kept.
 # audit_log = "audit.jsonl"
 
+# Your own query as a tool: docs/custom-tools.md. Only this file can define
+# them, and only for reading.
+# [[tools]]
+# name = "orders_of_customer"
+# description = "Latest orders of one customer."
+# sql = "SELECT id, total FROM shop.orders WHERE customer_id = $1"
+# params = [{ name = "customer_id", type = "integer" }]
+
 [profiles.local]
 url = "postgres://dev@localhost:5432/appdb"
 access_mode = "read"

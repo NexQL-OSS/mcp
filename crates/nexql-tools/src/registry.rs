@@ -14,6 +14,9 @@ pub enum ToolProfile {
     Dba,
     /// Minimal initial tool surface + discover_tools meta-tool for lazy tool activation.
     Meta,
+    /// Only the tools the user defined in their config (see `crate::custom`).
+    /// Unlike the other sets this one is enforced: no other tool can be called.
+    Custom,
     /// All active MCP surface tools.
     #[default]
     Full,
@@ -26,6 +29,7 @@ impl ToolProfile {
             Self::Query => "query",
             Self::Dba => "dba",
             Self::Meta => "meta",
+            Self::Custom => "custom",
             Self::Full => "full",
         }
     }
@@ -36,6 +40,7 @@ impl ToolProfile {
             "query" => Some(Self::Query),
             "dba" => Some(Self::Dba),
             "meta" => Some(Self::Meta),
+            "custom" => Some(Self::Custom),
             "full" => Some(Self::Full),
             _ => None,
         }
@@ -408,6 +413,7 @@ impl ToolName {
             ToolProfile::Query => Self::QUERY_PROFILE,
             ToolProfile::Dba => Self::DBA_PROFILE,
             ToolProfile::Meta => Self::META_PROFILE,
+            ToolProfile::Custom => &[],
             ToolProfile::Full => Self::ACTIVE,
         }
     }
@@ -475,6 +481,11 @@ impl ToolName {
 
     pub fn parse(s: &str) -> Option<Self> {
         Self::ACTIVE.iter().copied().find(|t| t.as_str() == s)
+    }
+
+    /// True for a name a tool of the user's own may not have.
+    pub fn is_taken(name: &str) -> bool {
+        Self::parse(name).is_some()
     }
 
     /// Lowest access mode that runs this tool without a per-call prompt in

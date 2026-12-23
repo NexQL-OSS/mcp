@@ -16,10 +16,11 @@ pub mod secret_encrypted;
 pub mod tls;
 
 pub use config::{
-    ConfigFile, ProfileConfig, ProjectConfigFile, SecretMigrationReport,
-    config_plaintext_secret_warnings, find_project_config, load_path_migrated, load_project_config,
-    log_secret_migration_report, migrate_plaintext_secrets, prepare_profile_for_persist,
-    profile_has_plaintext_secret, write_with_backup,
+    ConfigFile, CustomToolConfig, CustomToolParam, ProfileConfig, ProjectConfigFile,
+    SecretMigrationReport, config_plaintext_secret_warnings, find_project_config,
+    load_path_migrated, load_project_config, log_secret_migration_report,
+    migrate_plaintext_secrets, prepare_profile_for_persist, profile_has_plaintext_secret,
+    write_with_backup,
 };
 pub use error::{ConnError, format_postgres_error, format_postgres_error_without_values};
 pub use pool::{

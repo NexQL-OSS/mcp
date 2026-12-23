@@ -66,6 +66,8 @@ enum CliToolProfile {
     Query,
     Dba,
     Meta,
+    /// Only the queries under `[[tools]]` in your config.
+    Custom,
     Full,
 }
 
@@ -76,6 +78,7 @@ impl From<CliToolProfile> for nexql_tools::ToolProfile {
             CliToolProfile::Query => nexql_tools::ToolProfile::Query,
             CliToolProfile::Dba => nexql_tools::ToolProfile::Dba,
             CliToolProfile::Meta => nexql_tools::ToolProfile::Meta,
+            CliToolProfile::Custom => nexql_tools::ToolProfile::Custom,
             CliToolProfile::Full => nexql_tools::ToolProfile::Full,
         }
     }
@@ -575,6 +578,15 @@ impl SslArgs {
     }
 }
 
+fn annotations(h: nexql_tools::ToolHints) -> ToolAnnotations {
+    ToolAnnotations {
+        read_only_hint: Some(h.read_only),
+        destructive_hint: Some(h.destructive),
+        idempotent_hint: Some(h.idempotent),
+        open_world_hint: Some(h.open_world),
+    }
+}
+
 struct RouterBackend {
     router: ToolRouter,
     /// Serves one request of a client without a session (MCP 2026-07-28).
@@ -599,14 +611,21 @@ impl ToolBackend for RouterBackend {
                     output_schema: s.output_schema.clone(),
                     description: s.description.to_string(),
                     input_schema: s.input_schema.clone(),
-                    annotations: Some(ToolAnnotations {
-                        read_only_hint: Some(h.read_only),
-                        destructive_hint: Some(h.destructive),
-                        idempotent_hint: Some(h.idempotent),
-                        open_world_hint: Some(h.open_world),
-                    }),
+                    annotations: Some(annotations(h)),
                 }
             })
+            .chain(self.router.custom_specs().into_iter().map(|s| {
+                let h = nexql_tools::CUSTOM_TOOL_HINTS;
+                ToolDescriptor {
+                    // The user chose the name, so it is the best title too.
+                    title: s.name.clone(),
+                    name: s.name,
+                    output_schema: s.output_schema,
+                    description: s.description,
+                    input_schema: s.input_schema,
+                    annotations: Some(annotations(h)),
+                }
+            }))
             .collect()
     }
 
@@ -632,7 +651,7 @@ impl ToolBackend for RouterBackend {
     }
 
     fn has_tool(&self, name: &str) -> bool {
-        nexql_tools::ToolName::parse(name).is_some()
+        self.router.has_tool(name)
     }
 
     async fn call_tool(&self, name: &str, arguments: Value) -> ToolCallResult {
@@ -1438,6 +1457,15 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
         }
     }
 
+    let names: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
+    let custom = custom_tools(cli).for_connections(&names);
+    for problem in &custom.problems {
+        eprintln!("warning: {problem}. This tool is not offered.");
+    }
+    if cli.tools == CliToolProfile::Custom && custom.is_empty() {
+        return Err("--tools custom, and the config has no usable [[tools]] entry".into());
+    }
+
     let access_ceiling = access_ceiling(cli_mode, &connections);
     let session = if connections.is_empty() {
         ToolSession::empty()
@@ -1501,6 +1529,7 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
 
     let mut router = ToolRouter::new(session.clone())
         .with_profile(cli.tools.into())
+        .with_custom_tools(custom)
         .with_access_ceiling(access_ceiling)
         .with_semantic(cli.embeddings.is_local(), embedder);
     if cli.access.managed_extension {
@@ -1546,6 +1575,12 @@ async fn build_mcp_handler(cli: &Cli) -> Result<BuiltHandler, Box<dyn std::error
     Ok((handler, template, session))
 }
 
+/// Server instructions with `--tools custom`.
+const CUSTOM_ONLY_INSTRUCTIONS: &str = "\
+Each tool runs one fixed read-only query on a Postgres database, chosen by the user. Only the arguments change. \
+Other SQL cannot be run here. \
+Some columns (emails, phones, names, secrets) may come back masked as <redacted>; tell the user rather than trying to work around it.";
+
 /// What every client session's [`McpHandler`] is built from: the configured
 /// router (tool list, notices, semantic search) and the update notice.
 struct HandlerTemplate {
@@ -1585,15 +1620,20 @@ impl HandlerTemplate {
         router: ToolRouter,
         stateless: bool,
     ) -> McpHandler {
+        let custom_only = router.is_custom_only();
         let tools = Arc::new(RouterBackend {
             router,
             stateless,
             update: self.update.clone(),
         });
 
-        let mut handler = McpHandler::new(tools)
-            .with_prompts(Arc::new(StaticPromptBackend))
-            .with_server_title("NexQL Postgres MCP");
+        let mut handler = McpHandler::new(tools).with_server_title("NexQL Postgres MCP");
+        if custom_only {
+            // Prompts name other tools, and resources and completions show
+            // the schema.
+            return handler.with_instructions(CUSTOM_ONLY_INSTRUCTIONS);
+        }
+        handler = handler.with_prompts(Arc::new(StaticPromptBackend));
         if let Some(line) = &self.update_line {
             handler = handler.with_instructions_note(line.clone());
         }
@@ -1814,6 +1854,14 @@ fn update_check_enabled(cli: &Cli) -> bool {
 
 /// The audit log the user's config asks for. A setting that cannot be used is
 /// an error: a log someone relies on must not be missing without notice.
+/// The `[[tools]]` of the user's own config, never a project's.
+fn custom_tools(cli: &Cli) -> nexql_tools::CustomTools {
+    let config = profile_config_path(cli)
+        .ok()
+        .and_then(|p| ConfigFile::load_path(&p).ok());
+    nexql_tools::CustomTools::load(&config.map(|c| c.tools).unwrap_or_default())
+}
+
 fn configured_audit_log(cli: &Cli) -> Result<Option<audit_log::AuditLog>, String> {
     let setting = profile_config_path(cli)
         .ok()
@@ -2921,6 +2969,29 @@ async fn run_doctor(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             "extra functions read tools may call (allow_functions): {}",
             policy.allow_functions.join(", ")
         );
+    }
+
+    let tools = custom_tools(cli);
+    for problem in &tools.problems {
+        eprintln!("warning: {problem}. This tool is not offered.");
+    }
+    for tool in tools.iter() {
+        let name = tool.name();
+        // Another profile's tables are not visible from here.
+        if let Some(other) = tool
+            .connection()
+            .filter(|c| Some(*c) != resolved.profile_name.as_deref())
+        {
+            println!("tool {name}: runs on {other}; check it with `doctor --profile {other}`");
+            continue;
+        }
+        match tool
+            .check_on(&client, &policy.filter, &policy.allow_functions)
+            .await
+        {
+            Ok(()) => println!("tool {name}: ok"),
+            Err(e) => eprintln!("warning: tool {name} will fail on this connection: {e}"),
+        }
     }
 
     // Best-effort pg_stat_statements presence (non-fatal).

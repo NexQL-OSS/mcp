@@ -45,6 +45,20 @@ fn must_name_connection(tool: ToolName) -> bool {
     takes_connection(tool) && !tool.hints().read_only
 }
 
+/// Let a tool of the user's own be told where to run.
+pub(crate) fn add_connection_arguments(schema: &mut Value) {
+    for (name, help) in [(CONNECTION, CONNECTION_HELP), (DATABASE, DATABASE_HELP)] {
+        schema["properties"][name] = json!({ "type": "string", "description": help });
+    }
+}
+
+/// Take those arguments out again: the connection, then the database.
+pub(crate) fn take_connection_arguments(
+    args: &mut Value,
+) -> Result<(Option<String>, Option<String>), ToolError> {
+    Ok((take_text(args, CONNECTION)?, take_text(args, DATABASE)?))
+}
+
 /// Tools whose result is a connection to go on with.
 fn returns_context(tool: ToolName) -> bool {
     matches!(

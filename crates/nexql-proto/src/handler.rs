@@ -50,6 +50,8 @@ pub struct McpHandler {
     /// field a client's session/discovery UI actually shows, distinct from `server_name`
     /// (a stable machine identifier). `None` omits the field entirely.
     server_title: Option<String>,
+    /// In place of [`MCP_SERVER_INSTRUCTIONS`].
+    own_instructions: Option<String>,
     /// Appended to [`MCP_SERVER_INSTRUCTIONS`] at `initialize` (e.g. an
     /// update notice). `None` sends the instructions verbatim.
     instructions_note: Option<String>,
@@ -76,6 +78,7 @@ impl McpHandler {
             server_name: "nexql-mcp".into(),
             server_version: env!("CARGO_PKG_VERSION").into(),
             server_title: None,
+            own_instructions: None,
             instructions_note: None,
             tools_list_changed: false,
             resources_list_changed: false,
@@ -103,6 +106,13 @@ impl McpHandler {
     /// discovery/session UI, distinct from the stable `server_name` identifier.
     pub fn with_server_title(mut self, title: impl Into<String>) -> Self {
         self.server_title = Some(title.into());
+        self
+    }
+
+    /// Send `text` in place of [`MCP_SERVER_INSTRUCTIONS`] and
+    /// [`crate::STATELESS_INSTRUCTIONS`], for a server with other tools.
+    pub fn with_instructions(mut self, text: impl Into<String>) -> Self {
+        self.own_instructions = Some(text.into());
         self
     }
 
@@ -367,9 +377,22 @@ impl McpHandler {
     }
 
     pub(crate) fn instructions(&self) -> String {
+        let text = self
+            .own_instructions
+            .as_deref()
+            .unwrap_or(MCP_SERVER_INSTRUCTIONS);
         match &self.instructions_note {
-            Some(note) => format!("{MCP_SERVER_INSTRUCTIONS}\n{note}"),
-            None => MCP_SERVER_INSTRUCTIONS.to_owned(),
+            Some(note) => format!("{text}\n{note}"),
+            None => text.to_owned(),
+        }
+    }
+
+    /// [`Self::instructions`] for clients without a session.
+    pub(crate) fn stateless_instructions(&self) -> String {
+        let text = self.instructions();
+        match self.own_instructions {
+            Some(_) => text,
+            None => format!("{text}\n{}", crate::STATELESS_INSTRUCTIONS),
         }
     }
 

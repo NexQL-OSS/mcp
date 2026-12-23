@@ -479,6 +479,7 @@
         "positional": false,
         "possible_values": [
           "core",
+          "custom",
           "dba",
           "full",
           "meta",
@@ -1499,7 +1500,21 @@
       "audit_log",
       "default_profile",
       "profiles",
+      "tools",
       "update_check"
+    ],
+    "CustomToolConfig": [
+      "connection",
+      "description",
+      "name",
+      "params",
+      "sql"
+    ],
+    "CustomToolParam": [
+      "description",
+      "name",
+      "required",
+      "type"
     ],
     "ProfileConfig": [
       "access_mode",
@@ -1602,6 +1617,7 @@
   },
   "tool_sets": [
     "core",
+    "custom",
     "dba",
     "full",
     "meta",

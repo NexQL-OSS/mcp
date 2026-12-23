@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Your own read-only queries as tools, with typed parameters: `[[tools]]` in `config.toml`. `--tools custom` serves only these. See [docs/custom-tools.md](docs/custom-tools.md).
+
 ### Changed
 - MCP 2026-07-28 is on by default, on stdio and HTTP. Clients on 2024-11-05, 2025-03-26 and 2025-06-18 keep working. `--protocol-preview` is accepted and does nothing; `NEXQL_MCP_PROTOCOL_PREVIEW` is ignored.
 - Approval prompts also work over HTTP for clients on 2025-06-18: the question comes on the event stream of the call.

@@ -5,7 +5,7 @@
 //!
 //! Replaces the TS prefix check at `ToolExecutor.ts:218`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use pg_query::ParseResult;
 use pg_query::protobuf::node::Node as NodeEnum;
@@ -79,6 +79,11 @@ pub fn ensure_readonly_sql(sql: &str) -> Result<(), PolicyError> {
             "only a single read-only statement (SELECT, WITH … SELECT, EXPLAIN of one, or SHOW) is allowed in read mode".into(),
         )),
     }
+}
+
+/// The `n` of every `$n` in `sql`.
+pub fn parameter_numbers(sql: &str) -> Result<BTreeSet<i32>, PolicyError> {
+    Ok(walk::facts(&parse_sql(sql)?.protobuf)?.parameters)
 }
 
 /// Fail-closed form of [`validate_write_sql`]: `Ok(())` only when the

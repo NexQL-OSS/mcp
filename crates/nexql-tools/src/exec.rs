@@ -23,6 +23,7 @@ use crate::cell_json::{
     rows_to_json_array, sensitive_output_names_with_unmask,
 };
 use crate::critique;
+use crate::custom::{CustomTool, CustomToolSpec, CustomTools};
 use crate::error::{ErrorCode, ErrorDetail, ToolError};
 use crate::export::{ExportFormat, columns_from_rows, rows_to_csv, rows_to_sql_insert};
 use crate::format::rows_to_markdown;
@@ -136,6 +137,9 @@ pub struct ToolRouter {
     access_notices: std::collections::HashMap<String, String>,
     setups: crate::add_database::DatabaseSetups,
     audit: Option<Arc<dyn crate::audit::AuditSink>>,
+    custom: CustomTools,
+    /// Serve nothing but `custom`.
+    custom_only: bool,
 }
 
 /// `approved_by_user`, or the older `confirm_destructive`, from tool args.
@@ -158,6 +162,8 @@ impl ToolRouter {
             access_notices: std::collections::HashMap::new(),
             setups: Default::default(),
             audit: None,
+            custom: CustomTools::default(),
+            custom_only: false,
         }
     }
 
@@ -173,6 +179,8 @@ impl ToolRouter {
             access_notices: std::collections::HashMap::new(),
             setups: Default::default(),
             audit: None,
+            custom: CustomTools::default(),
+            custom_only: false,
         }
     }
 
@@ -191,6 +199,8 @@ impl ToolRouter {
             access_notices: self.access_notices.clone(),
             setups: self.setups.clone(),
             audit: self.audit.clone(),
+            custom: self.custom.clone(),
+            custom_only: self.custom_only,
         }
     }
 
@@ -213,7 +223,45 @@ impl ToolRouter {
     /// Filter active tools by requested `ToolProfile`.
     pub fn with_profile(mut self, profile: crate::registry::ToolProfile) -> Self {
         self.specs = crate::schema::tools_for_profile(profile);
+        self.custom_only = profile == crate::registry::ToolProfile::Custom;
         self
+    }
+
+    /// Also serve the user's own queries.
+    pub fn with_custom_tools(mut self, tools: CustomTools) -> Self {
+        self.custom = tools;
+        self
+    }
+
+    /// Only the user's own queries can be called.
+    pub fn is_custom_only(&self) -> bool {
+        self.custom_only
+    }
+
+    /// The user's own tools as this session's client sees them.
+    pub fn custom_specs(&self) -> Vec<CustomToolSpec> {
+        self.custom
+            .iter()
+            .map(|tool| {
+                let mut spec = tool.spec();
+                if self.chooses_connection(tool) {
+                    crate::stateless::add_connection_arguments(&mut spec.input_schema);
+                }
+                spec
+            })
+            .collect()
+    }
+
+    /// A client without a session names the connection of a tool that has none
+    /// of its own. With `custom_only` it has no way to know the names, and no
+    /// business on another connection.
+    fn chooses_connection(&self, tool: &CustomTool) -> bool {
+        self.session.is_stateless() && !self.custom_only && tool.connection().is_none()
+    }
+
+    /// Whether [`Self::call`] knows `name`.
+    pub fn has_tool(&self, name: &str) -> bool {
+        self.custom.get(name).is_some() || (!self.custom_only && ToolName::parse(name).is_some())
     }
 
     /// Kept for callers. Write and admin tools stay listed whatever the
@@ -363,12 +411,24 @@ impl ToolRouter {
     pub(crate) async fn call_after(
         &self,
         name: &str,
-        args: Value,
+        sent_args: Value,
         ready: Result<(), ToolError>,
     ) -> ToolOutcome {
         let Some(sink) = self.audit.clone() else {
-            return self.serve(name, args, ready).await;
+            return self.serve(name, sent_args, ready).await;
         };
+        if let Some(tool) = self.custom.get(name) {
+            let args = json!({ "sql": tool.sql() });
+            let context = self
+                .session
+                .resolve_scoped_context(tool.connection(), None)
+                .await
+                .map(|c| (c.connection_id, c.database))
+                .unwrap_or_default();
+            let call = Box::pin(self.serve(name, sent_args, ready));
+            return crate::audit::recorded(sink, name, &args, context, call).await;
+        }
+        let args = sent_args;
         let (active, database) = self.session.active_context().await;
         let named = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
         let context = (
@@ -382,7 +442,11 @@ impl ToolRouter {
     }
 
     async fn serve(&self, name: &str, args: Value, ready: Result<(), ToolError>) -> ToolOutcome {
-        let sent = args.clone();
+        let mut sent = args.clone();
+        if let Some(connection) = self.custom.get(name).and_then(CustomTool::connection) {
+            // Its settings say whether an error may show values.
+            sent["connectionId"] = json!(connection);
+        }
         let result = match ready {
             Ok(()) => self.call_inner(name, args).await,
             Err(e) => Err(e),
@@ -529,11 +593,16 @@ impl ToolRouter {
     }
 
     async fn call_inner(&self, name: &str, args: Value) -> Result<ToolOutcome, ToolError> {
-        let tool = ToolName::parse(name).ok_or_else(|| ToolError::Unknown(name.to_string()))?;
+        let custom = self.custom.get(name);
+        let tool = match ToolName::parse(name) {
+            Some(tool) if custom.is_none() && !self.custom_only => Some(tool),
+            _ if custom.is_some() => None,
+            _ => return Err(ToolError::Unknown(name.to_string())),
+        };
         // A connection added since the last call (add_database, save_profile)
         // becomes active here, so the first launch needs no restart.
         let activation = self.session.activate_first_if_idle().await;
-        if self.session.is_idle().await && !tool.works_without_connection() {
+        if self.session.is_idle().await && !tool.is_some_and(ToolName::works_without_connection) {
             return Err(match activation {
                 Err(e) => ToolError::Execution(format!(
                     "the saved connection could not be opened: {e}. Call switch_connection once it is fixed, or add_database for another."
@@ -544,6 +613,12 @@ impl ToolRouter {
                 ),
             });
         }
+        let Some(tool) = tool else {
+            return match custom {
+                Some(custom) => self.run_custom(custom, args).await,
+                None => Err(ToolError::Unknown(name.to_string())),
+            };
+        };
         let outcome = match tool {
             ToolName::ListConnections => Ok(self.list_connections()),
             ToolName::ListDatabases => self.list_databases(&args).await,
@@ -1361,6 +1436,25 @@ impl ToolRouter {
 
         // Always search the full catalog — meta profile may expose only a subset via tools/list.
         let all_specs = active_tools();
+        let matches = |name: &str, description: &str| {
+            query
+                .as_deref()
+                .is_none_or(|q| name.contains(q) || description.to_lowercase().contains(q))
+        };
+        let custom = self.custom_specs();
+        let custom = custom
+            .iter()
+            .filter(|spec| {
+                category.as_deref().is_none_or(|c| c == "custom")
+                    && matches(&spec.name, &spec.description)
+            })
+            .map(|spec| {
+                json!({
+                    "name": spec.name,
+                    "description": spec.description,
+                    "input_schema": spec.input_schema,
+                })
+            });
         let filtered: Vec<Value> = all_specs
             .into_iter()
             .filter(|spec| {
@@ -1374,17 +1468,11 @@ impl ToolRouter {
                         "dba" if !ToolName::DBA_PROFILE.contains(&spec.name) => return false,
                         "meta" if !ToolName::META_PROFILE.contains(&spec.name) => return false,
                         "write" if !ToolName::PHASE9.contains(&spec.name) => return false,
+                        "custom" => return false,
                         _ => {}
                     }
                 }
-                if let Some(ref q) = query {
-                    let name_match = spec.name.as_str().contains(q.as_str());
-                    let desc_match = spec.description.to_lowercase().contains(q.as_str());
-                    if !name_match && !desc_match {
-                        return false;
-                    }
-                }
-                true
+                matches(spec.name.as_str(), spec.description)
             })
             .map(|spec| {
                 json!({
@@ -1393,6 +1481,7 @@ impl ToolRouter {
                     "input_schema": spec.input_schema,
                 })
             })
+            .chain(custom)
             .collect();
 
         Ok(ToolOutcome::ok_json(json!({
@@ -2937,6 +3026,38 @@ impl ToolRouter {
             outcome
         };
         Ok(self.attach_critique(sql, outcome).await)
+    }
+
+    /// Run one of the user's own queries, as `run_select` would, without its
+    /// hints: they quote values from the table, and the caller cannot change
+    /// the query anyway.
+    async fn run_custom(
+        &self,
+        tool: &CustomTool,
+        mut args: Value,
+    ) -> Result<ToolOutcome, ToolError> {
+        let place = if self.chooses_connection(tool) {
+            let (connection, database) = crate::stateless::take_connection_arguments(&mut args)?;
+            json!({ "connectionId": connection, "database": database })
+        } else {
+            json!({ "connectionId": tool.connection() })
+        };
+        let values = tool.bind(&args)?;
+        let sql = tool.sql();
+        nexql_policy::ensure_readonly_sql(sql)?;
+        let scope = self.execution_scope_from_args(&place).await?;
+        let limit = nexql_policy::is_subquery(sql)?.then_some(scope.caps.max_rows);
+        self.run_select_internal(
+            sql,
+            limit,
+            true,
+            &values,
+            &scope,
+            RunSelectFormat::Compact,
+            scope.caps.statement_timeout_ms,
+            false,
+        )
+        .await
     }
 
     /// `count: true`: when the page is not the whole result, count the rows

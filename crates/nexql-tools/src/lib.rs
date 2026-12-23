@@ -14,6 +14,7 @@ pub mod catalog_guard;
 pub mod cell_json;
 pub mod completions;
 pub mod critique;
+pub mod custom;
 pub mod dba_guard;
 pub mod detect;
 pub mod elicitation;
@@ -38,13 +39,14 @@ mod stateless;
 pub mod write;
 
 pub use completions::{CompletionResult, CompletionsProvider};
+pub use custom::{CUSTOM_TOOL_HINTS, CustomTool, CustomToolSpec, CustomTools};
 pub use detect::{ConnectionDetector, DetectedCandidate};
 pub use elicitation::{ConfirmationOutcome, ElicitationRequester};
 pub use error::{ErrorCode, ToolError};
 pub use exec::{ToolOutcome, ToolRouter};
 pub use password_page::{OpenedPage, PasswordForm, PasswordPage, SubmitPassword};
 pub use prompts::{PromptCatalog, PromptError, PromptGetResult, PromptInfo};
-pub use registry::{ToolName, ToolProfile};
+pub use registry::{ToolHints, ToolName, ToolProfile};
 pub use resources::{
     McpResource, ResourceError, ResourceListResult, ResourceProvider, ResourceReadResult,
     decode_cursor, encode_cursor_state, parse_uri,

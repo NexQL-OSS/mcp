@@ -41,5 +41,6 @@ pub use literals::hide_literals;
 pub use parse::parse_statement;
 pub use sql::{
     SqlDecision, enforce_read_table_policy, enforce_table_policy_in, ensure_readonly_sql,
-    ensure_write_sql, is_subquery, select_table_refs, validate_readonly_sql, validate_write_sql,
+    ensure_write_sql, is_subquery, parameter_numbers, select_table_refs, validate_readonly_sql,
+    validate_write_sql,
 };

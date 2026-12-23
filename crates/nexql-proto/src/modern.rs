@@ -212,7 +212,7 @@ impl McpHandler {
                 let mut result = json!({
                     "supportedVersions": all_versions(),
                     "capabilities": self.capabilities(),
-                    "instructions": format!("{}\n{STATELESS_INSTRUCTIONS}", self.instructions()),
+                    "instructions": self.stateless_instructions(),
                 });
                 cache_hints(&mut result, FIXED_LIST_TTL_MS);
                 return JsonRpcResponse::ok(id, result);

@@ -126,6 +126,12 @@ Values of masked columns also stay out of the places PostgreSQL copies them to:
 
 `show_diagnostic_values = true` on the profile turns this off, for debugging. Like `unmask_columns`, only the user's own `config.toml` can set it.
 
+## Your own tools
+
+A `[[tools]]` query comes from the user's own config; a project's config and the model cannot add or change one. Its values are checked against the declared type and bound as parameters. The query itself passes the same guards as `run_select`, on every call. With `--tools custom` no other tool can be called, and resources, prompts and completions are off.
+
+The author still decides what a query gives away: a `text` value used in `LIKE $1` lets the caller pass `%`.
+
 ## Audit log
 
 `audit_log = "audit.jsonl"` at the top of the user's `config.toml` keeps a local file with one JSON object per tool call an agent makes, refused ones included: time, tool, profile, database, verdict (`ok`, `refused`, `error`, `cancelled`), error code, how it was approved, row count, duration and the SQL. It is off by default.
