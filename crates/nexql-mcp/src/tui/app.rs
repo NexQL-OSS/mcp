@@ -71,6 +71,9 @@ pub struct ProfileForm {
     pub name: String,
     pub name_editable: bool,
     pub credential_provider: Option<String>,
+    /// The profile being edited: most of its settings, deny lists among them,
+    /// are not on the form and have to survive it.
+    base: ProfileConfig,
     pub fields: [String; FIELD_COUNT],
     pub focused: usize,
 }
@@ -81,6 +84,7 @@ impl ProfileForm {
             name: String::new(),
             name_editable: true,
             credential_provider: None,
+            base: ProfileConfig::default(),
             fields: std::array::from_fn(|_| String::new()),
             focused: 0,
         }
@@ -88,6 +92,7 @@ impl ProfileForm {
 
     fn from_profile(name: &str, profile: &ProfileConfig) -> Self {
         Self {
+            base: profile.clone(),
             name: name.to_string(),
             name_editable: false,
             credential_provider: profile.credential_provider.clone(),
@@ -120,18 +125,26 @@ impl ProfileForm {
             let s = self.fields[i].trim();
             (!s.is_empty()).then(|| s.to_string())
         };
+        let (password, password_command) = (get(5), get(6));
+        // Another way to get the password replaces a password file.
+        let password_file = if password.is_none() && password_command.is_none() {
+            self.base.password_file.clone()
+        } else {
+            None
+        };
         ProfileConfig {
             url: get(0),
             host: get(1),
             port: get(2).and_then(|s| s.parse().ok()),
             dbname: get(3),
             user: get(4),
-            password: get(5),
-            password_command: get(6),
+            password,
+            password_command,
+            password_file,
             sslmode: get(7),
             access_mode: get(8),
             credential_provider: self.credential_provider.clone(),
-            ..Default::default()
+            ..self.base.clone()
         }
     }
 }
@@ -638,5 +651,50 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_a_profile_keeps_what_the_form_does_not_show() {
+        let text = r#"
+            [profiles.p]
+            host = "localhost"
+            password_file = "~/pw"
+            sslcert = "c"
+            sslkey = "k"
+            sslrootcert = "ca"
+            ssh_host = "bastion"
+            ssh_port = 2200
+            ssh_user = "ops"
+            ssh_key = "~/k"
+            ssh_known_hosts = "~/kh"
+            schemas = ["app"]
+            deny_schemas = ["private"]
+            deny_tables = ["app.salaries"]
+            pii_columns = ["app.users.nick"]
+            unmask_columns = ["app.users.email"]
+            allow_functions = ["app.total"]
+            max_rows = 7
+            statement_timeout_ms = 900
+            folder = "prod"
+            tags = ["a"]
+        "#;
+        let config = nexql_conn::ConfigFile::parse_str(text).unwrap();
+        let profile = &config.profiles["p"];
+        let mut form = ProfileForm::from_profile("p", profile);
+        let table = |p: &ProfileConfig| toml::Table::try_from(p).unwrap();
+        assert_eq!(table(&form.to_profile_config()), table(profile));
+
+        form.fields[1] = "db.internal".into();
+        form.fields[6] = "op read x".into();
+        let edited = form.to_profile_config();
+        assert_eq!(edited.host.as_deref(), Some("db.internal"));
+        assert_eq!(edited.deny_tables, ["app.salaries"]);
+        assert_eq!(edited.password_file, None);
+        assert_eq!(ProfileForm::empty().to_profile_config().ssh_host, None);
     }
 }

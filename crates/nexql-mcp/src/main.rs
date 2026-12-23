@@ -516,6 +516,8 @@ enum ProfileAction {
         access_mode: Option<String>,
         #[command(flatten)]
         ssl: Box<SslArgs>,
+        #[command(flatten)]
+        ssh: Box<SshArgs>,
         /// Set this profile as the default.
         #[arg(long)]
         set_default: bool,
@@ -585,6 +587,37 @@ fn annotations(h: nexql_tools::ToolHints) -> ToolAnnotations {
         destructive_hint: Some(h.destructive),
         idempotent_hint: Some(h.idempotent),
         open_world_hint: Some(h.open_world),
+    }
+}
+
+/// Reach the database through an SSH server, for `profile add`. The database
+/// host (`--host` or the one in `--url`) is then resolved on that server.
+#[derive(clap::Args, Debug, Default)]
+struct SshArgs {
+    /// SSH server to connect through. Its host key must be in known_hosts.
+    #[arg(long)]
+    ssh_host: Option<String>,
+    /// Default 22.
+    #[arg(long, requires = "ssh_host")]
+    ssh_port: Option<u16>,
+    /// Default: your user name.
+    #[arg(long, requires = "ssh_host")]
+    ssh_user: Option<String>,
+    /// Private key file. Without it, the keys in ssh-agent are used.
+    #[arg(long, requires = "ssh_host")]
+    ssh_key: Option<String>,
+    /// Default ~/.ssh/known_hosts.
+    #[arg(long, requires = "ssh_host")]
+    ssh_known_hosts: Option<String>,
+}
+
+impl SshArgs {
+    fn apply_to(&self, profile: &mut nexql_conn::ProfileConfig) {
+        profile.ssh_host = self.ssh_host.clone();
+        profile.ssh_port = self.ssh_port;
+        profile.ssh_user = self.ssh_user.clone();
+        profile.ssh_key = self.ssh_key.clone();
+        profile.ssh_known_hosts = self.ssh_known_hosts.clone();
     }
 }
 
@@ -2223,7 +2256,8 @@ fn persist_profile_from_url(cli: &Cli, url: &str) -> Result<String, String> {
 }
 
 /// True when `profile` already points at the same server, database, and
-/// user as `params`, so saving `params` again should update it in place.
+/// user as `params`, so saving `params` again should update it in place. A URL
+/// says nothing of SSH, so a profile behind `ssh_host` is another target.
 fn profile_targets(
     profile: &nexql_conn::ProfileConfig,
     params: &nexql_conn::ConnectionParams,
@@ -2241,7 +2275,8 @@ fn profile_targets(
             profile.user.clone(),
         ),
     };
-    host == params.host
+    profile.ssh_host.is_none()
+        && host == params.host
         && port.unwrap_or(5432) == params.port.unwrap_or(5432)
         && dbname == params.dbname
         && user == params.user
@@ -2553,6 +2588,7 @@ async fn run_profile_action(
             credential_provider,
             access_mode,
             ssl,
+            ssh,
             set_default,
             no_test,
         } => {
@@ -2591,6 +2627,7 @@ async fn run_profile_action(
                 ..Default::default()
             };
             ssl.apply_to(&mut profile);
+            ssh.apply_to(&mut profile);
             if !*no_test {
                 let params = nexql_conn::resolve_profile(name, &profile)?;
                 let report = nexql_conn::test_connection(&params).await?;
@@ -3799,6 +3836,57 @@ deny_tables = ["auth.*"]
         assert_eq!(profile.deny_tables, vec!["auth.*"]);
         assert_eq!(profile.access_mode.as_deref(), Some("read"));
         assert!(profile.url.as_deref().unwrap().contains("sslmode=require"));
+    }
+
+    /// A URL connects directly, so it is never merged into a profile that goes
+    /// through SSH, even one that names the same host.
+    #[test]
+    fn persist_profile_from_url_leaves_an_ssh_profile_alone() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cfg_path = temp_dir.path().join("config.toml");
+        std::fs::write(
+            &cfg_path,
+            "[profiles.appuser_appdb]\nhost = \"localhost\"\ndbname = \"appdb\"\n\
+             user = \"appuser\"\nssh_host = \"bastion\"\n",
+        )
+        .unwrap();
+        let cli = cli_with_config(&cfg_path);
+        let name = persist_profile_from_url(&cli, "postgres://appuser@localhost/appdb").unwrap();
+        assert_ne!(name, "appuser_appdb");
+        let config = ConfigFile::load_path(&cfg_path).unwrap();
+        assert!(config.profiles["appuser_appdb"].url.is_none());
+        assert!(config.profiles[&name].ssh_host.is_none());
+    }
+
+    #[test]
+    fn profile_add_takes_ssh_arguments_beside_a_url() {
+        let parse = |extra: &[&str]| {
+            let base = [
+                "nexql-mcp",
+                "profile",
+                "add",
+                "p",
+                "--url",
+                "postgres://u@localhost/d",
+            ];
+            Cli::try_parse_from(base.iter().chain(extra))
+        };
+        assert!(
+            parse(&[
+                "--ssh-host",
+                "b",
+                "--ssh-port",
+                "2200",
+                "--ssh-user",
+                "u",
+                "--ssh-key",
+                "k",
+                "--ssh-known-hosts",
+                "kh",
+            ])
+            .is_ok()
+        );
+        assert!(parse(&["--ssh-key", "k"]).is_err());
     }
 
     /// A different server that derives the same profile name gets a suffix

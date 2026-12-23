@@ -78,6 +78,10 @@ The state is signed, not encrypted. It holds digests and earlier answers, no SQL
 
 As in the older versions, the client shows the prompt and reports the answer, so a dishonest client can approve for the user. Everyone who holds the HTTP token counts as one caller. `auto` mode cannot be confirmed once per session here: a client that can show prompts is asked about every statement, and for one that cannot, `NEXQL_MCP_APPROVAL=auto` set at launch applies.
 
+## SSH tunnels
+
+A profile with `ssh_host` reaches its database only through that SSH server. It never falls back to a direct connection. Host keys are checked strictly: the key must be in `known_hosts`, and an unknown, changed or `@revoked` key, a host certificate, or a missing or unreadable `known_hosts` ends the connection before any login is tried. nexql-mcp never writes `known_hosts`. No local port is opened: PostgreSQL runs inside the SSH connection, so other programs on this machine cannot use the tunnel. The permissions of the private key file are not checked, so keep it readable by you only. The `ssh_*` settings can only come from your own `config.toml`; a project's config cannot set them.
+
 ## Query guards
 
 Read-mode statements run inside `BEGIN READ ONLY`. A second `BEGIN` is only a warning; it still flips an open read-write transaction to read-only, so the server's later `COMMIT` would commit work it did not start. An open transaction is detected in the same round trip by comparing `transaction_timestamp()` with `statement_timestamp()` (they are equal only during a transaction's first command), rolled back, and the call is refused. The probe raises no server-side error, so it does not add an `ERROR` line to the Postgres log for every query. That rollback is intentional: a connection returned to the pool must not stay in a transaction the next caller did not open.

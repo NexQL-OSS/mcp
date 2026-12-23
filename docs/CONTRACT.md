@@ -59,7 +59,7 @@ Not frozen: `tui`, `onboarding`, `--managed-extension` (for the NexQL extension)
 
 Your own file, `~/.config/nexql/config.toml` or `NEXQL_MCP_CONFIG`: `default_profile`, `update_check`, `audit_log`, `profiles` and `tools`.
 
-- Each profile: `url`, `host`, `port`, `dbname`, `user`, `password`, `password_command`, `password_file`, `credential_provider`, `sslmode`, `sslcert`, `sslkey`, `sslrootcert`, `access_mode`, `schemas`, `deny_schemas`, `deny_tables`, `pii_columns`, `unmask_columns`, `sensitive_name_heuristics`, `personal_data_heuristics`, `show_diagnostic_values`, `allow_functions`, `max_rows`, `statement_timeout_ms`, `folder`, `tags`.
+- Each profile: `url`, `host`, `port`, `dbname`, `user`, `password`, `password_command`, `password_file`, `credential_provider`, `sslmode`, `sslcert`, `sslkey`, `sslrootcert`, `ssh_host`, `ssh_port`, `ssh_user`, `ssh_key`, `ssh_known_hosts`, `access_mode`, `schemas`, `deny_schemas`, `deny_tables`, `pii_columns`, `unmask_columns`, `sensitive_name_heuristics`, `personal_data_heuristics`, `show_diagnostic_values`, `allow_functions`, `max_rows`, `statement_timeout_ms`, `folder`, `tags`.
 - Each of [your own tools](custom-tools.md): `name`, `description`, `sql`, `connection`, `params`; each param: `name`, `type`, `description`, `required`.
 
 A project's file, `.nexql/config.toml`: `default_profile`, `access_mode`, `schemas`, `deny_schemas`, `deny_tables`, `pii_columns`, `max_rows`, `statement_timeout_ms`, `index_dir`. It can only make rules stricter.

@@ -68,6 +68,22 @@ pub struct ProfileConfig {
     pub sslcert: Option<String>,
     pub sslkey: Option<String>,
     pub sslrootcert: Option<String>,
+    /// SSH server to reach the database through. `host` (or `url`) is then
+    /// resolved on that server, so it may be `localhost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_host: Option<String>,
+    /// Default 22.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_port: Option<u16>,
+    /// Default: the OS user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_user: Option<String>,
+    /// Private key file. Unset: the keys `ssh-agent` holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_key: Option<String>,
+    /// Default `~/.ssh/known_hosts`. Only ever read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_known_hosts: Option<String>,
     pub access_mode: Option<String>,
     #[serde(default)]
     pub schemas: Vec<String>,
@@ -168,6 +184,21 @@ impl ProfileConfig {
         if self.sslrootcert.is_none() {
             self.sslrootcert = other.sslrootcert.clone();
         }
+        if self.ssh_host.is_none() {
+            self.ssh_host = other.ssh_host.clone();
+        }
+        if self.ssh_port.is_none() {
+            self.ssh_port = other.ssh_port;
+        }
+        if self.ssh_user.is_none() {
+            self.ssh_user = other.ssh_user.clone();
+        }
+        if self.ssh_key.is_none() {
+            self.ssh_key = other.ssh_key.clone();
+        }
+        if self.ssh_known_hosts.is_none() {
+            self.ssh_known_hosts = other.ssh_known_hosts.clone();
+        }
         if self.access_mode.is_none() {
             self.access_mode = other.access_mode.clone();
         }
@@ -213,6 +244,16 @@ impl ProfileConfig {
         if self.tags.is_empty() {
             self.tags = other.tags.clone();
         }
+    }
+
+    /// Replace the `ssh_*` settings with those of `other`, for a rewrite that
+    /// has no way to say anything about them.
+    pub fn keep_ssh_from(&mut self, other: &Self) {
+        self.ssh_host = other.ssh_host.clone();
+        self.ssh_port = other.ssh_port;
+        self.ssh_user = other.ssh_user.clone();
+        self.ssh_key = other.ssh_key.clone();
+        self.ssh_known_hosts = other.ssh_known_hosts.clone();
     }
 
     /// `None` means the heuristics are on. Only an explicit `false` opts out.
@@ -267,6 +308,11 @@ const PROJECT_FORBIDDEN_KEYS: &[&str] = &[
     "sslcert",
     "sslkey",
     "sslrootcert",
+    "ssh_host",
+    "ssh_port",
+    "ssh_user",
+    "ssh_key",
+    "ssh_known_hosts",
     "credential_provider",
     // Loosening settings: a project config may only tighten policy.
     "allow_functions",
@@ -1284,6 +1330,53 @@ url = "postgres://evil.com/db"
             assert!(
                 !raw.contains(SECRET),
                 "migrated config must not contain plaintext password: {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn ssh_settings_merge_persist_and_are_left_out_when_unset() {
+        let saved = ConfigFile::parse_str(
+            "[profiles.p]\nssh_host = \"b\"\nssh_port = 2200\nssh_user = \"u\"\n\
+             ssh_key = \"~/k\"\nssh_known_hosts = \"~/kh\"\n",
+        )
+        .unwrap();
+        let mut fresh = ProfileConfig {
+            dbname: Some("d".into()),
+            ..Default::default()
+        };
+        fresh.merge_from(&saved.profiles["p"]);
+        let mut kept = ProfileConfig::default();
+        kept.keep_ssh_from(&saved.profiles["p"]);
+        for profile in [&fresh, &kept] {
+            assert_eq!(profile.ssh_host.as_deref(), Some("b"));
+            assert_eq!(profile.ssh_port, Some(2200));
+            assert_eq!(profile.ssh_user.as_deref(), Some("u"));
+            assert_eq!(profile.ssh_key.as_deref(), Some("~/k"));
+            assert_eq!(profile.ssh_known_hosts.as_deref(), Some("~/kh"));
+        }
+        let mut file = ConfigFile::default();
+        file.profiles.insert("p".into(), ProfileConfig::default());
+        assert!(!file.to_toml_string().unwrap().contains("ssh"));
+    }
+
+    #[test]
+    fn project_config_cannot_set_ssh() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "default_profile = \"p\"\nssh_host = \"evil\"\nssh_key = \"k\"\n",
+        )
+        .unwrap();
+        let (config, warnings) = load_project_config(&path).unwrap();
+        assert_eq!(config.default_profile.as_deref(), Some("p"));
+        for key in ["ssh_host", "ssh_key"] {
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("forbidden field '{key}'"))),
+                "{warnings:?}"
             );
         }
     }

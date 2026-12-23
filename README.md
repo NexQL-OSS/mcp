@@ -147,6 +147,28 @@ Full field reference: [docs/config.example.toml](docs/config.example.toml). Then
 
 Write table names with their schema when you use `deny_tables`: a name without one is refused if a denied table has the same name, because the connection's `search_path` could lead to it.
 
+### Through an SSH server
+
+A profile can reach PostgreSQL through an SSH server (a jump host):
+
+```toml
+[profiles.behind-bastion]
+host = "localhost"             # the database, as the SSH server sees it
+dbname = "app"
+user = "readonly_agent"
+ssh_host = "bastion.example.com"
+ssh_user = "ops"               # default: your user name
+ssh_key = "~/.ssh/id_ed25519"  # default: the keys in ssh-agent
+```
+
+`ssh_port` defaults to 22 and `ssh_known_hosts` to `~/.ssh/known_hosts`. The same settings work with `url`. From a terminal: `nexql-mcp profile add NAME ... --ssh-host bastion.example.com`.
+
+- The server's host key must already be in `known_hosts`. Connect once with `ssh ops@bastion.example.com` to check and record it. An unknown or changed key is refused.
+- An encrypted key works only through ssh-agent. Run `ssh-add <key>` first. There is no passphrase setting.
+- `~/.ssh/config` is not read, so write the real host name, port and user in the profile.
+- TLS works as without SSH: `sslmode=verify-full` checks the database's host name.
+- Releases before this one ignore `ssh_*` and connect directly.
+
 **Test a connection** before wiring it into a client:
 
 ```bash

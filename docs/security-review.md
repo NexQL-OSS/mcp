@@ -15,7 +15,7 @@ What to look at in nexql-mcp, what we claim, and where the code and tests are. *
 
 Out of scope: a malicious MCP client or PostgreSQL server operator, another program running as the same user, and what the database role itself is allowed to do.
 
-## The five areas
+## The six areas
 
 ### 1. The statement checks
 Claim: a read tool runs one statement that only reads, calls only functions known to change nothing, and names no denied table. SQL that cannot be checked completely is refused by the read tools and asks in the write tools.
@@ -59,6 +59,12 @@ Claim: a caller can change values only, never the SQL, its connection or its rul
 
 - `crates/nexql-tools/src/custom.rs`; `run_custom` and `call_inner` in `exec.rs`
 - Tests: `nexql-mcp/tests/custom_tools.rs`, `custom::tests`
+
+### 6. SSH
+Claim: a profile with `ssh_host` never connects directly, and no login is tried before the host key matched `known_hosts`. No local port is opened.
+
+- `crates/nexql-conn/src/ssh.rs`; the `ssh` branches in `pool.rs`, `resolve.rs`
+- Tests: `nexql-conn/tests/ssh_live.rs`, `ssh_agent.rs`
 
 ## Set up
 

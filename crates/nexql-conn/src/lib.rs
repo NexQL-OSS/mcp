@@ -13,6 +13,7 @@ pub mod pool;
 pub mod resolve;
 pub mod secret;
 pub mod secret_encrypted;
+mod ssh;
 pub mod tls;
 
 pub use config::{
@@ -42,4 +43,5 @@ pub use secret_encrypted::{
     delete_encrypted_profile_password, nexql_config_dir, resolve_encrypted_profile_password,
     secrets_dir, store_encrypted_profile_password,
 };
+pub use ssh::SshParams;
 pub use tls::unencrypted_connection_warning;

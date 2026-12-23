@@ -69,8 +69,15 @@ pub fn unencrypted_connection_warning(params: &ConnectionParams) -> Option<Strin
         None | Some("prefer") | Some("allow")
     );
     (weak && connects_to_remote_host(params)).then(|| {
+        // Over SSH, loopback names are the SSH server itself, and the part up
+        // to it is encrypted.
+        let which = if params.ssh.is_some() {
+            "is not encrypted from the SSH server to the database"
+        } else {
+            "is not encrypted"
+        };
         format!(
-            "the connection to {} is not encrypted: nexql-mcp does not use TLS when sslmode is \
+            "the connection to {} {which}: nexql-mcp does not use TLS when sslmode is \
 unset or 'prefer', even if the server offers it. Set sslmode=verify-full in the connection URL \
 or profile, or sslmode=require (encrypts, but does not check the server's certificate).",
             crate::pool::connection_target(params)
@@ -351,5 +358,29 @@ mod tests {
     fn pg_config_from_params_accepts_verify_full() {
         let params = params_from_url("postgres://u@h:5432/db?sslmode=verify-full").unwrap();
         assert!(pg_config_from_params(&params).is_ok());
+    }
+
+    #[test]
+    fn over_ssh_only_the_part_beyond_the_server_is_a_warning() {
+        let params = |host: &str| {
+            let mut params = params_from_url(&format!("postgres://u@{host}/db")).unwrap();
+            params.ssh = Some(crate::SshParams {
+                host: "bastion.example.com".into(),
+                port: 22,
+                user: "ops".into(),
+                key: None,
+                known_hosts: None,
+            });
+            params
+        };
+        for loopback in ["localhost", "127.0.0.1", "[::1]"] {
+            assert_eq!(unencrypted_connection_warning(&params(loopback)), None);
+        }
+        let warning = unencrypted_connection_warning(&params("db.internal")).unwrap();
+        assert!(
+            warning.contains("from the SSH server to the database"),
+            "{warning}"
+        );
+        assert!(warning.contains("via ops@bastion.example.com"), "{warning}");
     }
 }

@@ -29,7 +29,8 @@ impl Default for PoolOptions {
     }
 }
 
-/// `user@host:port/dbname` for logs and error messages. Built from the parsed
+/// `user@host:port/dbname` for logs and error messages, followed by
+/// `via user@ssh_host` when it goes through SSH. Built from the parsed
 /// config, so it never contains the password or the URL's query string.
 pub fn connection_target(params: &ConnectionParams) -> String {
     let Ok(config) = pg_config_from_params(params) else {
@@ -50,9 +51,13 @@ pub fn connection_target(params: &ConnectionParams) -> String {
         .map(str::to_owned)
         .or_else(|| config.get_user().map(str::to_owned))
         .unwrap_or_else(|| "postgres".into());
-    match config.get_user() {
+    let target = match config.get_user() {
         Some(user) => format!("{user}@{host}:{port}/{db}"),
         None => format!("{host}:{port}/{db}"),
+    };
+    match &params.ssh {
+        Some(ssh) => format!("{target} via {}@{}", ssh.user, ssh.host),
+        None => target,
     }
 }
 
@@ -108,6 +113,10 @@ pub async fn send_cancel_request(
     token: &tokio_postgres::CancelToken,
     params: &ConnectionParams,
 ) -> Result<(), ConnError> {
+    if let Some(ssh) = &params.ssh {
+        let config = pg_config_from_params(params)?;
+        return crate::ssh::cancel(ssh, &config, tls_connector(params)?, token).await;
+    }
     if connection_needs_tls(params) {
         token.cancel_query(build_rustls_connector(params)?).await?;
     } else {
@@ -116,13 +125,25 @@ pub async fn send_cancel_request(
     Ok(())
 }
 
+fn tls_connector(
+    params: &ConnectionParams,
+) -> Result<Option<tokio_postgres_rustls::MakeRustlsConnect>, ConnError> {
+    connection_needs_tls(params)
+        .then(|| build_rustls_connector(params))
+        .transpose()
+}
+
 /// Create a deadpool for the resolved connection params (NoTls or rustls per sslmode).
 pub async fn create_pool(params: &ConnectionParams, opts: &PoolOptions) -> Result<Pool, ConnError> {
     let pg_config = pg_config_from_params(params)?;
     let mgr_config = ManagerConfig {
         recycling_method: RecyclingMethod::Fast,
     };
-    let manager = if connection_needs_tls(params) {
+    // With `ssh` set, only the SSH connector may open connections.
+    let manager = if let Some(ssh) = &params.ssh {
+        let connect = crate::ssh::SshConnect::new(ssh.clone(), &pg_config, tls_connector(params)?)?;
+        Manager::from_connect(pg_config, connect, mgr_config)
+    } else if connection_needs_tls(params) {
         let tls = build_rustls_connector(params)?;
         Manager::from_config(pg_config, tls, mgr_config)
     } else {
@@ -216,7 +237,7 @@ pub async fn checkout_guarded(
     let client = pool
         .get()
         .await
-        .map_err(|e| ConnError::Pool(e.to_string()))?;
+        .map_err(|e| ConnError::Pool(pool_error_reason(&e)))?;
     apply_session_guards(&client, opts).await?;
     Ok(client)
 }
@@ -232,6 +253,23 @@ fn log_connect_failure(params: &ConnectionParams, e: &tokio_postgres::Error) {
 /// One-shot connect (supports rustls when sslmode requires TLS).
 pub async fn connect_once(params: &ConnectionParams) -> Result<Client, ConnError> {
     let config = pg_config_from_params(params)?;
+    if let Some(ssh) = &params.ssh {
+        return match crate::ssh::connect(ssh, &config, tls_connector(params)?).await {
+            Ok((client, _task, _tunnel)) => Ok(client),
+            Err(e) => {
+                let reason = match &e {
+                    ConnError::Postgres(pg) => postgres_error_reason(pg),
+                    other => other.to_string(),
+                };
+                tracing::error!(
+                    target_db = %connection_target(params),
+                    reason = %reason,
+                    "postgres connection failed"
+                );
+                Err(e)
+            }
+        };
+    }
     if connection_needs_tls(params) {
         let tls = build_rustls_connector(params)?;
         let (client, conn) = config.connect(tls).await.map_err(|e| {

@@ -101,6 +101,17 @@ pub struct SanitizedProfile {
     pub sslcert: Option<String>,
     pub sslkey: Option<String>,
     pub sslrootcert: Option<String>,
+    /// The setup page does not edit these five; they are round-tripped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_known_hosts: Option<String>,
     pub access_mode: Option<String>,
     #[serde(default)]
     pub schemas: Vec<String>,
@@ -154,6 +165,11 @@ impl From<&ProfileConfig> for SanitizedProfile {
             sslcert: p.sslcert.clone(),
             sslkey: p.sslkey.clone(),
             sslrootcert: p.sslrootcert.clone(),
+            ssh_host: p.ssh_host.clone(),
+            ssh_port: p.ssh_port,
+            ssh_user: p.ssh_user.clone(),
+            ssh_key: p.ssh_key.clone(),
+            ssh_known_hosts: p.ssh_known_hosts.clone(),
             access_mode: p.access_mode.clone(),
             schemas: p.schemas.clone(),
             deny_schemas: p.deny_schemas.clone(),
@@ -193,6 +209,11 @@ impl From<SanitizedProfile> for ProfileConfig {
             sslcert: s.sslcert,
             sslkey: s.sslkey,
             sslrootcert: s.sslrootcert,
+            ssh_host: s.ssh_host,
+            ssh_port: s.ssh_port,
+            ssh_user: s.ssh_user,
+            ssh_key: s.ssh_key,
+            ssh_known_hosts: s.ssh_known_hosts,
             access_mode: s.access_mode,
             schemas: s.schemas,
             deny_schemas: s.deny_schemas,
@@ -334,6 +355,26 @@ mod tests {
             ProfileConfig::from(parsed).sensitive_name_heuristics,
             Some(false)
         );
+    }
+
+    #[test]
+    fn sanitized_profile_round_trips_ssh_settings() {
+        let profile = ProfileConfig {
+            ssh_host: Some("bastion".into()),
+            ssh_port: Some(2200),
+            ssh_user: Some("ops".into()),
+            ssh_key: Some("~/k".into()),
+            ssh_known_hosts: Some("~/kh".into()),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&SanitizedProfile::from(&profile)).unwrap();
+        let parsed: SanitizedProfile = serde_json::from_str(&json).unwrap();
+        let restored = ProfileConfig::from(parsed);
+        assert_eq!(restored.ssh_host, profile.ssh_host);
+        assert_eq!(restored.ssh_port, profile.ssh_port);
+        assert_eq!(restored.ssh_user, profile.ssh_user);
+        assert_eq!(restored.ssh_key, profile.ssh_key);
+        assert_eq!(restored.ssh_known_hosts, profile.ssh_known_hosts);
     }
 
     #[test]

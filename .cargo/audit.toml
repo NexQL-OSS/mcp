@@ -5,4 +5,7 @@ ignore = [
   # the rkyv feature is never enabled and rkyv is not in the compile graph (cargo tree).
   # Waiting on rust_decimal to adopt rkyv >=0.8 or stop listing unused optional deps in lock.
   "RUSTSEC-2026-0235",
+  # rsa timing side channel (RSA keys for SSH, via russh); no fixed release
+  # exists. The signature is made on this machine and only its result is sent.
+  "RUSTSEC-2023-0071",
 ]

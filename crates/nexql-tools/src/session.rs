@@ -221,6 +221,7 @@ fn pool_key(connection_id: &str, database: &str, params: &ConnectionParams) -> S
     (
         (&p.url, &p.host, p.port, &p.dbname, &p.user, &p.password),
         (&p.sslmode, &p.sslcert, &p.sslkey, &p.sslrootcert),
+        &p.ssh,
     )
         .hash(&mut hash);
     let connection = index_key(connection_id, database);
@@ -511,11 +512,12 @@ impl ToolSession {
         let p = self.target_params(&connection, &database);
         let url = p.url.as_deref().map(url_without_secrets);
         format!(
-            "{connection:?} {database:?} {:?} {:?} {:?} {:?} {url:?} {:?}",
+            "{connection:?} {database:?} {:?} {:?} {:?} {:?} {url:?} {:?} {:?}",
             p.host,
             p.port,
             p.dbname,
             p.user,
+            p.ssh,
             self.access_mode()
         )
     }
@@ -1058,6 +1060,40 @@ mod tests {
         let _ = session.checkout_for(CheckoutTarget::Scoped(&scoped)).await;
         let (active_id, _) = session.active_context().await;
         assert_eq!(active_id, "a");
+    }
+
+    #[tokio::test]
+    async fn changed_ssh_settings_get_new_connections_and_a_new_approval() {
+        let session = ToolSession::empty();
+        let register = |server: &str| {
+            let profile = ProfileConfig {
+                host: Some("localhost".into()),
+                dbname: Some("app".into()),
+                ssh_host: Some(server.into()),
+                ssh_user: Some("ops".into()),
+                ..Default::default()
+            };
+            session
+                .register_profile("p", &profile, AccessMode::Read, PolicyCaps::default())
+                .unwrap();
+        };
+        register("one");
+        session.switch("p", None).await.unwrap();
+        let keys = async || {
+            session
+                .pools
+                .read()
+                .await
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let (pools, approval) = (keys().await, session.approval_target().await);
+        register("two");
+        session.switch("p", None).await.unwrap();
+        assert_ne!(keys().await, pools);
+        assert_eq!(keys().await.len(), 1);
+        assert_ne!(session.approval_target().await, approval);
     }
 
     #[tokio::test]

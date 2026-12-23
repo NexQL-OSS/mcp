@@ -65,6 +65,21 @@ max_rows = 200
 folder = "prod/eu"
 tags = ["prod", "billing"]
 
+# A database reached through an SSH server (jump host). `host` is resolved on
+# that server, so "localhost" means the SSH server itself. Its host key must
+# already be in known_hosts (connect once with `ssh`); the file is only read.
+# Older releases ignore these keys (and would connect directly), and drop them
+# when they save the file.
+[profiles.behind-bastion]
+host = "localhost"
+dbname = "app"
+user = "readonly_agent"
+ssh_host = "bastion.example.com"
+# ssh_port = 22
+# ssh_user = "ops"                     # default: your user name
+# ssh_key = "~/.ssh/id_ed25519"        # default: the keys in ssh-agent
+# ssh_known_hosts = "~/.ssh/known_hosts"
+
 [profiles.rds]
 host = "x.rds.amazonaws.com"
 user = "iam_agent"

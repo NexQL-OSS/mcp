@@ -8,18 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Profiles can connect through an SSH server (`ssh_host`), with strict host key checks.
 - Your own read-only queries as tools, with typed parameters: `[[tools]]` in `config.toml`. `--tools custom` serves only these. See [docs/custom-tools.md](docs/custom-tools.md).
 - `doctor` names client files that still use a removed tool name or `--protocol-preview`.
 - [docs/security-review.md](docs/security-review.md) lists the security claims, with their code and tests, for a reviewer.
 - [docs/CONTRACT.md](docs/CONTRACT.md) says what stays the same in all of 1.x: tools, arguments, result fields, flags, config keys, environment variables and error codes.
 
 ### Fixed
+- Editing a profile in `nexql-mcp tui` dropped the settings the form does not show, such as `deny_tables`, `schemas`, `pii_columns` and certificates.
 - The server instructions and `check_ddl_safety` said that `CREATE DATABASE` and `DROP DATABASE` are always refused. They run once the user approves, as since 0.7.0, and the texts say so.
 
 ### Removed
 - Twelve tool names that 0.8 replaced. Calling one returns the code `tool_renamed` and the new call; nothing runs. See [docs/tools/README.md](docs/tools/README.md#renamed-in-10).
 
 ### Changed
+- Building from source needs Rust 1.89 (the SSH library requires it).
 - MCP 2026-07-28 is on by default, on stdio and HTTP. Clients on 2024-11-05, 2025-03-26 and 2025-06-18 keep working. `--protocol-preview` is accepted and does nothing; `NEXQL_MCP_PROTOCOL_PREVIEW` is ignored.
 - Approval prompts also work over HTTP for clients on 2025-06-18: the question comes on the event stream of the call.
 - Tools list their arguments in snake_case: `connection_id`, `object_hint`, `source_schema`, `target_schema`, `setup_id`. The older names (`connectionId` and so on, and `confirm_destructive`) keep working in all of 1.x and are not listed.

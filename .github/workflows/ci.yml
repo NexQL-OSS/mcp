@@ -83,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install MSRV Rust toolchain
-        uses: dtolnay/rust-toolchain@1.88
+        uses: dtolnay/rust-toolchain@1.89
       - name: Install clang (pg_query bindgen)
         run: sudo apt-get update && sudo apt-get install -y clang libclang-dev libdbus-1-dev
       - name: MSRV check

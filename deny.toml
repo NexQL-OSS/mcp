@@ -17,6 +17,9 @@ ignore = [
     # chrono flagged unmaintained (no known vulnerability). Used by nexql-tools and
     # tokio-postgres (`with-chrono-0_4`) for date/time cell decoding. Revisit each release.
     "RUSTSEC-2026-0543",
+    # rsa timing side channel (RSA keys for SSH, via russh); no fixed release
+    # exists. The signature is made on this machine and only its result is sent.
+    "RUSTSEC-2023-0071",
 ]
 
 [licenses]

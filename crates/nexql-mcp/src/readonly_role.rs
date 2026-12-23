@@ -155,6 +155,12 @@ pub async fn create(
     // Keep the restrictions of the profile being replaced, else of the admin's,
     // so that switching to the new profile never shows more than before.
     let mut profile = profile_for(&admin.params, &database, role)?;
+    // The new profile goes the same way as the admin's connection did.
+    if let Some(from) = &admin.profile
+        && admin.params.ssh.is_some()
+    {
+        profile.keep_ssh_from(from);
+    }
     if let Some(from) = existing.or(admin.profile.as_ref()) {
         profile.schemas = from.schemas.clone();
         profile.deny_schemas = from.deny_schemas.clone();

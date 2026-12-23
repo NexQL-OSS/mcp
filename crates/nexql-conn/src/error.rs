@@ -35,6 +35,10 @@ pub enum ConnError {
     #[error("pool error: {0}")]
     Pool(String),
 
+    /// Reaching the database through `ssh_host` failed.
+    #[error("SSH: {0}")]
+    Ssh(String),
+
     #[error("postgres error: {}", format_postgres_error(.0))]
     Postgres(#[from] tokio_postgres::Error),
 

@@ -12,6 +12,7 @@ use crate::config::{ConfigFile, ProfileConfig};
 use crate::error::ConnError;
 use crate::pgpass;
 use crate::secret::{CommandRunner, ProcessCommandRunner, interpolate_env};
+use crate::ssh::SshParams;
 
 /// Where the winning connection parameters came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +71,9 @@ pub struct ConnectionParams {
     pub sslrootcert: Option<String>,
     /// Full URL if the source was a URL string.
     pub url: Option<String>,
+    /// Reach the database through this SSH server. Such a connection never
+    /// connects directly.
+    pub ssh: Option<SshParams>,
 }
 
 impl ConnectionParams {
@@ -106,6 +110,9 @@ impl ConnectionParams {
         }
         if self.url.is_none() {
             self.url = other.url.clone();
+        }
+        if self.ssh.is_none() {
+            self.ssh = other.ssh.clone();
         }
     }
 
@@ -233,7 +240,7 @@ pub fn resolve_with_runner(
             .and_then(|c| c.profiles.get(name))
             .cloned()
             .ok_or_else(|| ConnError::ProfileNotFound(name.clone()))?;
-        let mut params = params_from_profile(&profile, &getenv)?;
+        let mut params = params_from_profile(name, &profile, &getenv)?;
         fill_password(
             &mut params,
             inputs,
@@ -322,7 +329,7 @@ pub fn resolve_with_runner(
         && let Some(ref cfg) = config
         && let Some(profile) = cfg.profiles.get(name).cloned()
     {
-        let mut params = params_from_profile(&profile, &getenv)?;
+        let mut params = params_from_profile(name, &profile, &getenv)?;
         fill_password(
             &mut params,
             inputs,
@@ -353,7 +360,7 @@ pub fn resolve_with_runner(
             .get(name)
             .cloned()
             .ok_or_else(|| ConnError::ProfileNotFound(name.clone()))?;
-        let mut params = params_from_profile(&profile, &getenv)?;
+        let mut params = params_from_profile(name, &profile, &getenv)?;
         fill_password(
             &mut params,
             inputs,
@@ -456,6 +463,7 @@ fn same_database(a: &ConnectionParams, b: &ConnectionParams) -> bool {
         && a.port.unwrap_or(5432) == b.port.unwrap_or(5432)
         && a.dbname == b.dbname
         && a.user == b.user
+        && a.ssh == b.ssh
 }
 
 fn collect_env(inputs: &ResolveInputs) -> Result<HashMap<String, String>, ConnError> {
@@ -569,10 +577,77 @@ pub fn params_from_url(url_str: &str) -> Result<ConnectionParams, ConnError> {
         sslkey: None,
         sslrootcert: None,
         url: Some(normalized),
+        ssh: None,
     })
 }
 
 fn params_from_profile(
+    name: &str,
+    profile: &ProfileConfig,
+    getenv: &dyn Fn(&str) -> Option<String>,
+) -> Result<ConnectionParams, ConnError> {
+    let ssh = ssh_from_profile(name, profile, getenv)?;
+    let mut params = direct_params_from_profile(profile, getenv)?;
+    if ssh.is_some() {
+        params.ssh = ssh;
+        crate::ssh::check_database_address(&params)
+            .map_err(|e| ConnError::Config(format!("profile \"{name}\": {e}")))?;
+    }
+    Ok(params)
+}
+
+/// The profile's `ssh_*` settings. Any of them without `ssh_host` is an error,
+/// so that a typo never turns into a direct connection.
+fn ssh_from_profile(
+    name: &str,
+    profile: &ProfileConfig,
+    getenv: &dyn Fn(&str) -> Option<String>,
+) -> Result<Option<SshParams>, ConnError> {
+    let fail = |why: &str| ConnError::Config(format!("profile \"{name}\": {why}"));
+    let Some(host) = &profile.ssh_host else {
+        let others = profile.ssh_port.is_some()
+            || profile.ssh_user.is_some()
+            || profile.ssh_key.is_some()
+            || profile.ssh_known_hosts.is_some();
+        return if others {
+            Err(fail("ssh_* settings need ssh_host"))
+        } else {
+            Ok(None)
+        };
+    };
+    if host.is_empty() {
+        return Err(fail("ssh_host is empty"));
+    }
+    let user = match profile.ssh_user.as_deref().filter(|u| !u.is_empty()) {
+        Some(user) => user.to_string(),
+        None => whoami::username()
+            .ok()
+            .filter(|u| !u.is_empty())
+            .ok_or_else(|| fail("the OS user name is unknown: set ssh_user"))?,
+    };
+    let path = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map(|p| expand_home(&interpolate_env(p, getenv)))
+    };
+    Ok(Some(SshParams {
+        host: host.clone(),
+        port: profile.ssh_port.unwrap_or(22),
+        user,
+        key: path(&profile.ssh_key),
+        known_hosts: path(&profile.ssh_known_hosts),
+    }))
+}
+
+/// `~/x` in the user's home folder.
+fn expand_home(path: &str) -> PathBuf {
+    match (path.strip_prefix("~/"), std::env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+fn direct_params_from_profile(
     profile: &ProfileConfig,
     getenv: &dyn Fn(&str) -> Option<String>,
 ) -> Result<ConnectionParams, ConnError> {
@@ -598,6 +673,7 @@ fn params_from_profile(
             .as_ref()
             .map(|p| interpolate_env(p, getenv)),
         url: None,
+        ssh: None,
     })
 }
 
@@ -1262,6 +1338,7 @@ mod tests {
             sslkey: None,
             sslrootcert: None,
             url: None,
+            ssh: None,
         };
         let u = p.to_url().unwrap();
         assert!(u.contains("postgres://u:"));
@@ -1483,5 +1560,90 @@ mod tests {
         assert_eq!(p.password.as_deref(), Some("p@ss#word%1"));
         assert_eq!(p.dbname.as_deref(), Some("my db"));
         assert_eq!(p.sslmode.as_deref(), Some("require"));
+    }
+
+    fn ssh_profile() -> ProfileConfig {
+        ProfileConfig {
+            host: Some("localhost".into()),
+            dbname: Some("app".into()),
+            user: Some("u".into()),
+            ssh_host: Some("bastion".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ssh_settings_and_their_defaults() {
+        let ssh = resolve_profile("p", &ssh_profile()).unwrap().ssh.unwrap();
+        assert_eq!((ssh.host.as_str(), ssh.port), ("bastion", 22));
+        assert_eq!(ssh.user, whoami::username().unwrap());
+        assert_eq!((ssh.key, ssh.known_hosts), (None, None));
+
+        let mut profile = ssh_profile();
+        profile.host = None;
+        profile.url = Some("postgres://u@db.internal/app".into());
+        profile.ssh_port = Some(2200);
+        profile.ssh_user = Some("ops".into());
+        profile.ssh_key = Some("~/.ssh/k".into());
+        profile.ssh_known_hosts = Some("/etc/kh".into());
+        let ssh = resolve_profile("p", &profile).unwrap().ssh.unwrap();
+        assert_eq!((ssh.port, ssh.user.as_str()), (2200, "ops"));
+        assert_eq!(ssh.key, Some(std::env::home_dir().unwrap().join(".ssh/k")));
+        assert_eq!(ssh.known_hosts, Some("/etc/kh".into()));
+    }
+
+    #[test]
+    fn unusable_ssh_settings_are_errors_that_name_the_profile() {
+        let error = |edit: fn(&mut ProfileConfig)| {
+            let mut profile = ssh_profile();
+            edit(&mut profile);
+            resolve_profile("billing", &profile)
+                .unwrap_err()
+                .to_string()
+        };
+        for edit in [
+            (|p| p.ssh_port = Some(22)) as fn(&mut ProfileConfig),
+            |p| p.ssh_user = Some("x".into()),
+            |p| p.ssh_key = Some("k".into()),
+            |p| p.ssh_known_hosts = Some("k".into()),
+        ] {
+            let mut profile = ssh_profile();
+            profile.ssh_host = None;
+            edit(&mut profile);
+            let message = resolve_profile("billing", &profile)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                message.contains("\"billing\"") && message.contains("need ssh_host"),
+                "{message}"
+            );
+        }
+        assert!(error(|p| p.ssh_host = Some(String::new())).contains("empty"));
+        assert!(error(|p| p.host = Some("/var/run/postgresql".into())).contains("Unix socket"));
+        assert!(
+            error(|p| {
+                p.host = None;
+                p.url = Some("postgres://u@%2Fvar%2Frun%2Fpostgresql/app".into());
+            })
+            .contains("Unix socket")
+        );
+        assert!(error(|p| p.host = None).contains("needs `host`"));
+        assert!(error(|p| p.host = None).contains("\"billing\""));
+    }
+
+    #[test]
+    fn profiles_behind_different_ssh_servers_are_both_loaded() {
+        let mut config = ConfigFile::default();
+        for (name, server) in [("a", "one"), ("b", "two")] {
+            let mut profile = ssh_profile();
+            profile.ssh_host = Some(server.into());
+            config.profiles.insert(name.into(), profile);
+        }
+        let inputs = ResolveInputs {
+            config: Some(config),
+            env: Some(HashMap::new()),
+            ..Default::default()
+        };
+        assert_eq!(resolve_all(&inputs).unwrap().len(), 2);
     }
 }

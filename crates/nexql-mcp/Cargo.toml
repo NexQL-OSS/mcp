@@ -58,6 +58,8 @@ url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+# The in-process SSH server of the live tests.
+russh = { workspace = true }
 nexql-conn = { workspace = true, features = ["isolated-credentials"] }
 tempfile = "3"
 

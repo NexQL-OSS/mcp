@@ -459,9 +459,13 @@ async fn upsert_profile_inner(
     if let Some(password) = body.password.filter(|p| !p.is_empty()) {
         profile.password = Some(password);
     }
-    // The page does not edit `folder` or `tags`; a page that does not send
-    // them back must not clear them.
+    // The page does not edit `folder`, `tags` or `ssh_*`; a page that does not
+    // send them back must not clear them.
     if let Some(existing) = config.profiles.get(&name) {
+        // Without this a profile behind SSH would start connecting directly.
+        if profile.ssh_host.is_none() {
+            profile.keep_ssh_from(existing);
+        }
         if profile.folder.is_none() {
             profile.folder = existing.folder.clone();
         }
@@ -960,5 +964,42 @@ mod tests {
     fn loopback_guard() {
         assert!(is_loopback_bind("127.0.0.1"));
         assert!(!is_loopback_bind("0.0.0.0"));
+    }
+
+    /// The page knows nothing of `ssh_*`; saving from it must not turn the
+    /// profile into a direct connection.
+    #[tokio::test]
+    async fn saving_a_profile_from_the_page_keeps_ssh_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.toml");
+        let config = ConfigFile::parse_str(
+            "[profiles.p]\nhost = \"localhost\"\nssh_host = \"bastion\"\nssh_port = 2200\n",
+        )
+        .unwrap();
+        let state = Arc::new(SetupState {
+            token: "t".into(),
+            config_path: config_path.clone(),
+            workspace_root: None,
+            config: Mutex::new(config),
+            last_activity: Mutex::new(Instant::now()),
+            test_jobs: Mutex::default(),
+            idle_timeout: Duration::from_secs(60),
+            shutdown_tx: Mutex::new(None),
+            issued_diffs: Mutex::default(),
+        });
+        let mut headers = HeaderMap::new();
+        headers.insert("x-setup-token", "t".parse().unwrap());
+        let body = serde_json::from_value(json!({
+            "profile": { "host": "localhost", "dbname": "new",
+                         "password_stored": false, "has_inline_password": false }
+        }))
+        .unwrap();
+        let response = upsert_profile_inner(state, headers, "p".into(), body, true).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let saved = ConfigFile::load_path(&config_path).unwrap();
+        let profile = &saved.profiles["p"];
+        assert_eq!(profile.dbname.as_deref(), Some("new"));
+        assert_eq!(profile.ssh_host.as_deref(), Some("bastion"));
+        assert_eq!(profile.ssh_port, Some(2200));
     }
 }

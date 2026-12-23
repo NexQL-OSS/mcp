@@ -484,3 +484,64 @@ fn printed_sql_quotes_the_role_name() {
     );
     assert!(is_yes(" Yes\n") && !is_yes("") && !is_yes("no"));
 }
+
+/// An SSH server inside the test (shared with nexql-conn's tests).
+#[cfg(unix)]
+#[path = "../../nexql-conn/tests/common/mod.rs"]
+mod ssh_server;
+
+/// The saved profile must go through SSH like the admin's connection:
+/// `db.internal` exists only behind the SSH server.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_role_created_through_ssh_is_saved_and_checked_through_ssh() {
+    let Some(server) = Server::start().await else {
+        return;
+    };
+    let ssh = ssh_server::start_ssh(&[("db.internal", server.port)]).await;
+    let profile = ProfileConfig {
+        host: Some("db.internal".into()),
+        port: Some(5432),
+        dbname: Some("postgres".into()),
+        user: Some("spike".into()),
+        ssh_host: Some("127.0.0.1".into()),
+        ssh_port: Some(ssh.port),
+        ssh_user: Some(ssh_server::USER.into()),
+        ssh_key: Some(ssh.user_key.display().to_string()),
+        ssh_known_hosts: Some(ssh.known_hosts.display().to_string()),
+        ..Default::default()
+    };
+    let mut config = ConfigFile::default();
+    config.profiles.insert("admin".into(), profile);
+    let admin = resolve(&ResolveInputs {
+        profile_names: vec!["admin".into()],
+        config: Some(config),
+        env: Some(Default::default()),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let mut out = Vec::new();
+    let args = Args {
+        create: true,
+        yes: true,
+        role: Some("through_ssh".into()),
+        ..named("ssh-readonly")
+    };
+    create(
+        &admin,
+        &server.config_path(),
+        &args,
+        &mut || panic!("--yes must not ask"),
+        &store_profile_password,
+        &mut out,
+    )
+    .await
+    .unwrap();
+
+    let saved = ConfigFile::load_path(&server.config_path()).unwrap();
+    assert_eq!(saved.profiles["ssh-readonly"].ssh_port, Some(ssh.port));
+    let params = server.saved("ssh-readonly");
+    assert!(params.ssh.is_some());
+    connect_once(&params).await.unwrap();
+}

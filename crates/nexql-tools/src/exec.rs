@@ -1820,8 +1820,14 @@ impl ToolRouter {
             .get("replace")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        if !replace && let Some(existing) = cfg.profiles.get(name) {
-            p_config.merge_from(existing);
+        if let Some(existing) = cfg.profiles.get(name) {
+            if replace {
+                // No argument can name these, and dropping them would turn an
+                // SSH profile into a direct connection.
+                p_config.keep_ssh_from(existing);
+            } else {
+                p_config.merge_from(existing);
+            }
         }
 
         cfg.upsert_profile(name, p_config.clone());
@@ -5973,6 +5979,40 @@ mod tests {
             !raw.contains("stage_user"),
             "replace: true must clear user, got: {raw}"
         );
+    }
+
+    #[tokio::test]
+    async fn save_profile_keeps_ssh_settings_even_when_replacing() {
+        let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
+        let router = ToolRouter::new(session);
+        let _env_guard = CONFIG_ENV_LOCK.lock().await;
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cfg_path = temp_dir.path().join("config.toml");
+        unsafe {
+            std::env::set_var("NEXQL_MCP_CONFIG", &cfg_path);
+        }
+        std::fs::write(
+            &cfg_path,
+            "[profiles.far]\nhost = \"localhost\"\ndbname = \"a\"\nssh_host = \"bastion\"\n\
+             ssh_user = \"ops\"\nssh_key = \"/secret/key\"\n",
+        )
+        .unwrap();
+
+        for args in [
+            json!({ "name": "far", "dbname": "b" }),
+            json!({ "name": "far", "host": "localhost", "dbname": "c", "replace": true }),
+        ] {
+            let saved = router.call("save_profile", args).await;
+            assert!(!saved.is_error, "{}", saved.text);
+            let cfg = nexql_conn::ConfigFile::load_path(&cfg_path).unwrap();
+            let far = &cfg.profiles["far"];
+            assert_eq!(far.ssh_host.as_deref(), Some("bastion"));
+            assert_eq!(far.ssh_key.as_deref(), Some("/secret/key"));
+        }
+        for tool in ["list_connections", "get_current_context"] {
+            let shown = router.call(tool, json!({})).await;
+            assert!(!shown.text.contains("/secret/key"), "{}", shown.text);
+        }
     }
 
     /// `Vec` fields (e.g. `deny_schemas`) aren't settable through
