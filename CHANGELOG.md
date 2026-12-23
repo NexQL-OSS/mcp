@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Your own read-only queries as tools, with typed parameters: `[[tools]]` in `config.toml`. `--tools custom` serves only these. See [docs/custom-tools.md](docs/custom-tools.md).
+- `doctor` names client files that still use a removed tool name or `--protocol-preview`.
+- [docs/security-review.md](docs/security-review.md) lists the security claims, with their code and tests, for a reviewer.
+- [docs/CONTRACT.md](docs/CONTRACT.md) says what stays the same in all of 1.x: tools, arguments, result fields, flags, config keys, environment variables and error codes.
 
 ### Fixed
 - The server instructions and `check_ddl_safety` said that `CREATE DATABASE` and `DROP DATABASE` are always refused. They run once the user approves, as since 0.7.0, and the texts say so.

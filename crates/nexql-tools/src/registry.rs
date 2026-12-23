@@ -592,7 +592,8 @@ const fn by_command(old: &'static str, command: &'static str, hint: &'static str
     }
 }
 
-const RENAMED: &[RenamedTool] = &[
+/// Every removed name.
+pub const RENAMED: &[RenamedTool] = &[
     by_tool(
         "search_schema",
         "inspect_or_search",

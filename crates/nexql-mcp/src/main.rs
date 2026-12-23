@@ -18,6 +18,7 @@ mod readonly_role;
 mod setup;
 mod tui;
 mod update_check;
+mod upgrade_check;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -2883,6 +2884,9 @@ async fn run_doctor(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
                 log.path().display()
             ),
         }
+    }
+    for line in upgrade_check::report(cli.connection.workspace_root.as_deref()) {
+        eprintln!("warning: {line}");
     }
     let mode = cli_access_mode(&cli.access)?;
     let resolved = resolve(&resolve_inputs(cli))?;
