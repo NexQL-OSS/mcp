@@ -10,9 +10,9 @@
 //! fails. To accept an intended change:
 //! `NEXQL_UPDATE_CONTRACT=1 cargo test -p nexql-mcp contract`
 //!
-//! `contract-1.0.json` is what docs/CONTRACT.md promises for all of 1.x.
+//! `contract-0.8.json` is what docs/CONTRACT.md promises for all of 0.8.x.
 //! Additions pass; nothing accepts a removal or a change. It is only ever
-//! edited by hand, for 2.0 or before 1.0 is out.
+//! edited by hand, for 0.9 or before 0.8.0 is out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -31,11 +31,10 @@ use similar::TextDiff;
 use super::{Cli, CliToolProfile};
 
 const SNAPSHOT: &str = "tests/fixtures/contract.json";
-const FROZEN: &str = "tests/fixtures/contract-1.0.json";
+const FROZEN: &str = "tests/fixtures/contract-0.8.json";
 /// Paths in [`FROZEN`] that docs/CONTRACT.md does not promise.
 const NOT_FROZEN: &[&str] = &[
     "cli.args.managed_extension",
-    "cli.args.protocol_preview",
     "cli.subcommands.onboarding",
     "cli.subcommands.tui",
     "environment.NEXQL_MCP_MANAGED",
@@ -561,7 +560,7 @@ fn nothing_promised_in_1_0_is_gone() {
     broken("", &frozen(), &contract(), &mut gone);
     assert!(
         gone.is_empty(),
-        "docs/CONTRACT.md promises these for all of 1.x:\n  {}",
+        "docs/CONTRACT.md promises these for all of 0.8.x:\n  {}",
         gone.join("\n  ")
     );
 }

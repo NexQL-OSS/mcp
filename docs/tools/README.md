@@ -86,7 +86,7 @@ A failed call has `isError: true` and, in `structuredContent`, `error` (for peop
 | `access_denied` | A schema or table the profile denies |
 | `approval_required` | Needs a person's approval, and this client could not ask for it |
 | `approval_declined` | The person said no, or did not answer |
-| `tool_renamed` | A name removed in 1.0; `replacement` has the new call. Nothing ran |
+| `tool_renamed` | A name removed in 0.8; `replacement` has the new call. Nothing ran |
 | `connection_failed`, `index_missing` | No database, or no schema index yet |
 | `postgres_error` | PostgreSQL reported it; `sqlstate` has its code |
 | `timeout`, `cancelled` | Stopped by the time limit, or by the client |
@@ -123,7 +123,7 @@ A `run_select` or `explain_query` result over 20,000 characters has rows left ou
 
 Schemas ported from `ToolSpec.ts` (Phase 4) plus the four free advisory tools above.
 
-## Renamed in 1.0
+## Renamed in 0.8
 
 These names are gone. They are not listed and do not run. Calling one returns the
 code `tool_renamed`, with the new call in `replacement`.

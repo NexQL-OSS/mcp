@@ -1,6 +1,6 @@
 # Protocol code: our own, not `rmcp`
 
-**Decision:** `nexql-proto` stays hand-written. Checked again for 0.9.0 against `rmcp` 3.17.0, with a throwaway build that served `run_select`, the prompts and one approval over stdio, HTTP and a Unix socket.
+**Decision:** `nexql-proto` stays hand-written. Checked again for 0.8.0 against `rmcp` 3.17.0, with a throwaway build that served `run_select`, the prompts and one approval over stdio, HTTP and a Unix socket.
 
 `rmcp` had to meet all six criteria. It met four.
 

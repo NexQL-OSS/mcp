@@ -9,7 +9,7 @@ pub enum ToolError {
     #[error("unknown tool: {0}")]
     Unknown(String),
 
-    /// A tool name removed in 1.0; nothing was run.
+    /// A tool name removed in 0.8; nothing was run.
     #[error("{}", .0.message())]
     Renamed(&'static crate::registry::RenamedTool),
 

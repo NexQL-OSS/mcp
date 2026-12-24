@@ -534,7 +534,7 @@ impl ToolName {
     }
 }
 
-/// A tool name that was removed in 1.0. Calling it runs nothing and returns
+/// A tool name that was removed in 0.8. Calling it runs nothing and returns
 /// the `tool_renamed` error, which names the call that replaces it.
 #[derive(Debug, Clone, Copy)]
 pub struct RenamedTool {
@@ -598,71 +598,71 @@ pub const RENAMED: &[RenamedTool] = &[
         "search_schema",
         "inspect_or_search",
         || json!({ "include_columns": false, "limit_objects": 10 }),
-        "search_schema was renamed in 1.0: call inspect_or_search with the same query (include_columns: false and limit_objects: 10 give the same matches).",
+        "search_schema was renamed in 0.8: call inspect_or_search with the same query (include_columns: false and limit_objects: 10 give the same matches).",
     ),
     by_tool(
         "find_unused_indexes",
         "index_usage",
         || json!({ "unused_only": true }),
-        "find_unused_indexes was renamed in 1.0: call index_usage with unused_only: true.",
+        "find_unused_indexes was renamed in 0.8: call index_usage with unused_only: true.",
     ),
     by_tool(
         "db_dashboard",
         "db_health_check",
         || json!({ "detail": "full" }),
-        "db_dashboard was renamed in 1.0: call db_health_check with detail: \"full\".",
+        "db_dashboard was renamed in 0.8: call db_health_check with detail: \"full\".",
     ),
     by_tool(
         "deep_plan_analysis",
         "explain_query",
         || json!({ "deep": true, "analyze": true }),
-        "deep_plan_analysis was renamed in 1.0: call explain_query with deep: true (and analyze: true to run the query, which the old tool did by default).",
+        "deep_plan_analysis was renamed in 0.8: call explain_query with deep: true (and analyze: true to run the query, which the old tool did by default).",
     ),
     by_tool(
         "auto_tune_query",
         "suggest_indexes",
         || json!({ "analyze": true }),
-        "auto_tune_query was renamed in 1.0: call suggest_indexes with sql (and analyze: true to run the query, which the old tool did).",
+        "auto_tune_query was renamed in 0.8: call suggest_indexes with sql (and analyze: true to run the query, which the old tool did).",
     ),
     by_tool(
         "generate_migration",
         "schema_diff",
         || json!({ "output": "migration" }),
-        "generate_migration was renamed in 1.0: call schema_diff with output: \"migration\" and the same arguments.",
+        "generate_migration was renamed in 0.8: call schema_diff with output: \"migration\" and the same arguments.",
     ),
     by_tool(
         "list_extensions",
         "server_settings",
         || json!({ "include": ["extensions"] }),
-        "list_extensions was renamed in 1.0: call server_settings with include: [\"extensions\"].",
+        "list_extensions was renamed in 0.8: call server_settings with include: [\"extensions\"].",
     ),
     by_tool(
         "rebuild_index",
         "refresh_index",
         || json!({ "full": true }),
-        "rebuild_index was renamed in 1.0: call refresh_index with full: true and the same depth.",
+        "rebuild_index was renamed in 0.8: call refresh_index with full: true and the same depth.",
     ),
     by_tool(
         "create_index_concurrently",
         "apply_ddl",
         no_arguments,
-        "create_index_concurrently was renamed in 1.0: call apply_ddl with the same sql.",
+        "create_index_concurrently was renamed in 0.8: call apply_ddl with the same sql.",
     ),
     by_tool(
         "setup_connection",
         "add_database",
         no_arguments,
-        "setup_connection was renamed in 1.0: call add_database, which asks the user for the password outside the chat.",
+        "setup_connection was renamed in 0.8: call add_database, which asks the user for the password outside the chat.",
     ),
     by_command(
         "export_profile",
         "nexql-mcp profile export --format full",
-        "export_profile was removed in 1.0: run `nexql-mcp profile export --format full` in a terminal (--format project for format: \"project\").",
+        "export_profile was removed in 0.8: run `nexql-mcp profile export --format full` in a terminal (--format project for format: \"project\").",
     ),
     by_command(
         "import_profile",
         "nexql-mcp profile import <file>",
-        "import_profile was removed in 1.0: run `nexql-mcp profile import <file>` in a terminal.",
+        "import_profile was removed in 0.8: run `nexql-mcp profile import <file>` in a terminal.",
     ),
 ];
 

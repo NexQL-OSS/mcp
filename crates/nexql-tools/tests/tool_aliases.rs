@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 NexQL-OSS Team
 
-//! The twelve tool names removed in 1.0 return `tool_renamed` and run nothing,
+//! The twelve tool names removed in 0.8 return `tool_renamed` and run nothing,
 //! and the call each one names does the work. The CLI commands that replace
 //! `export_profile` and `import_profile` are covered in the binary's tests.
 

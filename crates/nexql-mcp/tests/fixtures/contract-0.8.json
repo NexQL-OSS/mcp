@@ -411,20 +411,6 @@
         "takes_value": true,
         "value_delimiter": null
       },
-      "protocol_preview": {
-        "action": "SetTrue",
-        "aliases": [],
-        "default": [],
-        "env": null,
-        "hidden": true,
-        "long": "protocol-preview",
-        "positional": false,
-        "possible_values": [],
-        "required": false,
-        "short": null,
-        "takes_value": false,
-        "value_delimiter": null
-      },
       "schemas": {
         "action": "Append",
         "aliases": [],

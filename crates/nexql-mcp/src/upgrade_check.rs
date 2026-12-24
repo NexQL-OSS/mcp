@@ -57,15 +57,11 @@ fn findings(text: &str) -> Vec<String> {
     if !text.to_ascii_lowercase().contains("nexql") {
         return Vec::new();
     }
-    let mut out: Vec<String> = nexql_tools::RENAMED
+    nexql_tools::RENAMED
         .iter()
         .filter(|tool| names_tool(text, tool.old))
         .map(|tool| tool.hint.to_owned())
-        .collect();
-    if text.contains("--protocol-preview") || text.contains("MCP_PROTOCOL_PREVIEW") {
-        out.push("--protocol-preview does nothing since 1.0 and can go.".into());
-    }
-    out
+        .collect()
 }
 
 /// One line per thing to change, with the file it is in.
@@ -94,7 +90,6 @@ mod tests {
             one(r#"{"nexql": {"autoApprove": ["db_dashboard", "run_select", "rebuild_index"]}}"#),
             2
         );
-        assert_eq!(one(r#"{"nexql": {"args": ["--protocol-preview"]}}"#), 1);
         assert_eq!(one(r#"{"nexql": {"args": ["--profile", "main"]}}"#), 0);
         // Another server, or another name.
         assert_eq!(one(r#"{"allow": ["search_schema"]}"#), 0);

@@ -7,50 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0] - Unreleased
-
-### Added
-- Profiles can connect through an SSH server (`ssh_host`), with strict host key checks.
-- Your own read-only queries as tools, with typed parameters: `[[tools]]` in `config.toml`. `--tools custom` serves only these. See [docs/custom-tools.md](docs/custom-tools.md).
-- `doctor` names client files that still use a removed tool name or `--protocol-preview`.
-- [docs/security-review.md](docs/security-review.md) lists the security claims, with their code and tests, for a reviewer.
-- [docs/CONTRACT.md](docs/CONTRACT.md) says what stays the same in all of 1.x: tools, arguments, result fields, flags, config keys, environment variables and error codes.
-
-### Fixed
-- Editing a profile in `nexql-mcp tui` dropped the settings the form does not show, such as `deny_tables`, `schemas`, `pii_columns` and certificates.
-- The server instructions and `check_ddl_safety` said that `CREATE DATABASE` and `DROP DATABASE` are always refused. They run once the user approves, as since 0.7.0, and the texts say so.
-
-### Removed
-- Twelve tool names that 0.8 replaced. Calling one returns the code `tool_renamed` and the new call; nothing runs. See [docs/tools/README.md](docs/tools/README.md#renamed-in-10).
-
-### Changed
-- Building from source needs Rust 1.89 (the SSH library requires it).
-- MCP 2026-07-28 is on by default, on stdio and HTTP. Clients on 2024-11-05, 2025-03-26 and 2025-06-18 keep working. `--protocol-preview` is accepted and does nothing; `NEXQL_MCP_PROTOCOL_PREVIEW` is ignored.
-- Approval prompts also work over HTTP for clients on 2025-06-18: the question comes on the event stream of the call.
-- Tools list their arguments in snake_case: `connection_id`, `object_hint`, `source_schema`, `target_schema`, `setup_id`. The older names (`connectionId` and so on, and `confirm_destructive`) keep working in all of 1.x and are not listed.
-- An answer to an approval prompt counts as yes only with `confirm: true`, in every protocol version. A client that sends `accept` alone is told that nothing ran, and why.
-
-## [0.9.0] - Unreleased
-
-### Added
-- **Preview:** `--protocol-preview` (`NEXQL_MCP_PROTOCOL_PREVIEW`) also serves MCP 2026-07-28, on stdio and HTTP. Clients on 2024-11-05, 2025-03-26 and 2025-06-18 see no change, with or without it.
-- In the preview, approval prompts also work over HTTP. The question comes back as the result of the call, and the client repeats the call with the answer. An answer runs one statement, on one connection, once, within 5 minutes.
-- In the preview there is no current connection: pass `connection_id` and `database` with each call. A call that changes data must name its connection when more than one is configured. `switch_connection` and `resolve_target` return the values to pass.
-- In the preview, a client that closes its HTTP request cancels the query, and HTTP clients get progress messages.
-
-### Changed
-- `nexql-proto` and `nexql-tools` types changed: `ConfirmationOutcome` has `Deferred`, and `ElicitationRequester`, `ToolBackend` and `McpHandler` have new methods. Pin a version if you build on the crates.
-
-### Fixed
-- After `save_profile` changed the server or login of a profile that was in use, calls kept using the old connections until a restart.
-- An approved statement does not run when the connection was switched, or its profile changed, while the prompt was open. The call has to be repeated.
-
 ## [0.8.0] - Unreleased
 
+Updating is recommended for everyone: this version contains security fixes. Read "Before you update" first.
+
+### Before you update
+- **`--http` needs a token.** Without `--http-token` the server makes one, keeps it in `~/.local/share/nexql-mcp/http-token` and prints that path. A client without it gets 401. `--http-no-auth` turns the token off, on a loopback address only.
+- **Twelve tool names are gone.** Calling one returns the code `tool_renamed` and the new call; nothing runs. `nexql-mcp doctor` names client files that still use one. See [docs/tools/README.md](docs/tools/README.md#renamed-in-08).
+- **Read tools only call functions known to change nothing**: those PostgreSQL marks `IMMUTABLE` or `STABLE`, and a reviewed list. `allow_functions` on a profile names more. In `execute_sql`, other functions ask first.
+- If a client's config names a fixed version (`nexql-mcp@0.7.6`), restarting it does not update it. Run `nexql-mcp setup` again or change the version.
+
+### Security
+- The SQL guard checks every part of a statement, and refuses one it cannot read completely. Functions written like a column (`x.name`), and those behind views, operators, casts and aggregates, are checked too.
+- `run_select` and the other read tools use a read-only transaction on every profile. Before, only profiles in read mode did.
+- SQL that cannot be parsed or is nested too deeply to check always asks for approval, also in auto mode, and returns a row count instead of rows. `FETCH`, `EXECUTE` and `CALL` return a row count too, because masking cannot follow their columns.
+- `apply_ddl` checks called functions the way `execute_sql` does, and so does `explain_query` before it runs `EXPLAIN ANALYZE`. `export_query` uses the table rules of the connection it runs on.
+- A write or DDL statement that names a denied table asks every time, also in auto mode.
+- An approval counts as yes only with `confirm: true`. A client that sends `accept` alone is told that nothing ran, and why. A prompt without an answer counts as no after 5 minutes.
+- An approved statement does not run when the connection was switched, or its profile changed, while the prompt was open. The call has to be repeated.
+- After `save_profile` changed the server or login of a profile that was in use, calls kept using the old connections until a restart.
+- `--http` and the setup page check the `Host` and `Origin` headers. `--http-allowed-host` and `--http-allowed-origin` add names. Without them, a local server reached through another host name answers 403.
+- Column statistics, query lists and database errors no longer show values from masked columns. `show_diagnostic_values` shows them again.
+
 ### Added
+- **MCP 2026-07-28**, on stdio and HTTP. Clients on 2024-11-05, 2025-03-26 and 2025-06-18 keep working. In the new version there is no current connection: pass `connection_id` and `database` with each call. A call that changes data must name its connection when more than one is configured. `switch_connection` and `resolve_target` return the values to pass.
+- Approval prompts work over HTTP, for clients on 2025-06-18 and 2026-07-28. An answer runs one statement, on one connection, once, within 5 minutes.
+- Profiles can connect through an SSH server (`ssh_host`), with strict host key checks.
+- Your own read-only queries as tools, with typed parameters: `[[tools]]` in `config.toml`. `--tools custom` serves only these. See [docs/custom-tools.md](docs/custom-tools.md).
 - An optional local audit log: `audit_log = "audit.jsonl"` in your config records every tool call, with its approval or refusal. Values are left out. See SECURITY.md.
 - Read tools run `SHOW`, and understand PostgreSQL 18 syntax such as `RETURNING old.*`.
-- `allow_functions` on a profile names more functions read tools may call. `show_diagnostic_values` shows values in statistics, query lists and errors again.
 - Cancelling a request cancels the query in PostgreSQL. A request with a progress token gets progress while the schema index is built.
 - `completion/complete`, the method name in the MCP specification. The old spelling still works. Values are plain strings now.
 - Failed tool calls have a `code`, and a `sqlstate` when PostgreSQL reported the error.
@@ -58,58 +43,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nexql-mcp profile readonly-role --create` makes a read-only login with an admin connection you use once, and saves a profile for it. PostgreSQL 14 or newer.
 - `nexql-mcp profile export` and `profile import`.
 - `doctor` and the server warn when a connection to another machine is not encrypted because `sslmode` is unset or `prefer`.
-- `--http-no-auth` turns the HTTP token off, on a loopback address only.
+- [docs/CONTRACT.md](docs/CONTRACT.md) says what stays the same in all of 0.8.x: tools, arguments, result fields, flags, config keys, environment variables and error codes. [docs/security-review.md](docs/security-review.md) lists the security claims, with their code and tests, for a reviewer.
 
 ### Changed
-- **`--http` needs a token.** Without `--http-token` the server makes one, keeps it in `~/.local/share/nexql-mcp/http-token` and prints that path. A client without it gets 401.
-- **Read tools only call functions known to change nothing**: those PostgreSQL marks `IMMUTABLE` or `STABLE`, and a reviewed list. This also covers functions behind views, operators, casts and aggregates. In `execute_sql`, other functions ask first.
+- `crosstab`, `ts_stat`, `connectby`, `xpath_table` and two-argument `ts_rewrite`, which run a SQL string, are blocked in read tools. `nextval()` and functions that write fail in `run_select` on every profile. Use `execute_sql`, which asks first.
+- A table name without a schema is checked as the table PostgreSQL opens on that connection. It is refused if a denied table has the same name. Add the schema. A `WITH` query with a denied table's name is refused too. Rename it.
+- `apply_ddl` no longer returns rows. Use `execute_sql` for statements that do.
 - The size limit covers structured results and `execute_sql` too. A result over it has fewer rows, `truncated: true` and a note on how to get the rest. It replaces the `{"truncated_chars": true, "data": ...}` form.
-- A table name without a schema is checked as the table PostgreSQL opens on that connection, not as one in `public`.
-- An approval prompt without an answer counts as no after 5 minutes.
-- `--bind` accepts `localhost`, `[::1]` and any 127.x.x.x address as local.
+- Tools list their arguments in snake_case: `connection_id`, `object_hint`, `source_schema`, `target_schema`, `setup_id`. The older names (`connectionId` and so on, and `confirm_destructive`) keep working and are not listed.
+- `--bind` accepts `localhost`, `[::1]`, `::1` and any 127.x.x.x address as local. The HTTP rate limit counts requests per client address when there is no token.
+- Building from source needs Rust 1.89. The types of `nexql-proto` and `nexql-tools` changed: pin a version if you build on the crates.
 
-### Deprecated
-- Twelve tool names have replacements and leave the tool list in 1.0. They still work, and their results name the new call. See [docs/tools/README.md](docs/tools/README.md).
+### Removed
+- Twelve tool names, listed under "Before you update".
 
 ### Fixed
+- Editing a profile in `nexql-mcp tui` dropped the settings the form does not show, such as `deny_tables`, `schemas`, `pii_columns` and certificates.
 - `terminate_query` failed on every server version.
 - `--sslmode require` or `PGSSLMODE=require` beside a URL without `sslmode` could connect without TLS when the server declined it. It is enforced now.
 - `edit_row`, `import_data` and `run_select` parameters work with `integer`, `smallint`, `real`, date, array and other column types. They failed on everything but `bigint`, `numeric` and text.
-- Masking follows `old`, `new` and the `RETURNING` of `MERGE`, `pii_columns` entries that name a view column, and the target of an `UPDATE` that shares its name with a `WITH` query.
-
-### Security
-- Column statistics, query lists and database errors no longer show values from masked columns.
-- `FETCH`, `EXECUTE` and `CALL` return a row count, because masking cannot follow their columns.
-
-## [0.7.7] - Unreleased
-
-### Security
-- The SQL guard checks every part of a statement, and refuses one it cannot read completely. Functions written like a column (`x.name`) are checked too.
-- `run_select` and the other read tools use a read-only transaction on every profile. Before, only profiles in read mode did.
-- SQL that cannot be parsed or is nested too deeply to check always asks for approval, also in auto mode, and returns a row count instead of rows.
-- `create_index_concurrently` parses its input and accepts only that one statement.
-- `apply_ddl` and `create_index_concurrently` check called functions the way `execute_sql` does.
-- A write or DDL statement that names a denied table asks every time, also in auto mode.
-- `deep_plan_analysis` checks called functions before it runs `EXPLAIN ANALYZE`. `export_query` uses the table rules of the connection it runs on.
-- An approval prompt sent back with "Proceed?" unticked is a no.
-- `--http` and the setup page check the `Host` and `Origin` headers. `--http-allowed-host` and `--http-allowed-origin` add names. Without them, a local server reached through another host name answers 403.
-
-### Changed
-- `crosstab`, `ts_stat`, `connectby`, `xpath_table` and two-argument `ts_rewrite`, which run a SQL string, are blocked in read tools. Use `execute_sql`, which asks first.
-- A table name without a schema is refused if a denied table has the same name. Add the schema. A `WITH` query with a denied table's name is refused too. Rename it.
-- `apply_ddl` and `create_index_concurrently` no longer return rows. Use `execute_sql` for statements that do.
-- `nextval()` and functions that write fail in `run_select` on write and admin profiles. Use `execute_sql`.
-- Without a token, the HTTP rate limit counts requests per client address.
-
-### Fixed
+- Masking follows `VALUES` lists, columns renamed in `FROM`, functions written like a column, `old`, `new` and the `RETURNING` of `MERGE`, `pii_columns` entries that name a view column, and the target of an `UPDATE` that shares its name with a `WITH` query.
 - A statement with a very long operator chain no longer ends the server.
-- Masking follows `VALUES` lists, columns renamed in `FROM`, and functions written like a column (`x.name`).
-- `--bind ::1` is accepted as an address.
-
-### Deprecated
-- `--http` without a token. 0.8 will require one.
-
-If a client's config names a fixed version (`nexql-mcp@0.7.6`), restarting it does not update it. Run `nexql-mcp setup` again or change the version.
+- The server instructions and `check_ddl_safety` said that `CREATE DATABASE` and `DROP DATABASE` are always refused. They run once the user approves, as since 0.7.0, and the texts say so.
 
 ## [0.7.6] - 2026-12-21
 

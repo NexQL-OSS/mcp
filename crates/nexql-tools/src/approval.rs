@@ -192,6 +192,16 @@ pub async fn approve_sql(
     Ok((assessment, approved))
 }
 
+fn connection_changed(request: &ApprovalRequest) -> ToolError {
+    ToolError::Coded(
+        ErrorCode::ApprovalRequired,
+        format!(
+            "The connection changed while the user was asked to {}. Nothing was run. Call again.",
+            request.action
+        ),
+    )
+}
+
 /// The gate. Reads pass; everything else needs a yes, or `auto` mode.
 pub async fn require_approval(
     session: &ToolSession,
@@ -220,6 +230,10 @@ async fn decide(
         && !request.critical
         && auto_applies(session).await
     {
+        // The first write in auto mode asks too.
+        if session.approval_target().await != target {
+            return Err(connection_changed(request));
+        }
         return Ok(Approved::AutoMode);
     }
 
@@ -229,14 +243,7 @@ async fn decide(
         // Another call may have switched the connection, or saved its profile
         // with another server, while the person was reading.
         Some(Ok(ConfirmationOutcome::Confirmed)) if session.approval_target().await != target => {
-            Err(ToolError::Coded(
-                ErrorCode::ApprovalRequired,
-                format!(
-                    "The connection changed while the user was asked to {}. Nothing was run. \
-                     Call again.",
-                    request.action
-                ),
-            ))
+            Err(connection_changed(request))
         }
         Some(Ok(ConfirmationOutcome::Confirmed)) => Ok(Approved::Prompt),
         Some(Ok(ConfirmationOutcome::Declined)) => Err(ToolError::Coded(
@@ -623,6 +630,24 @@ mod tests {
         })));
         let err = gate(&s, "DROP TABLE t", false).await.unwrap_err();
         assert!(err.to_string().contains("connection changed"), "{err}");
+
+        // The question before the first write in auto mode.
+        let me = s.clone();
+        s.set_elicitation_backend(Arc::new(Meanwhile(move || {
+            let me = me.clone();
+            async move { me.switch("conn-1", None).await.unwrap() }
+        })));
+        s.set_approval_state(ApprovalState {
+            mode: ApprovalMode::Auto,
+            label: "auto",
+            source: ModeSource::Tool,
+            session_confirmed: false,
+        });
+        let insert = "INSERT INTO t VALUES (1)";
+        let err = gate(&s, insert, false).await.unwrap_err();
+        assert!(err.to_string().contains("connection changed"), "{err}");
+        let approved = gate(&s, insert, false).await.unwrap();
+        assert_eq!(approved, Approved::AutoMode);
     }
 
     #[tokio::test]

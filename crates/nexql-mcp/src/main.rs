@@ -90,7 +90,7 @@ impl From<CliToolProfile> for nexql_tools::ToolProfile {
     name = "nexql-mcp",
     about = "Standalone Postgres MCP server with schema-aware tooling",
     version,
-    after_help = "What stays the same in 1.x: https://github.com/NexQL-OSS/mcp/blob/main/docs/CONTRACT.md"
+    after_help = "What stays the same in 0.8.x: https://github.com/NexQL-OSS/mcp/blob/main/docs/CONTRACT.md"
 )]
 struct Cli {
     /// Connection string (postgres://…), highest-precedence source
@@ -266,11 +266,6 @@ struct TransportArgs {
         default_value_t = 3600
     )]
     http_session_ttl_secs: u64,
-
-    /// Did in 0.9 what the server now always does. Accepted so that a client
-    /// entry written for 0.9 still starts.
-    #[arg(id = "protocol_preview", long = "protocol-preview", hide = true)]
-    _protocol_preview: bool,
 
     /// Attach to a running NexQL Desktop MCP Hub over UDS/Named Pipe when
     /// available, falling back to standalone stdio when Desktop is closed.

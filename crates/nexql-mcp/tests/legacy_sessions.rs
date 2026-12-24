@@ -2,8 +2,7 @@
 // Copyright (C) 2026 NexQL-OSS Team
 
 //! Clients on the `initialize`-based protocol versions get the same bytes from
-//! every 1.x release. The recordings began as 0.8.0's; 1.0 changed the tool
-//! list, and `server/discover` is answered.
+//! every 0.8.x release, and what 0.7 sent except for the changed tool list. Now `server/discover` is answered.
 //!
 //! `fixtures/legacy/<version>.<transport>.jsonl` holds one session per file,
 //! one exchange per line: what was sent and the exact replies. To record them
@@ -641,10 +640,6 @@ fn older_protocol_clients_see_no_change() {
                 std::fs::write(fixtures().join(name), lines.join("\n") + "\n").unwrap();
             }
         }
-        None => {
-            replay(&pg.url, &[]);
-            // A client entry written for 0.9.
-            replay(&pg.url, &["--protocol-preview"]);
-        }
+        None => replay(&pg.url, &[]),
     }
 }

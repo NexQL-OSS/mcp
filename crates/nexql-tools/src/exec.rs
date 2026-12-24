@@ -139,7 +139,7 @@ pub struct ToolRouter {
 }
 
 /// Documented argument names, and what the same arguments were called before
-/// 1.0. Callers may use either for all of 1.x.
+/// 0.8. Callers may use either for all of 0.8.x.
 const ARGUMENT_NAMES: &[(&str, &str)] = &[
     ("connection_id", "connectionId"),
     ("object_hint", "objectHint"),
