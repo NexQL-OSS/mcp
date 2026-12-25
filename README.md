@@ -2,13 +2,35 @@
 
 Standalone Postgres MCP server — schema-aware, read-only by default, installable everywhere.
 
-NexQL Pro ships an in-process MCP server locked to VS Code (`pro/src/mcp/`). This repo extracts that capability into an independent Rust binary any MCP client can spawn: Claude Desktop, Cursor, VS Code Copilot, Zed, etc.
+Your AI assistant reads the real schema before it writes SQL. nexql-mcp works with Claude Desktop, Claude Code, Cursor, VS Code Copilot, Zed and any other MCP client, and runs on your machine.
 
-**Status:** Phases 0–6 + **Phase 7 extension cutover (stdio spawn)** + **Phase 8 HTTP (bearer, sessions, rate limit)** + **Phase 9 write/admin tools** landed. 44 tools across Schema, Query, Context, Perf, Write, and Admin. Full OAuth gateway stays pro-only. Each HTTP session has its own active connection; the session store is capped (`--http-max-sessions`, LRU) and idle sessions expire (`--http-session-ttl-secs`). See [docs/CUTOVER.md](docs/CUTOVER.md).
+## Before and after
+
+An illustration with a made-up schema, where orders live in `sales_order` and cities in `party_address`:
+
+> **You:** How much did customers in Pune spend last month?
+
+**Without a schema index**, the model guesses: `SELECT SUM(total) FROM orders JOIN customers ...`. Neither table exists, the query fails, and it guesses again.
+
+**With nexql-mcp**, the model calls `inspect_or_search` with your words and finds `sales_order` and `party_address`, reads their columns with `describe_object`, gets the join from `get_join_path`, and runs one `run_select` in a read-only transaction. Anything that would change data waits for your approval.
+
+```bash
+npx -y nexql-mcp@latest postgres://dev@localhost:5432/appdb doctor
+```
+
+Claude Desktop users can skip the terminal: get the one-click bundle from [nexql.astrx.dev/mcp/install](https://nexql.astrx.dev/mcp/install?utm_source=github&utm_medium=readme&utm_campaign=mcp). Full steps are under [Install](#install).
+
+**Part of NexQL.** The same server powers the AI tools in [NexQL for VS Code](https://marketplace.visualstudio.com/items?itemName=ric-v.postgres-explorer) and [NexQL Desktop](https://github.com/NexQL-OSS/desktop), a native Postgres workbench. All three can share one connection config.
 
 ## Why this exists
 
 Competing Postgres MCP servers expose `connect → run query → return rows`. Models hallucinate table names against schemas that do not exist. NexQL's moat is the offline schema index (TF-IDF, join graph with inferred FKs, RRF fusion with embeddings that need a build from source with `--features embeddings`; released binaries are built without them) built in `pro/src/features/dbindex/`. This repo ports that index plus query/schema/DBA/meta tools from Pro into a fast, trivially installable binary.
+
+## Status
+
+NexQL Pro ships an in-process MCP server locked to VS Code (`pro/src/mcp/`). This repo extracts that capability into an independent Rust binary any MCP client can spawn: Claude Desktop, Cursor, VS Code Copilot, Zed, etc.
+
+**Status:** Phases 0–6 + **Phase 7 extension cutover (stdio spawn)** + **Phase 8 HTTP (bearer, sessions, rate limit)** + **Phase 9 write/admin tools** landed. 44 tools across Schema, Query, Context, Perf, Write, and Admin. Full OAuth gateway stays pro-only. Each HTTP session has its own active connection; the session store is capped (`--http-max-sessions`, LRU) and idle sessions expire (`--http-session-ttl-secs`). See [docs/CUTOVER.md](docs/CUTOVER.md).
 
 ## Architecture
 
