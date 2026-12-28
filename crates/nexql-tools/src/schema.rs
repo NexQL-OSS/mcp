@@ -24,14 +24,74 @@ struct Def {
     input_schema: Value,
 }
 
+fn add_scope_props(name: ToolName, input_schema: &mut Value) {
+    let scoped = matches!(
+        name,
+        ToolName::Orient
+            | ToolName::InspectOrSearch
+            | ToolName::DescribeObject
+            | ToolName::GetJoinPath
+            | ToolName::SampleValues
+            | ToolName::RefreshIndex
+            | ToolName::RunSelect
+            | ToolName::ExplainQuery
+            | ToolName::ListSchemas
+            | ToolName::ListObjects
+            | ToolName::GetDdl
+            | ToolName::TableStats
+            | ToolName::IndexUsage
+            | ToolName::ListRunningQueries
+            | ToolName::FindBlockingLocks
+            | ToolName::SlowQueries
+            | ToolName::DbHealthCheck
+            | ToolName::GetIndexStatus
+            | ToolName::ServerSettings
+            | ToolName::SuggestIndexes
+            | ToolName::BloatReport
+            | ToolName::FindMissingFks
+            | ToolName::ExportQuery
+            | ToolName::ListRoles
+            | ToolName::ExecuteSql
+            | ToolName::EditRow
+            | ToolName::ImportData
+            | ToolName::ApplyDdl
+            | ToolName::RunMaintenance
+            | ToolName::TerminateQuery
+    );
+    if !scoped {
+        return;
+    }
+    let Some(props) = input_schema
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    props.entry("connection_id").or_insert_with(|| {
+        serde_json::json!({
+            "type": "string",
+            "description": "Target connection ID from list_connections. Omit to use the active connection."
+        })
+    });
+    props.entry("database").or_insert_with(|| {
+        serde_json::json!({
+            "type": "string",
+            "description": "Target database name on the connection. Omit to use the active database."
+        })
+    });
+}
+
 fn specs(defs: Vec<Def>) -> Vec<ToolSpec> {
     defs.into_iter()
-        .map(|def| ToolSpec {
-            name: def.name,
-            title: def.name.title(),
-            description: def.description,
-            input_schema: def.input_schema,
-            output_schema: Some(crate::output_schema::output_schema(def.name)),
+        .map(|mut def| {
+            add_scope_props(def.name, &mut def.input_schema);
+            ToolSpec {
+                name: def.name,
+                title: def.name.title(),
+                description: def.description,
+                input_schema: def.input_schema,
+                output_schema: Some(crate::output_schema::output_schema(def.name)),
+            }
         })
         .collect()
 }
@@ -838,7 +898,7 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
         },
         Def {
             name: ToolName::SchemaDiff,
-            description: "Compare two schemas of the current database: table/column/constraint/index differences, or with output: \"migration\" the SQL that turns source_schema into target_schema. Read-only: nothing is applied.",
+            description: "Compare two schemas (on the same database or across two connections/databases): table/column/constraint/index differences, or with output: \"migration\" the SQL that turns source_schema into target_schema. Read-only: nothing is applied.",
             input_schema: object_schema(&[
                 (
                     "source_schema",
@@ -851,6 +911,30 @@ pub fn phase4b_tools() -> Vec<ToolSpec> {
                     "string",
                     true,
                     "Name of the schema to diff against the baseline, e.g. \"staging\".",
+                ),
+                (
+                    "source_connection_id",
+                    "string",
+                    false,
+                    "Connection ID for the baseline schema. Omit to use connection_id or the active connection.",
+                ),
+                (
+                    "source_database",
+                    "string",
+                    false,
+                    "Database name for the baseline schema. Omit to use database or the active database.",
+                ),
+                (
+                    "target_connection_id",
+                    "string",
+                    false,
+                    "Connection ID for the target schema. Omit to use connection_id or the active connection.",
+                ),
+                (
+                    "target_database",
+                    "string",
+                    false,
+                    "Database name for the target schema. Omit to use database or the active database.",
                 ),
                 (
                     "output",

@@ -145,6 +145,10 @@ const ARGUMENT_NAMES: &[(&str, &str)] = &[
     ("object_hint", "objectHint"),
     ("source_schema", "sourceSchema"),
     ("target_schema", "targetSchema"),
+    ("source_connection_id", "sourceConnectionId"),
+    ("source_database", "sourceDatabase"),
+    ("target_connection_id", "targetConnectionId"),
+    ("target_database", "targetDatabase"),
     ("setup_id", "setupId"),
 ];
 
@@ -664,7 +668,7 @@ impl ToolRouter {
         let outcome = match tool {
             ToolName::ListConnections => Ok(self.list_connections()),
             ToolName::ListDatabases => self.list_databases(&args).await,
-            ToolName::ListSchemas => self.list_schemas().await,
+            ToolName::ListSchemas => self.list_schemas(&args).await,
             ToolName::ListObjects => self.list_objects(&args).await,
             ToolName::GetCurrentContext => self.get_current_context().await,
             ToolName::SwitchConnection => self.switch_connection(&args).await,
@@ -687,11 +691,11 @@ impl ToolRouter {
             ToolName::GetDdl => self.get_ddl(&args).await,
             ToolName::TableStats => self.table_stats(&args).await,
             ToolName::IndexUsage => self.index_usage(&args).await,
-            ToolName::ListRunningQueries => self.list_running_queries().await,
-            ToolName::FindBlockingLocks => self.find_blocking_locks().await,
+            ToolName::ListRunningQueries => self.list_running_queries(&args).await,
+            ToolName::FindBlockingLocks => self.find_blocking_locks(&args).await,
             ToolName::SlowQueries => self.slow_queries(&args).await,
             ToolName::DbHealthCheck => self.db_health_check(&args).await,
-            ToolName::GetIndexStatus => self.get_index_status().await,
+            ToolName::GetIndexStatus => self.get_index_status(&args).await,
             ToolName::ServerSettings => self.server_settings(&args).await,
             ToolName::SuggestIndexes => self.suggest_indexes(&args).await,
             ToolName::BloatReport => self.bloat_report(&args).await,
@@ -736,8 +740,10 @@ impl ToolRouter {
             .get("timeout_ms")
             .and_then(|v| v.as_u64())
             .map(|n| n as u32);
+        let scope = self.execution_scope_from_args(args).await?;
         let outcome = execute_sql(
             &self.session,
+            &scope.ctx,
             sql,
             dry_run,
             include_diff,
@@ -819,8 +825,10 @@ impl ToolRouter {
             .get("timeout_ms")
             .and_then(|v| v.as_u64())
             .map(|n| n as u32);
+        let scope = self.execution_scope_from_args(args).await?;
         apply_ddl(
             &self.session,
+            &scope.ctx,
             sql,
             dry_run,
             approved_by_user(args),
@@ -1165,14 +1173,16 @@ impl ToolRouter {
             .get("focus")
             .and_then(|v| v.as_str())
             .map(str::to_ascii_lowercase);
-        let (connection_id, database) = self.session.active_context().await;
+        let scope = self.execution_scope_from_args(args).await?;
+        let connection_id = scope.ctx.connection_id.clone();
+        let database = scope.ctx.database.clone();
 
         let Some(store) = self.index_store() else {
             return Ok(orient_index_status(&database, "missing", NO_INDEX_HINT));
         };
         let base = store.base_dir(&connection_id, &database);
         if store.read_manifest(&base)?.is_none()
-            && let Err(e) = self.ensure_index_warm().await
+            && let Err(e) = self.ensure_index_warm_for(&scope.ctx).await
         {
             return Ok(orient_index_status(&database, "failed", e.to_string()));
         }
@@ -1565,7 +1575,9 @@ impl ToolRouter {
         let store = self
             .index_store()
             .ok_or_else(|| ToolError::Execution("Index store unavailable".into()))?;
-        let (connection_id, database) = self.session.active_context().await;
+        let scope = self.execution_scope_from_args(args).await?;
+        let connection_id = scope.ctx.connection_id.clone();
+        let database = scope.ctx.database.clone();
         let depth_str = args
             .get("depth")
             .and_then(|v| v.as_str())
@@ -1617,7 +1629,9 @@ impl ToolRouter {
         let store = self
             .index_store()
             .ok_or_else(|| ToolError::Execution("Index store unavailable".into()))?;
-        let (connection_id, database) = self.session.active_context().await;
+        let scope = self.execution_scope_from_args(args).await?;
+        let connection_id = scope.ctx.connection_id.clone();
+        let database = scope.ctx.database.clone();
         let base = store.base_dir(&connection_id, &database);
         let manifest = store.read_manifest(&base)?.ok_or_else(|| {
             ToolError::Execution(
@@ -2155,9 +2169,10 @@ impl ToolRouter {
             .unwrap_or(3)
             .clamp(1, 20);
 
-        let (store, connection_id, database) = self.index_service().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (store, connection_id, database) = self.index_service_for(&scope.ctx).await?;
         let svc = IndexQueryService::new(store, &connection_id, &database);
-        let filter = self.query_filter();
+        let filter = self.query_filter_for(&connection_id);
         let hits = svc.search_schema(
             query,
             limit_objects,
@@ -2202,10 +2217,13 @@ impl ToolRouter {
             matches.push(obj);
         }
 
-        Ok(ToolOutcome::ok_json(json!({
-            "query": query,
-            "matches": matches,
-        })))
+        Ok(Self::scope_tag(
+            &scope,
+            ToolOutcome::ok_json(json!({
+                "query": query,
+                "matches": matches,
+            })),
+        ))
     }
 
     async fn search_all_databases(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
@@ -2376,7 +2394,8 @@ impl ToolRouter {
     async fn get_join_path(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         let a = required_str(args, "from", &["a"])?;
         let b = required_str(args, "to", &["b"])?;
-        let (store, connection_id, database) = self.index_service().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (store, connection_id, database) = self.index_service_for(&scope.ctx).await?;
         let svc = IndexQueryService::new(store, &connection_id, &database);
         // Resolve both endpoints before pathfinding — an unresolved literal here
         // is exactly what produced the false-negative "no join path found" for
@@ -2387,21 +2406,25 @@ impl ToolRouter {
         let path = svc.get_join_path(&resolved_a, &resolved_b)?;
         let path_value =
             serde_json::to_value(path).map_err(|e| ToolError::Execution(e.to_string()))?;
-        Ok(ToolOutcome::ok_json(json!({
-            "path": path_value,
-            "resolved_a": resolved_a,
-            "resolved_b": resolved_b,
-        })))
+        Ok(Self::scope_tag(
+            &scope,
+            ToolOutcome::ok_json(json!({
+                "path": path_value,
+                "resolved_a": resolved_a,
+                "resolved_b": resolved_b,
+            })),
+        ))
     }
 
     async fn sample_values(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         let ref_ = required_str(args, "table", &["ref"])?;
         let col = required_str(args, "column", &["col"])?;
-        let (store, connection_id, database) = self.index_service().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (store, connection_id, database) = self.index_service_for(&scope.ctx).await?;
         let svc = IndexQueryService::new(store, &connection_id, &database);
         let resolved = Self::resolve_indexed_ref_soft(&svc, ref_)?;
         let ref_ = resolved.as_str();
-        let filter = self.query_filter();
+        let filter = self.query_filter_for(&connection_id);
         let parts: Vec<&str> = ref_.split('.').collect();
         let (schema, table) = match parts.as_slice() {
             [schema, table] => (*schema, *table),
@@ -2427,7 +2450,10 @@ impl ToolRouter {
         let mut message = result.message;
 
         if values.is_empty()
-            && let Ok(client) = self.session.checkout().await
+            && let Ok((client, _)) = self
+                .session
+                .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+                .await
         {
             let masked = self
                 .masked_columns(&client, &connection_id, schema, table)
@@ -2537,8 +2563,12 @@ impl ToolRouter {
         Ok(rows.iter().map(|r| r.get(0)).collect())
     }
 
-    async fn list_schemas(&self) -> Result<ToolOutcome, ToolError> {
-        let client = self.session.checkout().await?;
+    async fn list_schemas(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let rows = client
             .query(
                 r#"
@@ -2555,7 +2585,7 @@ impl ToolRouter {
             .iter()
             .filter(|r| {
                 let name: String = r.get(0);
-                self.session.filter().allows_schema(&name)
+                scope.filter.allows_schema(&name)
             })
             .map(|r| json!({ "schema_name": r.get::<_, String>(0) }))
             .collect();
@@ -3251,26 +3281,41 @@ impl ToolRouter {
         }
         let ref_ = required_str(args, "table", &["ref"])?;
         let (schema, name) = parse_ref(ref_).map_err(ToolError::InvalidArgs)?;
-        let client = self.session.checkout().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let rows = client.query(&sql::index_usage(&schema, &name), &[]).await?;
         Ok(ToolOutcome::ok_json(rows_to_json(&rows)))
     }
 
-    async fn list_running_queries(&self) -> Result<ToolOutcome, ToolError> {
-        let client = self.session.checkout().await?;
+    async fn list_running_queries(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let rows = client.query(sql::running_queries(), &[]).await?;
         Ok(ToolOutcome::ok_json(self.query_list(&rows).await))
     }
 
-    async fn find_blocking_locks(&self) -> Result<ToolOutcome, ToolError> {
-        let client = self.session.checkout().await?;
+    async fn find_blocking_locks(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let rows = client.query(sql::blocking_locks(), &[]).await?;
         let values = self.query_list(&rows).await;
         if values.as_array().map(|a| a.is_empty()).unwrap_or(true) {
-            return Ok(ToolOutcome::ok_json(json!({
-                "message": "No blocking locks found.",
-                "locks": [],
-            })));
+            return Ok(Self::scope_tag(
+                &scope,
+                ToolOutcome::ok_json(json!({
+                    "message": "No blocking locks found.",
+                    "locks": [],
+                })),
+            ));
         }
         Ok(ToolOutcome::ok_json(values))
     }
@@ -3281,7 +3326,11 @@ impl ToolRouter {
             .and_then(|v| v.as_u64())
             .map(|n| n as u32)
             .unwrap_or(SLOW_QUERIES_DEFAULT);
-        let client = self.session.checkout().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         match client.query(&sql::slow_queries(limit), &[]).await {
             Ok(rows) => Ok(ToolOutcome::ok_json(self.query_list(&rows).await)),
             Err(e) => {
@@ -3299,9 +3348,13 @@ impl ToolRouter {
 
     async fn db_health_check(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
         if optional_choice(args, "detail", &["summary", "full"])? == Some("full") {
-            return self.full_health_report().await;
+            return self.full_health_report(args).await;
         }
-        let client = self.session.checkout().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let sections: &[(&str, &str)] = &[
             ("overview", sql::database_stats()),
             ("cache", sql::cache_hit_ratio()),
@@ -3329,8 +3382,7 @@ impl ToolRouter {
         // one — this session hit both by trial and error (shrinking batch
         // size against a fixed 30s pool default) before discovering
         // execute_sql/apply_ddl's timeout_ms override existed.
-        let (connection_id, _) = self.session.active_context().await;
-        let caps = self.session.caps_for(&connection_id);
+        let caps = &scope.caps;
         report.insert(
             "statement_timeout_ms".into(),
             json!({
@@ -3339,7 +3391,10 @@ impl ToolRouter {
                 "note": "execute_sql/apply_ddl accept a timeout_ms arg to raise above profile_default for one call, bounded by max_raised_via_timeout_ms (env NEXQL_MCP_MAX_TIMEOUT_MS).",
             }),
         );
-        Ok(ToolOutcome::ok_json(Value::Object(report)))
+        Ok(Self::scope_tag(
+            &scope,
+            ToolOutcome::ok_json(Value::Object(report)),
+        ))
     }
 
     /// EXPLAIN ANALYZE executes the query — always wrap in READ ONLY + ROLLBACK.
@@ -3381,8 +3436,10 @@ impl ToolRouter {
     /// whether an index exists — so it must return that fact rather than
     /// throw (Issue 3). Reserve real errors for actual failures (corrupt or
     /// unreadable index data), not "not built yet".
-    async fn get_index_status(&self) -> Result<ToolOutcome, ToolError> {
-        let (connection_id, database) = self.session.active_context().await;
+    async fn get_index_status(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        let scope = self.execution_scope_from_args(args).await?;
+        let connection_id = scope.ctx.connection_id.clone();
+        let database = scope.ctx.database.clone();
         let Some(store) = self.index_store() else {
             return Ok(ToolOutcome::ok_json(json!({
                 "status": "missing",
@@ -3403,7 +3460,11 @@ impl ToolRouter {
 
         let mut live_fingerprint: Option<String> = None;
         let mut drift: Option<bool> = None;
-        if let Ok(client) = self.session.checkout().await {
+        if let Ok((client, _)) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await
+        {
             let db = PgCatalogDb::new(&client);
             if let Ok(fp) = db.schema_fingerprint().await {
                 drift = Some(fp != manifest.schema_fingerprint);
@@ -3445,14 +3506,18 @@ impl ToolRouter {
                 ));
             }
         };
-        let client = self.session.checkout().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let rows = client.query(sql::server_settings(), &[]).await?;
         let mut payload = ensure_structured_object(rows_to_json(&rows));
         if extensions {
             let rows = client.query(sql::extensions(), &[]).await?;
             payload["extensions"] = rows_to_json(&rows);
         }
-        Ok(ToolOutcome::ok_json(payload))
+        Ok(Self::scope_tag(&scope, ToolOutcome::ok_json(payload)))
     }
 
     /// Database-wide suggestions; with `sql`, that query's analysis as well.
@@ -3487,7 +3552,11 @@ impl ToolRouter {
             .and_then(|v| v.as_u64())
             .map(|n| n as u32)
             .unwrap_or(REPORT_LIMIT_DEFAULT);
-        let client = self.session.checkout().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let mut query_errors = serde_json::Map::new();
 
         let high_seq_json = match client.query(&sql::high_seq_scan_tables(limit), &[]).await {
@@ -3611,7 +3680,11 @@ impl ToolRouter {
             .and_then(|v| v.as_u64())
             .map(|n| n as u32)
             .unwrap_or(REPORT_LIMIT_DEFAULT);
-        let client = self.session.checkout().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let table = table.as_ref().map(|(s, t)| (s.as_str(), t.as_str()));
         let rows = client
             .query(&sql::unused_indexes(limit, table), &[])
@@ -3635,7 +3708,11 @@ impl ToolRouter {
             .and_then(|v| v.as_u64())
             .map(|n| n as u32)
             .unwrap_or(REPORT_LIMIT_DEFAULT);
-        let client = self.session.checkout().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let rows = client.query(&sql::bloat_report(limit), &[]).await?;
         let tables = rows_to_json(&rows);
         if tables.as_array().map(|a| a.is_empty()).unwrap_or(true) {
@@ -3661,8 +3738,9 @@ impl ToolRouter {
             .unwrap_or(REPORT_LIMIT_DEFAULT);
         let capped = limit.clamp(1, sql::REPORT_LIMIT_MAX) as usize;
 
+        let scope = self.execution_scope_from_args(args).await?;
         // Prefer schema-index join-graph inferred edges when an index exists.
-        if let Ok((store, connection_id, database)) = self.index_service().await {
+        if let Ok((store, connection_id, database)) = self.index_service_for(&scope.ctx).await {
             let base = store.base_dir(&connection_id, &database);
             if let Ok(Some(manifest)) = store.read_manifest(&base)
                 && let Ok(Some(graph)) = store.read_join_graph(&base, &manifest)
@@ -3717,7 +3795,11 @@ impl ToolRouter {
     }
 
     async fn list_roles(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
-        let client = self.session.checkout().await?;
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let role = args
             .get("role")
             .and_then(|v| v.as_str())
@@ -3869,8 +3951,12 @@ impl ToolRouter {
         Ok(ToolOutcome::ok_json(payload))
     }
 
-    async fn full_health_report(&self) -> Result<ToolOutcome, ToolError> {
-        let client = self.session.checkout().await?;
+    async fn full_health_report(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
+        let scope = self.execution_scope_from_args(args).await?;
+        let (client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&scope.ctx))
+            .await?;
         let sections: &[(&str, &str)] = &[
             ("db_info", sql::dashboard_db_info()),
             ("connection_states", sql::connection_states()),
@@ -3964,21 +4050,68 @@ impl ToolRouter {
         crate::schema_diff::require_safe_schema(source_schema)?;
         crate::schema_diff::require_safe_schema(target_schema)?;
 
-        let client = self.session.checkout().await?;
-        let source = crate::schema_diff::load_schema_snapshot(&client, source_schema).await?;
-        let target = crate::schema_diff::load_schema_snapshot(&client, target_schema).await?;
+        let (source_ctx, target_ctx) = self.schema_diff_scopes(args).await?;
+        let (source_client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&source_ctx))
+            .await?;
+        let (target_client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&target_ctx))
+            .await?;
+        let source =
+            crate::schema_diff::load_schema_snapshot(&source_client, source_schema).await?;
+        let target =
+            crate::schema_diff::load_schema_snapshot(&target_client, target_schema).await?;
         let diffs = crate::schema_diff::compute_schema_diff(&source, &target);
         let changed = diffs
             .iter()
             .filter(|d| d.status != crate::schema_diff::DiffStatus::Unchanged)
             .count();
         Ok(ToolOutcome::ok_json(json!({
+            "sourceConnectionId": source_ctx.connection_id,
+            "sourceDatabase": source_ctx.database,
             "sourceSchema": source_schema,
+            "targetConnectionId": target_ctx.connection_id,
+            "targetDatabase": target_ctx.database,
             "targetSchema": target_schema,
             "tableCount": diffs.len(),
             "changedCount": changed,
             "diffs": crate::schema_diff::diffs_to_json(&diffs),
         })))
+    }
+
+    async fn schema_diff_scopes(
+        &self,
+        args: &Value,
+    ) -> Result<(ScopedContext, ScopedContext), ToolError> {
+        let default_conn = args.get("connectionId").and_then(Value::as_str);
+        let default_db = args.get("database").and_then(Value::as_str);
+        let source_conn = args
+            .get("sourceConnectionId")
+            .and_then(Value::as_str)
+            .or(default_conn);
+        let source_db = args
+            .get("sourceDatabase")
+            .and_then(Value::as_str)
+            .or(default_db);
+        let target_conn = args
+            .get("targetConnectionId")
+            .and_then(Value::as_str)
+            .or(default_conn);
+        let target_db = args
+            .get("targetDatabase")
+            .and_then(Value::as_str)
+            .or(default_db);
+        let source_ctx = self
+            .session
+            .resolve_scoped_context(source_conn, source_db)
+            .await?;
+        let target_ctx = self
+            .session
+            .resolve_scoped_context(target_conn, target_db)
+            .await?;
+        Ok((source_ctx, target_ctx))
     }
 
     async fn migration_script(&self, args: &Value) -> Result<ToolOutcome, ToolError> {
@@ -3993,9 +4126,19 @@ impl ToolRouter {
         crate::schema_diff::require_safe_schema(source_schema)?;
         crate::schema_diff::require_safe_schema(target_schema)?;
 
-        let client = self.session.checkout().await?;
-        let source = crate::schema_diff::load_schema_snapshot(&client, source_schema).await?;
-        let target = crate::schema_diff::load_schema_snapshot(&client, target_schema).await?;
+        let (source_ctx, target_ctx) = self.schema_diff_scopes(args).await?;
+        let (source_client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&source_ctx))
+            .await?;
+        let (target_client, _) = self
+            .session
+            .checkout_for(CheckoutTarget::Scoped(&target_ctx))
+            .await?;
+        let source =
+            crate::schema_diff::load_schema_snapshot(&source_client, source_schema).await?;
+        let target =
+            crate::schema_diff::load_schema_snapshot(&target_client, target_schema).await?;
         let diffs = crate::schema_diff::compute_schema_diff(&source, &target);
         let statements =
             crate::schema_diff::build_migration_statements(source_schema, target_schema, &diffs);
@@ -4005,7 +4148,11 @@ impl ToolRouter {
             statements.join("\n\n")
         };
         Ok(ToolOutcome::ok_json(json!({
+            "sourceConnectionId": source_ctx.connection_id,
+            "sourceDatabase": source_ctx.database,
             "sourceSchema": source_schema,
+            "targetConnectionId": target_ctx.connection_id,
+            "targetDatabase": target_ctx.database,
             "targetSchema": target_schema,
             "statementCount": statements.len(),
             "sql": sql,

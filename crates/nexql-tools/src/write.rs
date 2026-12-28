@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use tokio_postgres::SimpleQueryMessage;
 use tokio_postgres::types::ToSql;
 
-use crate::approval::{self, ApprovalRequest, require_approval};
+use crate::approval::{self, ApprovalRequest, require_approval_for};
 use crate::catalog_guard::{self, Reach, enforce_table_policy};
 use crate::cell_json::{
     ensure_redaction_names_present, redact_named_columns_in_payload, rows_to_json_vec,
@@ -23,7 +23,7 @@ use crate::cell_json::{
 use crate::error::ToolError;
 use crate::exec::ToolOutcome;
 use crate::params::SqlParam;
-use crate::session::ToolSession;
+use crate::session::{CheckoutTarget, ScopedContext, ToolSession};
 use crate::sql::{is_safe_ident, parse_ref, quote_ident, quote_ref};
 
 const IMPORT_BATCH_SIZE: usize = 100;
@@ -37,6 +37,7 @@ const MUTATION_DIFF_ROW_CAP: i64 = 100;
 /// BEGIN/COMMIT, …) run in autocommit and cannot be dry-run.
 pub async fn execute_sql(
     session: &Arc<ToolSession>,
+    ctx: &ScopedContext,
     sql: &str,
     dry_run: bool,
     include_diff: bool,
@@ -44,15 +45,20 @@ pub async fn execute_sql(
     approved_by_user: bool,
 ) -> Result<ToolOutcome, ToolError> {
     let assessment = nexql_policy::assess_sql(sql)?;
-    let client = session.checkout().await?;
+    let filter = session.filter_for(&ctx.connection_id);
+    let access_mode = session
+        .connection_policy(&ctx.connection_id)
+        .map(|p| p.access_mode)
+        .unwrap_or(AccessMode::Read);
+    let (client, _) = session.checkout_for(CheckoutTarget::Scoped(ctx)).await?;
     let mut request = ApprovalRequest::from_assessment("run SQL", sql, &assessment);
-    let guarded = check_routines(session, &client, sql, &assessment, &mut request).await?;
+    let guarded = check_routines_for(session, ctx, &client, sql, &assessment, &mut request).await?;
     let read = approval::is_read(&assessment) && !guarded;
     let mut approved = approval::Approved::NotNeeded;
     if read {
-        enforce_table_policy(&client, &session.filter(), sql).await?;
+        enforce_table_policy(&client, &filter, sql).await?;
     } else {
-        request.check_tables(&session.filter(), &resolve_or_none(&client, sql).await);
+        request.check_tables(&filter, &resolve_or_none(&client, sql).await);
         if dry_run && assessment.needs_autocommit {
             return Err(ToolError::InvalidArgs(format!(
                 "dry_run is not possible here: {}. Run it without dry_run.",
@@ -62,10 +68,10 @@ pub async fn execute_sql(
         // A dry run rolls back, so within the access mode it needs no
         // approval (as with apply_ddl and edit_row).
         let dry_run_within_mode = dry_run
-            && nexql_policy::mode_covers(session.access_mode(), request.needs_mode)
+            && nexql_policy::mode_covers(access_mode, request.needs_mode)
             && !request.critical;
         if !dry_run_within_mode {
-            approved = require_approval(session, &request, approved_by_user).await?;
+            approved = require_approval_for(session, ctx, &request, approved_by_user).await?;
         }
     }
 
@@ -79,8 +85,8 @@ pub async fn execute_sql(
     {
         ToolSession::set_statement_timeout(&client, ms).await?;
     }
-    let mut rows_withheld = rows_from_elsewhere(&assessment, &session.filter());
-    let lineage_names = match sensitive_output_names(&client, sql, &session.filter()).await {
+    let mut rows_withheld = rows_from_elsewhere(&assessment, &filter);
+    let lineage_names = match sensitive_output_names(&client, sql, &filter).await {
         Ok(names) => names,
         // The user approved the statement, not showing columns that masking
         // cannot follow: it runs, and only the row count comes back.
@@ -104,11 +110,9 @@ pub async fn execute_sql(
     } else {
         run_in_write_transaction(&client, sql, dry_run).await
     };
-    if !read && !rolled_back && outcome.is_ok() {
-        let (connection_id, database) = session.active_context().await;
-        if assessment.risk == nexql_policy::SqlRisk::Serious {
-            session.mark_index_stale(&connection_id, &database);
-        }
+    if !read && !rolled_back && outcome.is_ok() && assessment.risk == nexql_policy::SqlRisk::Serious
+    {
+        session.mark_index_stale(&ctx.connection_id, &ctx.database);
     }
     let rolled_back = if read {
         dry_run || outcome.is_err()
@@ -126,13 +130,23 @@ pub async fn execute_sql(
                 let result_columns: Vec<&str> = first.keys().map(String::as_str).collect();
                 ensure_redaction_names_present(&lineage_names, &result_columns)?;
             }
-            let rows = redact_row_results(session, Some(sql), None, None, rows, &lineage_names);
+            let rows = redact_row_results_for(
+                session,
+                &ctx.connection_id,
+                Some(sql),
+                None,
+                None,
+                rows,
+                &lineage_names,
+            );
             let mut payload = json!({
                 "dry_run": dry_run,
                 "rolled_back": rolled_back,
                 "rows_affected": rows_affected,
                 "rows": rows,
                 "approval": approved,
+                "connectionId": ctx.connection_id,
+                "database": ctx.database,
             });
             if let Some(why) = rows_withheld {
                 payload["rows_withheld"] = json!(why);
@@ -140,7 +154,7 @@ pub async fn execute_sql(
             if include_diff && !rows.is_empty() {
                 payload["after"] = json!(rows.clone());
             }
-            let limit = session.caps().max_result_chars;
+            let limit = session.caps_for(&ctx.connection_id).max_result_chars;
             Ok(ToolOutcome::ok_json(crate::fit::fit_rows(
                 payload,
                 limit,
@@ -186,9 +200,13 @@ async fn resolve_or_none(client: &Object, sql: &str) -> HashMap<String, String> 
 }
 
 /// [`resolve_or_none`] on a connection of its own.
-pub(crate) async fn schemas_on(session: &ToolSession, sql: &str) -> HashMap<String, String> {
-    match session.checkout().await {
-        Ok(client) => resolve_or_none(&client, sql).await,
+pub(crate) async fn schemas_on_for(
+    session: &ToolSession,
+    ctx: &ScopedContext,
+    sql: &str,
+) -> HashMap<String, String> {
+    match session.checkout_for(CheckoutTarget::Scoped(ctx)).await {
+        Ok((client, _)) => resolve_or_none(&client, sql).await,
         Err(_) => HashMap::new(),
     }
 }
@@ -197,8 +215,9 @@ pub(crate) async fn schemas_on(session: &ToolSession, sql: &str) -> HashMap<Stri
 /// calls a server-file function, …) to `request`. Such SQL asks every time
 /// instead of being refused. A read that calls a function which may change
 /// something asks as a change would. Returns whether there was a finding.
-async fn check_routines(
+async fn check_routines_for(
     session: &ToolSession,
+    ctx: &ScopedContext,
     client: &Object,
     sql: &str,
     assessment: &nexql_policy::SqlAssessment,
@@ -207,8 +226,7 @@ async fn check_routines(
     if assessment.is_unchecked() {
         return Ok(false); // Already critical, and there are no calls to look up.
     }
-    let (connection_id, _) = session.active_context().await;
-    let allowed = session.allowed_functions_for(&connection_id);
+    let allowed = session.allowed_functions_for(&ctx.connection_id);
     let rules = approval::is_read(assessment).then_some(allowed.as_slice());
     let (needs_mode, critical, issue) = match catalog_guard::check(client, sql, rules).await {
         Ok(Ok(())) => return Ok(false),
@@ -272,8 +290,9 @@ async fn reset_pooled_session(client: &Object) {
 }
 
 /// Approval for the structured row tools (`edit_row`, `import_data`).
-async fn approve_row_change(
+async fn approve_row_change_for(
     session: &Arc<ToolSession>,
+    ctx: &ScopedContext,
     action: String,
     args: &Value,
 ) -> Result<approval::Approved, ToolError> {
@@ -293,8 +312,9 @@ async fn approve_row_change(
             obj.insert("rows_not_shown".into(), json!(n - 5));
         }
     }
-    require_approval(
+    require_approval_for(
         session,
+        ctx,
         &ApprovalRequest {
             action,
             sql: Some(serde_json::to_string_pretty(&shown).unwrap_or_default()),
@@ -326,6 +346,17 @@ fn extract_constraint_name(message: &str) -> Option<String> {
 
 /// Structured insert/update/delete by primary key (parameterized).
 pub async fn edit_row(session: &Arc<ToolSession>, args: &Value) -> Result<ToolOutcome, ToolError> {
+    let ctx = session
+        .resolve_scoped_context(
+            args.get("connectionId").and_then(Value::as_str),
+            args.get("database").and_then(Value::as_str),
+        )
+        .await?;
+    let filter = session.filter_for(&ctx.connection_id);
+    let access_mode = session
+        .connection_policy(&ctx.connection_id)
+        .map(|p| p.access_mode)
+        .unwrap_or(AccessMode::Read);
     let table_ref = args
         .get("table")
         .and_then(|v| v.as_str())
@@ -343,34 +374,62 @@ pub async fn edit_row(session: &Arc<ToolSession>, args: &Value) -> Result<ToolOu
         .unwrap_or(dry_run);
 
     let (schema, table) = parse_ref(table_ref).map_err(ToolError::InvalidArgs)?;
-    if !session.filter().allows_table(&schema, &table) {
+    if !filter.allows_table(&schema, &table) {
         return Err(ToolError::Coded(
             crate::error::ErrorCode::AccessDenied,
             format!("Table \"{schema}.{table}\" is denied by policy filter."),
         ));
     }
-    if !dry_run || !session.access_mode().allows_writes() {
-        approve_row_change(
+    if !dry_run || !access_mode.allows_writes() {
+        approve_row_change_for(
             session,
+            &ctx,
             format!("{} a row in {schema}.{table}", action.to_ascii_lowercase()),
             args,
         )
         .await?;
     }
 
-    let client = session.checkout().await?;
+    let (client, _) = session.checkout_for(CheckoutTarget::Scoped(&ctx)).await?;
     client.batch_execute("BEGIN READ WRITE").await?;
 
     let result = async {
         match action.to_ascii_lowercase().as_str() {
             "insert" => {
-                edit_row_insert(session, &client, &schema, &table, args, include_diff).await
+                edit_row_insert(
+                    session,
+                    &ctx.connection_id,
+                    &client,
+                    &schema,
+                    &table,
+                    args,
+                    include_diff,
+                )
+                .await
             }
             "update" => {
-                edit_row_update(session, &client, &schema, &table, args, include_diff).await
+                edit_row_update(
+                    session,
+                    &ctx.connection_id,
+                    &client,
+                    &schema,
+                    &table,
+                    args,
+                    include_diff,
+                )
+                .await
             }
             "delete" => {
-                edit_row_delete(session, &client, &schema, &table, args, include_diff).await
+                edit_row_delete(
+                    session,
+                    &ctx.connection_id,
+                    &client,
+                    &schema,
+                    &table,
+                    args,
+                    include_diff,
+                )
+                .await
             }
             other => Err(ToolError::InvalidArgs(format!(
                 "Unsupported action \"{other}\". Use insert, update, or delete."
@@ -384,8 +443,7 @@ pub async fn edit_row(session: &Arc<ToolSession>, args: &Value) -> Result<ToolOu
         let _ = client.batch_execute("ROLLBACK").await;
     } else {
         let _ = client.batch_execute("COMMIT").await;
-        let (connection_id, database) = session.active_context().await;
-        session.mark_index_stale(&connection_id, &database);
+        session.mark_index_stale(&ctx.connection_id, &ctx.database);
     }
 
     match result {
@@ -393,6 +451,8 @@ pub async fn edit_row(session: &Arc<ToolSession>, args: &Value) -> Result<ToolOu
             if let Some(obj) = outcome.structured.as_mut().and_then(|v| v.as_object_mut()) {
                 obj.insert("dry_run".into(), json!(dry_run));
                 obj.insert("rolled_back".into(), json!(rolled_back));
+                obj.insert("connectionId".into(), json!(ctx.connection_id));
+                obj.insert("database".into(), json!(ctx.database));
             }
             Ok(outcome)
         }
@@ -402,6 +462,7 @@ pub async fn edit_row(session: &Arc<ToolSession>, args: &Value) -> Result<ToolOu
 
 async fn edit_row_insert(
     session: &Arc<ToolSession>,
+    connection_id: &str,
     client: &Object,
     schema: &str,
     table: &str,
@@ -436,8 +497,9 @@ async fn edit_row_insert(
         .map(|p| p.as_ref() as &(dyn ToSql + Sync))
         .collect();
     let rows = client.query(&sql, &param_refs[..]).await?;
-    let rows = redact_row_results(
+    let rows = redact_row_results_for(
         session,
+        connection_id,
         None,
         Some(schema),
         Some(table),
@@ -458,6 +520,7 @@ async fn edit_row_insert(
 
 async fn edit_row_update(
     session: &Arc<ToolSession>,
+    connection_id: &str,
     client: &Object,
     schema: &str,
     table: &str,
@@ -521,8 +584,9 @@ async fn edit_row_update(
         .map(|p| p.as_ref() as &(dyn ToSql + Sync))
         .collect();
     let rows = client.query(&sql, &param_refs[..]).await?;
-    let after = redact_row_results(
+    let after = redact_row_results_for(
         session,
+        connection_id,
         None,
         Some(schema),
         Some(table),
@@ -545,6 +609,7 @@ async fn edit_row_update(
 
 async fn edit_row_delete(
     session: &Arc<ToolSession>,
+    connection_id: &str,
     client: &Object,
     schema: &str,
     table: &str,
@@ -579,8 +644,9 @@ async fn edit_row_delete(
         .map(|p| p.as_ref() as &(dyn ToSql + Sync))
         .collect();
     let rows = client.query(&sql, &param_refs[..]).await?;
-    let after = redact_row_results(
+    let after = redact_row_results_for(
         session,
+        connection_id,
         None,
         Some(schema),
         Some(table),
@@ -606,6 +672,13 @@ pub async fn import_data(
     session: &Arc<ToolSession>,
     args: &Value,
 ) -> Result<ToolOutcome, ToolError> {
+    let ctx = session
+        .resolve_scoped_context(
+            args.get("connectionId").and_then(Value::as_str),
+            args.get("database").and_then(Value::as_str),
+        )
+        .await?;
+    let filter = session.filter_for(&ctx.connection_id);
     let table_ref = args
         .get("table")
         .and_then(|v| v.as_str())
@@ -619,11 +692,13 @@ pub async fn import_data(
             "table": table_ref,
             "rows_imported": 0,
             "batches": 0,
+            "connectionId": ctx.connection_id,
+            "database": ctx.database,
         })));
     }
 
     let (schema, table) = parse_ref(table_ref).map_err(ToolError::InvalidArgs)?;
-    if !session.filter().allows_table(&schema, &table) {
+    if !filter.allows_table(&schema, &table) {
         return Err(ToolError::Coded(
             crate::error::ErrorCode::AccessDenied,
             format!("Table \"{schema}.{table}\" is denied by policy filter."),
@@ -652,14 +727,15 @@ pub async fn import_data(
         cols
     };
 
-    approve_row_change(
+    approve_row_change_for(
         session,
+        &ctx,
         format!("insert {} row(s) into {schema}.{table}", rows_val.len()),
         args,
     )
     .await?;
 
-    let client = session.checkout().await?;
+    let (client, _) = session.checkout_for(CheckoutTarget::Scoped(&ctx)).await?;
     client.batch_execute("BEGIN READ WRITE").await?;
 
     let mut total_imported = 0u64;
@@ -694,6 +770,8 @@ pub async fn import_data(
         "rows_imported": total_imported,
         "batches": batches,
         "columns": columns,
+        "connectionId": ctx.connection_id,
+        "database": ctx.database,
     })))
 }
 
@@ -735,15 +813,21 @@ fn build_batch_insert(
 /// Run DDL validated for Admin mode inside a transaction.
 pub async fn apply_ddl(
     session: &Arc<ToolSession>,
+    ctx: &ScopedContext,
     sql: &str,
     dry_run: bool,
     approved_by_user: bool,
     timeout_ms: Option<u32>,
 ) -> Result<ToolOutcome, ToolError> {
     assert_ddl_statement(sql)?;
+    let filter = session.filter_for(&ctx.connection_id);
+    let access_mode = session
+        .connection_policy(&ctx.connection_id)
+        .map(|p| p.access_mode)
+        .unwrap_or(AccessMode::Read);
     let assessment = nexql_policy::assess_sql(sql)?;
     let mut request = ApprovalRequest::from_assessment("apply DDL", sql, &assessment);
-    request.check_tables(&session.filter(), &schemas_on(session, sql).await);
+    request.check_tables(&filter, &schemas_on_for(session, ctx, sql).await);
     // `check_ddl_safety`'s findings go into the prompt so the user sees why
     // a statement is risky (table rewrite, data loss, long lock, …).
     let report = crate::dba_guard::analyze_ddl_safety(sql);
@@ -771,18 +855,18 @@ pub async fn apply_ddl(
     // A dry run always rolls back, so it needs no approval within the
     // connection's access mode.
     let mut approved = if dry_run
-        && nexql_policy::mode_covers(session.access_mode(), request.needs_mode)
+        && nexql_policy::mode_covers(access_mode, request.needs_mode)
         && !request.critical
     {
         approval::Approved::NotNeeded
     } else {
-        require_approval(session, &request, approved_by_user).await?
+        require_approval_for(session, ctx, &request, approved_by_user).await?
     };
 
-    let client = session.checkout().await?;
+    let (client, _) = session.checkout_for(CheckoutTarget::Scoped(ctx)).await?;
     // A finding from the catalog was not in the first prompt, so ask with it.
-    if check_routines(session, &client, sql, &assessment, &mut request).await? {
-        approved = require_approval(session, &request, approved_by_user).await?;
+    if check_routines_for(session, ctx, &client, sql, &assessment, &mut request).await? {
+        approved = require_approval_for(session, ctx, &request, approved_by_user).await?;
     }
     // See `execute_sql`'s identical comment: may raise above the profile
     // default, bounded by `nexql_policy::max_raised_timeout_ms()`.
@@ -800,8 +884,7 @@ pub async fn apply_ddl(
     };
     let (_, rows_affected) = outcome?;
     if !rolled_back {
-        let (connection_id, database) = session.active_context().await;
-        session.mark_index_stale(&connection_id, &database);
+        session.mark_index_stale(&ctx.connection_id, &ctx.database);
     }
     let mut payload = json!({
         "dry_run": dry_run,
@@ -810,6 +893,8 @@ pub async fn apply_ddl(
         "rows": [], // DDL has none. `execute_sql` returns rows, masked.
         "indexStale": !rolled_back,
         "approval": approved,
+        "connectionId": ctx.connection_id,
+        "database": ctx.database,
     });
     if is_concurrent_index(sql)? {
         payload["note"] = json!(CONCURRENT_INDEX_NOTE);
@@ -833,6 +918,12 @@ pub async fn run_maintenance(
     session: &Arc<ToolSession>,
     args: &Value,
 ) -> Result<ToolOutcome, ToolError> {
+    let ctx = session
+        .resolve_scoped_context(
+            args.get("connectionId").and_then(Value::as_str),
+            args.get("database").and_then(Value::as_str),
+        )
+        .await?;
     let action = args.get("action").and_then(|v| v.as_str()).ok_or_else(|| {
         ToolError::InvalidArgs("action is required (vacuum|analyze|reindex)".into())
     })?;
@@ -854,8 +945,9 @@ pub async fn run_maintenance(
         .get("approved_by_user")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    approval::approve_sql(
+    approval::approve_sql_for(
         session,
+        &ctx,
         &format!("run {action}"),
         &sql,
         approved_by_user,
@@ -863,13 +955,15 @@ pub async fn run_maintenance(
     )
     .await?;
 
-    let client = session.checkout().await?;
+    let (client, _) = session.checkout_for(CheckoutTarget::Scoped(&ctx)).await?;
     let (rows, rows_affected) = run_autocommit(&client, &sql).await?;
     Ok(ToolOutcome::ok_json(json!({
         "action": action,
         "sql": sql,
         "rows_affected": rows_affected,
         "rows": rows,
+        "connectionId": ctx.connection_id,
+        "database": ctx.database,
     })))
 }
 
@@ -878,6 +972,12 @@ pub async fn terminate_query(
     session: &Arc<ToolSession>,
     args: &Value,
 ) -> Result<ToolOutcome, ToolError> {
+    let ctx = session
+        .resolve_scoped_context(
+            args.get("connectionId").and_then(Value::as_str),
+            args.get("database").and_then(Value::as_str),
+        )
+        .await?;
     let pid = args
         .get("pid")
         .and_then(|v| v.as_i64())
@@ -889,7 +989,7 @@ pub async fn terminate_query(
     }
     let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
 
-    let client = session.checkout().await?;
+    let (client, _) = session.checkout_for(CheckoutTarget::Scoped(&ctx)).await?;
     let own_pid: i32 = client
         .query_one("SELECT pg_backend_pid()", &[])
         .await?
@@ -921,8 +1021,7 @@ pub async fn terminate_query(
     };
     let user: Option<String> = row.get("usename");
     let query: Option<String> = row.get("query");
-    let (connection_id, _) = session.active_context().await;
-    let query = if session.shows_diagnostic_values(&connection_id) {
+    let query = if session.shows_diagnostic_values(&ctx.connection_id) {
         query
     } else {
         query.map(|text| nexql_policy::hide_literals(&text))
@@ -944,8 +1043,9 @@ pub async fn terminate_query(
         .get("approved_by_user")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    require_approval(
+    require_approval_for(
         session,
+        &ctx,
         &ApprovalRequest {
             action: format!(
                 "{} backend {pid}",
@@ -967,6 +1067,8 @@ pub async fn terminate_query(
         "pid": pid,
         "force": force,
         "success": result,
+        "connectionId": ctx.connection_id,
+        "database": ctx.database,
         "target": {
             "usename": row.get::<_, Option<String>>("usename"),
             "state": row.get::<_, Option<String>>("state"),
@@ -1154,15 +1256,16 @@ fn simple_rows_to_json(rows: &[tokio_postgres::Row]) -> Vec<Value> {
     rows_to_json_vec(rows)
 }
 
-fn redact_row_results(
+fn redact_row_results_for(
     session: &ToolSession,
+    connection_id: &str,
     sql: Option<&str>,
     schema: Option<&str>,
     table: Option<&str>,
     rows: Vec<Value>,
     extra_names: &[String],
 ) -> Vec<Value> {
-    let filter = session.filter();
+    let filter = session.filter_for(connection_id);
     let tables = if let (Some(schema), Some(table)) = (schema, table) {
         vec![ObjectRef::new(schema, table)]
     } else if let Some(sql) = sql {
@@ -1275,15 +1378,30 @@ mod tests {
 
     /// The person says yes in the prompt: the statement proceeds (to the
     /// checkout, which `for_tests` cannot serve).
+    fn test_ctx() -> ScopedContext {
+        let c = test_conn();
+        ScopedContext {
+            connection_id: c.id,
+            database: c.database.unwrap_or_else(|| "postgres".into()),
+        }
+    }
+
     #[tokio::test]
     async fn apply_ddl_prompt_confirmed_proceeds() {
         let session = admin_session();
         session.set_elicitation_backend(prompting(Ok(
             crate::elicitation::ConfirmationOutcome::Confirmed,
         )));
-        let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
-            .await
-            .expect_err("no live pool in for_tests()");
+        let err = apply_ddl(
+            &session,
+            &test_ctx(),
+            "DROP TABLE users",
+            false,
+            false,
+            None,
+        )
+        .await
+        .expect_err("no live pool in for_tests()");
         assert!(
             err.to_string().contains("no connection source resolved"),
             "{err}"
@@ -1296,9 +1414,16 @@ mod tests {
         session.set_elicitation_backend(prompting(Ok(
             crate::elicitation::ConfirmationOutcome::Declined,
         )));
-        let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
-            .await
-            .expect_err("human declined");
+        let err = apply_ddl(
+            &session,
+            &test_ctx(),
+            "DROP TABLE users",
+            false,
+            false,
+            None,
+        )
+        .await
+        .expect_err("human declined");
         assert!(err.to_string().contains("declined"), "{err}");
     }
 
@@ -1313,15 +1438,22 @@ mod tests {
                 supports,
                 outcome: Err("transport closed".into()),
             }));
-            let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
-                .await
-                .expect_err("must not proceed");
+            let err = apply_ddl(
+                &session,
+                &test_ctx(),
+                "DROP TABLE users",
+                false,
+                false,
+                None,
+            )
+            .await
+            .expect_err("must not proceed");
             let msg = err.to_string();
             assert!(msg.contains("approved_by_user"), "{msg}");
             assert!(msg.contains("Nothing was run"), "{msg}");
         }
         let session = admin_session();
-        let err = apply_ddl(&session, "DROP TABLE users", false, true, None)
+        let err = apply_ddl(&session, &test_ctx(), "DROP TABLE users", false, true, None)
             .await
             .expect_err("no live pool in for_tests()");
         assert!(
@@ -1334,9 +1466,16 @@ mod tests {
     #[tokio::test]
     async fn apply_ddl_approval_message_names_the_risk() {
         let session = admin_session();
-        let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
-            .await
-            .expect_err("needs approval");
+        let err = apply_ddl(
+            &session,
+            &test_ctx(),
+            "DROP TABLE users",
+            false,
+            false,
+            None,
+        )
+        .await
+        .expect_err("needs approval");
         assert!(err.to_string().contains("CRITICAL risk"), "{err}");
     }
 
@@ -1346,18 +1485,18 @@ mod tests {
     async fn apply_ddl_create_database_asks_instead_of_refusing() {
         let session = admin_session();
         for sql in ["CREATE DATABASE foo", "DROP DATABASE foo"] {
-            let err = apply_ddl(&session, sql, false, false, None)
+            let err = apply_ddl(&session, &test_ctx(), sql, false, false, None)
                 .await
                 .expect_err("needs approval");
             assert!(err.to_string().contains("approved_by_user"), "{sql}: {err}");
-            let err = apply_ddl(&session, sql, false, true, None)
+            let err = apply_ddl(&session, &test_ctx(), sql, false, true, None)
                 .await
                 .expect_err("no live pool in for_tests()");
             assert!(
                 err.to_string().contains("no connection source resolved"),
                 "{sql}: {err}"
             );
-            let err = apply_ddl(&session, sql, true, false, None)
+            let err = apply_ddl(&session, &test_ctx(), sql, true, false, None)
                 .await
                 .expect_err("cannot dry-run");
             assert!(err.to_string().contains("dry_run"), "{sql}: {err}");
@@ -1370,16 +1509,23 @@ mod tests {
     async fn apply_ddl_on_read_connection_needs_a_real_prompt() {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
         session.set_approval_state(crate::approval::ApprovalState::default());
-        let err = apply_ddl(&session, "DROP TABLE users", false, true, None)
+        let err = apply_ddl(&session, &test_ctx(), "DROP TABLE users", false, true, None)
             .await
             .expect_err("read connection");
         assert!(err.to_string().contains("access mode"), "{err}");
         session.set_elicitation_backend(prompting(Ok(
             crate::elicitation::ConfirmationOutcome::Confirmed,
         )));
-        let err = apply_ddl(&session, "DROP TABLE users", false, false, None)
-            .await
-            .expect_err("no live pool in for_tests()");
+        let err = apply_ddl(
+            &session,
+            &test_ctx(),
+            "DROP TABLE users",
+            false,
+            false,
+            None,
+        )
+        .await
+        .expect_err("no live pool in for_tests()");
         assert!(
             err.to_string().contains("no connection source resolved"),
             "{err}"
@@ -1401,7 +1547,7 @@ mod tests {
     #[tokio::test]
     async fn apply_ddl_dry_run_needs_no_approval() {
         let session = admin_session();
-        let err = apply_ddl(&session, "DROP TABLE users", true, false, None)
+        let err = apply_ddl(&session, &test_ctx(), "DROP TABLE users", true, false, None)
             .await
             .expect_err("no live pool in for_tests()");
         assert!(
@@ -1416,6 +1562,7 @@ mod tests {
         let session = admin_session();
         let err = apply_ddl(
             &session,
+            &test_ctx(),
             "ALTER TABLE users ADD COLUMN note text",
             false,
             false,
@@ -1452,9 +1599,17 @@ mod tests {
     #[tokio::test]
     async fn execute_sql_timeout_ms_raises_above_profile_default() {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        let err = execute_sql(&session, "SELECT 1", true, false, Some(120_000), false)
-            .await
-            .expect_err("no live pool in for_tests()");
+        let err = execute_sql(
+            &session,
+            &test_ctx(),
+            "SELECT 1",
+            true,
+            false,
+            Some(120_000),
+            false,
+        )
+        .await
+        .expect_err("no live pool in for_tests()");
         assert!(
             err.to_string().contains("no connection source resolved"),
             "{err}"
@@ -1469,9 +1624,17 @@ mod tests {
     #[tokio::test]
     async fn execute_sql_timeout_ms_capped_by_server_max() {
         let session = ToolSession::for_tests(vec![test_conn()], PolicyFilter::default(), None);
-        let err = execute_sql(&session, "SELECT 1", true, false, Some(u32::MAX), false)
-            .await
-            .expect_err("no live pool in for_tests()");
+        let err = execute_sql(
+            &session,
+            &test_ctx(),
+            "SELECT 1",
+            true,
+            false,
+            Some(u32::MAX),
+            false,
+        )
+        .await
+        .expect_err("no live pool in for_tests()");
         assert!(
             err.to_string().contains("no connection source resolved"),
             "{err}"
@@ -1486,6 +1649,7 @@ mod tests {
         let session = admin_session();
         let err = apply_ddl(
             &session,
+            &test_ctx(),
             "ALTER TABLE users ADD COLUMN note text",
             false,
             true,

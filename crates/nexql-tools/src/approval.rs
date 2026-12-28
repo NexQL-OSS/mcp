@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 
 use crate::elicitation::ConfirmationOutcome;
 use crate::error::{ErrorCode, ToolError};
-use crate::session::ToolSession;
+use crate::session::{ScopedContext, ToolSession};
 
 /// Environment variable read when a client session starts.
 pub const APPROVAL_ENV: &str = "NEXQL_MCP_APPROVAL";
@@ -181,14 +181,30 @@ pub async fn approve_sql(
     approved_by_user: bool,
     extra_reasons: Vec<String>,
 ) -> Result<(SqlAssessment, Approved), ToolError> {
+    let (connection_id, database) = session.active_context().await;
+    let ctx = ScopedContext {
+        connection_id,
+        database,
+    };
+    approve_sql_for(session, &ctx, action, sql, approved_by_user, extra_reasons).await
+}
+
+pub async fn approve_sql_for(
+    session: &ToolSession,
+    ctx: &ScopedContext,
+    action: &str,
+    sql: &str,
+    approved_by_user: bool,
+    extra_reasons: Vec<String>,
+) -> Result<(SqlAssessment, Approved), ToolError> {
     let assessment = assess_sql(sql)?;
     let mut request = ApprovalRequest::from_assessment(action, sql, &assessment);
     request.reasons.extend(extra_reasons);
     request.check_tables(
-        &session.filter(),
-        &crate::write::schemas_on(session, sql).await,
+        &session.filter_for(&ctx.connection_id),
+        &crate::write::schemas_on_for(session, ctx, sql).await,
     );
-    let approved = require_approval(session, &request, approved_by_user).await?;
+    let approved = require_approval_for(session, ctx, &request, approved_by_user).await?;
     Ok((assessment, approved))
 }
 
@@ -208,13 +224,28 @@ pub async fn require_approval(
     request: &ApprovalRequest,
     approved_by_user: bool,
 ) -> Result<Approved, ToolError> {
-    let approved = decide(session, request, approved_by_user).await?;
+    let (connection_id, database) = session.active_context().await;
+    let ctx = ScopedContext {
+        connection_id,
+        database,
+    };
+    require_approval_for(session, &ctx, request, approved_by_user).await
+}
+
+pub async fn require_approval_for(
+    session: &ToolSession,
+    ctx: &ScopedContext,
+    request: &ApprovalRequest,
+    approved_by_user: bool,
+) -> Result<Approved, ToolError> {
+    let approved = decide_for(session, ctx, request, approved_by_user).await?;
     crate::audit::note_approval(approved);
     Ok(approved)
 }
 
-async fn decide(
+async fn decide_for(
     session: &ToolSession,
+    ctx: &ScopedContext,
     request: &ApprovalRequest,
     approved_by_user: bool,
 ) -> Result<Approved, ToolError> {
@@ -222,7 +253,10 @@ async fn decide(
         return Ok(Approved::NotNeeded);
     }
     let target = session.approval_target().await;
-    let ceiling = session.access_mode();
+    let ceiling = session
+        .connection_policy(&ctx.connection_id)
+        .map(|p| p.access_mode)
+        .unwrap_or(AccessMode::Read);
     let within_ceiling = mode_covers(ceiling, request.needs_mode);
 
     if session.approval_state().mode == ApprovalMode::Auto
@@ -237,8 +271,9 @@ async fn decide(
         return Ok(Approved::AutoMode);
     }
 
-    let (connection, database) = session.active_context().await;
-    let prompt = prompt_text(request, &connection, &database, ceiling, within_ceiling);
+    let connection = ctx.connection_id.as_str();
+    let database = ctx.database.as_str();
+    let prompt = prompt_text(request, connection, database, ceiling, within_ceiling);
     match session.elicit_confirmation(&prompt).await {
         // Another call may have switched the connection, or saved its profile
         // with another server, while the person was reading.

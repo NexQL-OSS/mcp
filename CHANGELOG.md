@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-28
+
+### Added
+- Per-call `connection_id` and `database` arguments across read, index, DBA, and write/admin tools (`orient`, `inspect_or_search`, `get_join_path`, `sample_values`, `list_schemas`, `index_usage`, `list_running_queries`, `find_blocking_locks`, `slow_queries`, `db_health_check`, `get_index_status`, `server_settings`, `suggest_indexes`, `bloat_report`, `find_missing_fks`, `list_roles`, `refresh_index`, `execute_sql`, `edit_row`, `import_data`, `apply_ddl`, `run_maintenance`, `terminate_query`).
+- Cross-connection and cross-database `schema_diff` and migration script generation via `source_connection_id`, `source_database`, `target_connection_id`, and `target_database`.
+- Target-scoped write approvals (`require_approval_for`, `approve_sql_for`) resolving access ceilings, policy filters, caps, and stale-index invalidation from the target connection instead of the active session context.
+
 ## [0.8.0] - 2026-12-24
 
 Updating is recommended for everyone: this version contains security fixes. Read "Before you update" first.

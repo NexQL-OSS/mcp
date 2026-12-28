@@ -1793,6 +1793,12 @@
           "approved_by_user": {
             "type": "boolean"
           },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "dry_run": {
             "type": "boolean"
           },
@@ -1889,6 +1895,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "limit": {
             "type": "number"
           }
@@ -2081,6 +2093,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "detail": {
             "type": "string"
           }
@@ -2384,6 +2402,12 @@
           "approved_by_user": {
             "type": "boolean"
           },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "dry_run": {
             "type": "boolean"
           },
@@ -2594,6 +2618,12 @@
         "properties": {
           "approved_by_user": {
             "type": "boolean"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
           },
           "dry_run": {
             "type": "boolean"
@@ -2888,6 +2918,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "format": {
             "type": "string"
           },
@@ -2976,7 +3012,14 @@
       },
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          }
+        },
         "required": [],
         "type": "object"
       },
@@ -3059,6 +3102,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "limit": {
             "type": "number"
           }
@@ -3414,7 +3463,14 @@
       },
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          }
+        },
         "required": [],
         "type": "object"
       },
@@ -3486,6 +3542,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "from": {
             "type": "string"
           },
@@ -3563,6 +3625,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
           },
           "rows": {
             "items": {
@@ -3647,6 +3715,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "limit": {
             "type": "number"
           },
@@ -3775,6 +3849,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "include_columns": {
             "type": "boolean"
           },
@@ -4071,6 +4151,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "role": {
             "type": "string"
           }
@@ -4261,7 +4347,14 @@
       },
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          }
+        },
         "required": [],
         "type": "object"
       },
@@ -4321,7 +4414,14 @@
       },
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          }
+        },
         "required": [],
         "type": "object"
       },
@@ -4382,6 +4482,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "focus": {
             "type": "string"
           }
@@ -4459,6 +4565,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "depth": {
             "type": "string"
           },
@@ -4759,6 +4871,12 @@
           "approved_by_user": {
             "type": "boolean"
           },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "full": {
             "type": "boolean"
           },
@@ -5056,6 +5174,12 @@
           "column": {
             "type": "string"
           },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "table": {
             "type": "string"
           }
@@ -5245,7 +5369,19 @@
           "output": {
             "type": "string"
           },
+          "source_connection_id": {
+            "type": "string"
+          },
+          "source_database": {
+            "type": "string"
+          },
           "source_schema": {
+            "type": "string"
+          },
+          "target_connection_id": {
+            "type": "string"
+          },
+          "target_database": {
             "type": "string"
           },
           "target_schema": {
@@ -5374,7 +5510,11 @@
         "connection_id",
         "database",
         "output",
+        "source_connection_id",
+        "source_database",
         "source_schema",
+        "target_connection_id",
+        "target_database",
         "target_schema"
       ]
     },
@@ -5558,6 +5698,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "include": {
             "items": {
               "enum": [
@@ -5717,6 +5863,12 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
           "limit": {
             "type": "number"
           }
@@ -5806,6 +5958,12 @@
         "properties": {
           "analyze": {
             "type": "boolean"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
           },
           "limit": {
             "type": "number"
@@ -6088,6 +6246,12 @@
         "properties": {
           "approved_by_user": {
             "type": "boolean"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
           },
           "force": {
             "type": "boolean"
